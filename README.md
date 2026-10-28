@@ -1,56 +1,124 @@
 # PokeLedger Core API
 
-API métier NestJS de PokeLedger. L'architecture cible est décrite dans
-`docs/PokeLedger-Architecture-Backend.pdf`.
+API métier de PokeLedger, une application Android de gestion de collections de
+cartes Pokémon. Ce dépôt contient le socle NestJS de l'API Core ; le service
+d'authentification et les workers sont des services distincts.
 
-## Responsabilités et état
+> **État du projet : fondation en développement.** Les fonctionnalités
+> métier, la protection JWT, Redis et les workers ne sont pas encore
+> implémentés. Cette API n'est pas prête à être exposée en production.
 
-- Cette API est distincte du service Auth et des workers. Elle ne gère pas
-  l'inscription, la connexion ou les jetons de rafraîchissement.
-- La base cible est PostgreSQL, partagée entre les services avec des schémas
-  séparés. Le schéma `auth` appartient exclusivement au service Auth : Core
-  ne doit ni le lire ni l'écrire.
-- Les modèles et migrations métier sont gérés par des dépôts ou services
-  distincts. Le schéma Prisma de ce dépôt est volontairement vide ; il ne crée
-  aucune table. Le mécanisme de partage des modèles et les droits d'accès par
-  service restent à définir avec ces dépôts.
-- Les routes métier devront vérifier localement les JWT émis par Auth et utiliser
-  leur `sub` comme identifiant utilisateur, sans clé étrangère SQL vers Auth.
-  Le contrat de signature et le guard restent à définir et à implémenter.
-- Redis, les files BullMQ, les workers et les modules métier ne sont pas encore
-  implémentés. **Cette base n'est pas prête pour une exposition en production** :
-  aucune route n'est actuellement protégée.
+## Architecture cible
+
+L'application Android communique séparément avec Auth pour les comptes et les
+jetons, et avec Core pour les fonctionnalités métier. Les services partagent
+une base PostgreSQL, organisée par schémas, tandis que Core et les workers
+utilisent Redis et BullMQ pour les traitements asynchrones.
+
+| Composant | Responsabilité prévue |
+| --- | --- |
+| Auth | Comptes, connexion, renouvellement des jetons et schéma `auth` |
+| Core API | Catalogue, collection, objectifs et historique |
+| Worker `catalog-sync` | Synchronisation du catalogue TCGdex en anglais |
+| Worker `import-export` | Prévisualisation et application d'imports, exports CSV |
+
+Les workers ne sont pas exposés publiquement en HTTP. Les travaux
+asynchrones seront suivis par interrogation de leur statut (*polling*).
+Redis n'est pas utilisé par Auth.
+
+Core ne doit ni lire ni modifier le schéma `auth`. Les futures routes métier
+devront vérifier localement les jetons d'accès émis par Auth et utiliser leur
+`sub` UUID comme identifiant utilisateur, sans clé étrangère SQL vers
+`auth.users`. Le contrat de signature des jetons et le guard restent à définir.
+
+Voir [l'architecture backend](docs/PokeLedger-Architecture-Backend.pdf) pour
+la description complète. Le [dossier de démarrage](docs/02%20-%20Dossier%20de%20d%C3%A9marrage%281%29.docx)
+présente les livrables et contraintes du projet de cours.
+
+## Base de données
+
+La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
+`collection`, `goals` et `history`. Les modèles et migrations métier sont
+gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
+Core et les droits d'accès par service restent à définir.
+
+Le schéma Prisma de ce dépôt est actuellement vide : il permet de générer un
+client PostgreSQL mais ne crée aucune table. Ne lancez pas de migration, de
+`db push` ou d'introspection sur une base partagée avant d'avoir défini les
+responsabilités avec les autres services.
 
 ## Démarrage local
 
-Prérequis : Node.js compatible avec les dépendances installées, npm et une base
-PostgreSQL accessible, provisionnée séparément.
+### Prérequis
 
-1. Installer les dépendances avec `npm ci`.
-2. Copier `.env.example` vers `.env` et adapter `DATABASE_URL` aux identifiants
-   de la base. Ne pas utiliser d'identifiants de production en développement.
-3. Générer le client avec `npm run prisma:generate`.
-4. Démarrer l'API avec `npm run start:dev`.
+- Node.js compatible avec les dépendances verrouillées : `^20.19`, `^22.12`
+  ou `>=24`, ainsi que npm.
+- Une base PostgreSQL accessible et provisionnée séparément. Redis n'est pas
+  nécessaire pour le squelette actuel.
 
-Le fichier `.env` existant doit être mis à jour s'il contient encore une URL
-SQLite. La connexion à PostgreSQL est établie à la première requête, et non au
-démarrage. `GET /health/live` vérifie uniquement que le processus répond ; il
-ne vérifie pas la disponibilité de PostgreSQL. `GET /` conserve la réponse du
-squelette initial.
-
-Le client généré vit dans `src/generated/prisma/` et n'est pas versionné.
-`npm run build`, `npm test` et `npm run test:e2e` le génèrent automatiquement.
-Ne pas lancer de migrations ou de synchronisation Prisma depuis ce dépôt tant
-que la responsabilité et le partage des schémas ne sont pas définis.
-
-## Vérifications
+### Installation
 
 ```sh
-npm run build
-npm run lint
-npm test -- --runInBand
-npm run test:e2e -- --runInBand
+npm ci
+cp .env.example .env
 ```
 
-Les tests actuels ne nécessitent pas de serveur PostgreSQL et ne vérifient donc
-pas la connexion réelle à la base.
+Modifiez `.env` avec les paramètres de votre base :
+
+| Variable | Description |
+| --- | --- |
+| `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
+| `PORT` | Port HTTP ; `3000` par défaut |
+
+Adaptez ou remplacez l'URL si votre `.env` existant pointe encore vers SQLite.
+N'utilisez pas d'identifiants de production en développement et ne commitez
+pas de secrets.
+
+```sh
+npm run prisma:generate
+npm run start:dev
+```
+
+L'API écoute par défaut sur le port `3000`. Prisma établit la connexion à
+PostgreSQL à la première requête, pas au démarrage : une API démarrée ne
+garantit donc pas que la base est accessible.
+
+## Routes disponibles
+
+| Méthode et route | Réponse | Portée |
+| --- | --- | --- |
+| `GET /` | `Hello World!` | Route initiale du squelette |
+| `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
+
+Ces routes ne sont pas protégées. Aucune route métier ni route `/auth/*` n'est
+actuellement fournie.
+
+## Commandes de développement
+
+```sh
+npm run build                    # Générer le client Prisma et compiler
+npm run lint                     # Analyse statique
+npm test -- --runInBand          # Tests unitaires
+npm run test:e2e -- --runInBand  # Tests HTTP de bout en bout
+npm run format                   # Formater les fichiers TypeScript
+```
+
+`npm run build`, `npm test` et `npm run test:e2e` génèrent automatiquement le
+client Prisma dans `src/generated/prisma/`, un répertoire non versionné. Les
+tests actuels ne nécessitent pas de serveur PostgreSQL et ne vérifient pas de
+connexion réelle à la base.
+
+## Fonctionnalités prévues pour le MVP
+
+- Catalogue local synchronisé depuis TCGdex ; les identifiants de cartes sont
+  ceux de TCGdex.
+- Inventaire et classeurs virtuels, sans modification des quantités par les
+  classeurs. Finitions prévues : `normal`, `holofoil`, `reverse` et `promo`.
+- Objectifs, progression, historique et statistiques.
+- Import/export CSV avec les colonnes `card_id,finish,quantity` : prévisualisation
+  de l'import, confirmation, puis application.
+- Files `catalog-sync` et `import-export`, avec les travaux `sync`, `preview`,
+  `apply` et `export`.
+
+Les prix, les amis, la restauration de l'historique et les notifications push
+sont hors MVP.
