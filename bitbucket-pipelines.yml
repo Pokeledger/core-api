@@ -8,7 +8,7 @@
 #
 # Voir docs : https://support.atlassian.com/bitbucket-cloud/docs/get-started-with-bitbucket-pipelines/
 
-image: node:22
+image: node:24
 
 pipelines:
   pull-requests:
