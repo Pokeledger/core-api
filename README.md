@@ -12,18 +12,18 @@ d'authentification et les workers sont des services distincts.
 
 L'application Android communique séparément avec Auth pour les comptes et les
 jetons, et avec Core pour les fonctionnalités métier. Les services partagent
-une base PostgreSQL, organisée par schémas, tandis que Core et les workers
-utilisent Redis et BullMQ pour les traitements asynchrones.
+une base PostgreSQL, organisée par schémas, tandis que Core et le worker
+`catalog-sync` utilisent Redis et BullMQ pour la synchronisation du catalogue.
 
 | Composant | Responsabilité prévue |
 | --- | --- |
 | Auth | Comptes, connexion, renouvellement des jetons et schéma `auth` |
-| Core API | Catalogue, collection, objectifs et historique |
-| Worker `catalog-sync` | Synchronisation du catalogue TCGdex en anglais |
-| Worker `import-export` | Prévisualisation et application d'imports, exports CSV |
+| Core API | Catalogue, collection, objectifs, historique et import/export |
+| Worker `catalog-sync` | Seul service à parler à Cardex : synchronisation du catalogue en anglais et vérifications unitaires |
 
-Les workers ne sont pas exposés publiquement en HTTP. Les travaux
-asynchrones seront suivis par interrogation de leur statut (*polling*).
+Le worker `catalog-sync` n'est pas exposé publiquement en HTTP. Les travaux
+asynchrones (synchronisation) seront suivis par interrogation de leur statut (*polling*).
+Core ne parle jamais à Cardex : il lit le catalogue dans la base locale.
 Redis n'est pas utilisé par Auth.
 
 Core ne doit ni lire ni modifier le schéma `auth`. Les futures routes métier
@@ -110,15 +110,15 @@ connexion réelle à la base.
 
 ## Fonctionnalités prévues pour le MVP
 
-- Catalogue local synchronisé depuis TCGdex ; les identifiants de cartes sont
-  ceux de TCGdex.
+- Catalogue local synchronisé depuis Cardex (cartes anglaises) ; les identifiants
+  de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
-  classeurs. Finitions prévues : `normal`, `holofoil`, `reverse` et `promo`.
+  classeurs. Finitions prévues : `normal`, `holo` et `reverse`.
 - Objectifs, progression, historique et statistiques.
-- Import/export CSV avec les colonnes `card_id,finish,quantity` : prévisualisation
-  de l'import, confirmation, puis application.
-- Files `catalog-sync` et `import-export`, avec les travaux `sync`, `preview`,
-  `apply` et `export`.
+- Import/export (module de Core, requêtes synchrones) : prévisualisation de
+  l'import, confirmation, puis application par fusion ; format de fichier à
+  prouver sur une application externe.
+- File `catalog-sync`, avec les travaux `sync` et `verify`.
 
 Les prix, les amis, la restauration de l'historique et les notifications push
 sont hors MVP.

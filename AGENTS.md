@@ -17,7 +17,7 @@ complète et la stack Docker (`./start-all.sh`).
 1. L'app parle seulement à **Auth** et **Core**. Jamais à catalog-sync.
 2. **Core ne parle jamais à Cardex.** Seul catalog-sync lui parle (lots et vérifications unitaires).
 3. Core lit le catalogue dans **notre base**, pas sur Cardex.
-4. Core valide le JWT **en local** (`JWT_SECRET` partagé) : `sub` = utilisateur (UUID), `role` = `user` | `admin`.
+4. Core valide le JWT **en local** (`JWT_SECRET` partagé) : `sub` = utilisateur (UUID), `role` = `user` | `admin`. Risque accepté pour le MVP (Core détient le secret de signature) : clés asymétriques à l'étude (point ouvert A23 du repo d'infra).
    Pas de clé étrangère SQL vers `auth.users`.
 5. Un schéma Postgres par domaine, **un rôle par service** ; **seul Auth** touche `auth`.
 6. Import/export = **module de Core** (requêtes synchrones). Il n'y a pas de worker import-export.
@@ -67,11 +67,15 @@ Do not treat planned features as already implemented.
 - Core **owns** the `catalog`, `collection`, `goals` and `history` schemas and runs their migrations
   **with the `core_svc` role** (the workers' privileges rely on `DEFAULT PRIVILEGES FOR ROLE core_svc`).
   This repository's Prisma schema is currently empty: do not create tables, push a schema or
-  introspect a shared database before the data model (T01) is agreed. Auth owns `auth.*`.
+  introspect a shared database until the reviewed data model is approved (Jira **P2A26E1-135**, "T01").
+  Checkable condition: when T01 is approved, this bullet is replaced by a link to the approved model;
+  as long as no such link appears here, do not create tables. Auth owns `auth.*`.
 - Core must eventually verify Auth access JWTs locally and use the UUID `sub`
   as the business user ID. Never add a cross-service SQL foreign key to
-  `auth.users`. The JWT signing contract and guard are not yet defined; do not
-  invent them or expose unprotected business endpoints as production-ready.
+  `auth.users`. The contract is defined (rule 4 above, infra docs): signature with the shared
+  `JWT_SECRET`, claims `sub` (UUID), `role` (`user` | `admin`) and `exp`. The key type is still an open
+  point (infra docs, A23: asymmetric keys under consideration). The guard is not implemented yet: do not
+  expose unprotected business endpoints as production-ready.
 
 ## MVP domain constraints
 
