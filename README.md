@@ -5,7 +5,7 @@ cartes Pokémon. Ce dépôt contient le socle NestJS de l'API Core ; le service
 d'authentification et les workers sont des services distincts.
 
 > **État du projet : fondation en développement.** Les fonctionnalités
-> métier, la protection JWT, Redis et les workers ne sont pas encore
+> métier, la protection par session, Redis et les workers ne sont pas encore
 > implémentés. Cette API n'est pas prête à être exposée en production.
 
 ## Architecture cible
@@ -26,10 +26,10 @@ asynchrones (synchronisation) seront suivis par interrogation de leur statut (*p
 Core ne parle jamais à Cardex : il lit le catalogue dans la base locale.
 Redis n'est pas utilisé par Auth.
 
-Core ne doit ni lire ni modifier le schéma `auth`. Les futures routes métier
-devront vérifier localement les jetons d'accès émis par Auth et utiliser leur
-`sub` UUID comme identifiant utilisateur, sans clé étrangère SQL vers
-`auth.users`. Le contrat de signature des jetons et le guard restent à définir.
+Core ne modifie jamais le schéma `auth` et lit seulement `auth.sessions`. Les futures routes métier
+vérifieront le token reçu dans cette table (hash du token) et utiliseront son `user_id` comme
+identifiant utilisateur, sans clé étrangère SQL vers `auth.users`. Contrat : docs/03 §6 du repo d'infra.
+Le guard reste à implémenter.
 
 Voir [l'architecture backend](docs/PokeLedger-Architecture-Backend.pdf) pour
 la description complète. Le [dossier de démarrage](docs/02%20-%20Dossier%20de%20d%C3%A9marrage%281%29.docx)

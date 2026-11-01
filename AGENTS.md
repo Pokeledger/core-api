@@ -8,7 +8,7 @@ Pokémon (scan OCR), l'organiser en classeurs virtuels et suivre ses objectifs. 
 complète et la stack Docker (`./start-all.sh`).
 
 ```
-  App Android ──► AUTH (comptes, JWT)        ──┐
+  App Android ──► AUTH (comptes, sessions)      ──┐
        │                                         ├─► PostgreSQL (auth · catalog · collection · goals · history)
        └───────► CORE (tout le métier) ──► Redis ──► catalog-sync ──► CARDEX (API externe)
 ```
@@ -17,8 +17,8 @@ complète et la stack Docker (`./start-all.sh`).
 1. L'app parle seulement à **Auth** et **Core**. Jamais à catalog-sync.
 2. **Core ne parle jamais à Cardex.** Seul catalog-sync lui parle (lots et vérifications unitaires).
 3. Core lit le catalogue dans **notre base**, pas sur Cardex.
-4. Core valide le JWT **en local** (`JWT_SECRET` partagé) : `sub` = utilisateur (UUID), `role` = `user` | `admin`. Risque accepté pour le MVP (Core détient le secret de signature) : clés asymétriques à l'étude (point ouvert A23 du repo d'infra).
-   Pas de clé étrangère SQL vers `auth.users`.
+4. Authentification par **session en base** (pas de JWT) : Auth crée une ligne dans `auth.sessions` (hash du token, `user_id`, `role`, expiration) ; Core vérifie le token en **lecture seule** dans cette table (`SELECT` sur `auth.sessions` uniquement, jamais `auth.users`, jamais d'écriture). `role` = `user` | `admin`.
+   Pas de clé étrangère SQL vers `auth.users`. Détail : docs/03 §6 du repo d'infra.
 5. Un schéma Postgres par domaine, **un rôle par service** ; **seul Auth** touche `auth`.
 6. Import/export = **module de Core** (requêtes synchrones). Il n'y a pas de worker import-export.
 7. Finitions : **`normal`, `holo`, `reverse`** seulement. Doubles = `max(quantité − 1, 0)` **par carte ET finition**.
@@ -39,7 +39,7 @@ vérification par requêtes API, doc et contrats à jour · ne jamais déclarer 
 
 ## Ce repo : `pokeledger-core-api`
 
-Core valide le JWT, expose le métier (catalogue, inventaire, classeurs, objectifs, historique, statistiques, import/export,
+Core vérifie la session (`auth.sessions`, lecture seule), expose le métier (catalogue, inventaire, classeurs, objectifs, historique, statistiques, import/export,
 routes `/admin/*` réservées au rôle `admin`) et lit le catalogue dans la base locale. Règles métier : `RM-CAT`, `RM-SCN`, `RM-INV`,
 `RM-BND`, `RM-GOL`, `RM-HIS`, `RM-STA`, `RM-IMX`, `RM-ACC-14/15`. Le reste de ce fichier est propre à Core (en anglais).
 
@@ -56,8 +56,8 @@ Do not treat planned features as already implemented.
 ## Architecture boundaries
 
 - Auth and Core are separate NestJS deployments. Auth alone handles accounts,
-  login, refresh tokens and the `auth` PostgreSQL schema. Core must not read
-  or write `auth.*` and must not expose `/auth/*` endpoints.
+  login, sessions and the `auth` PostgreSQL schema. Core must not write `auth.*`, must read
+  only `auth.sessions` (SELECT, never `auth.users`) and must not expose `/auth/*` endpoints.
 - Core handles catalog, collection, goals, history **and import/export (a Core module)**.
   `catalog-sync` is a separate worker, not exposed over HTTP. **Core never calls Cardex**:
   it reads the local `catalog` schema and asks catalog-sync (Redis job `verify`) to check Cardex.
@@ -70,12 +70,12 @@ Do not treat planned features as already implemented.
   introspect a shared database until the reviewed data model is approved (Jira **P2A26E1-135**, "T01").
   Checkable condition: when T01 is approved, this bullet is replaced by a link to the approved model;
   as long as no such link appears here, do not create tables. Auth owns `auth.*`.
-- Core must eventually verify Auth access JWTs locally and use the UUID `sub`
-  as the business user ID. Never add a cross-service SQL foreign key to
-  `auth.users`. The contract is defined (rule 4 above, infra docs): signature with the shared
-  `JWT_SECRET`, claims `sub` (UUID), `role` (`user` | `admin`) and `exp`. The key type is still an open
-  point (infra docs, A23: asymmetric keys under consideration). The guard is not implemented yet: do not
-  expose unprotected business endpoints as production-ready.
+- Core must authenticate requests with the bearer token: SHA-256 hash it, then
+  `SELECT user_id, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
+  (no row => 401). `user_id` is the business user ID. Never add a cross-service SQL foreign key to
+  `auth.users`. Contract: infra docs 03 §6. No `JWT_SECRET` anymore. The guard is not implemented yet: do not
+  expose unprotected business endpoints as production-ready. The `SELECT` grant on `auth.sessions` comes
+  from Auth's migration.
 
 ## MVP domain constraints
 
@@ -102,7 +102,7 @@ Do not treat planned features as already implemented.
   `npm test -- --runInBand` and `npm run test:e2e -- --runInBand`. Unit and
   end-to-end tests currently do not verify a real PostgreSQL connection.
 - `GET /health/live` checks only process liveness, not database readiness.
-  Redis, business modules and JWT protection are not yet implemented.
+  Redis, business modules and session protection are not yet implemented.
 
 ## Production data: NestJS Observe
 
