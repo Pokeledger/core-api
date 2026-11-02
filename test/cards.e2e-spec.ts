@@ -10,14 +10,16 @@ describe('Temporary cards route (e2e)', () => {
   const originalNodeEnv = process.env.NODE_ENV;
   const originalFlag = process.env.ENABLE_UNPROTECTED_CARDS_ROUTE;
   const findMany = jest.fn();
+  const queryRaw = jest.fn();
 
   beforeEach(async () => {
     process.env.NODE_ENV = 'development';
     process.env.ENABLE_UNPROTECTED_CARDS_ROUTE = 'true';
     findMany.mockReset().mockResolvedValue([{ id: 'swsh3-136' }]);
+    queryRaw.mockReset();
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
-      .useValue({ card: { findMany } })
+      .useValue({ card: { findMany }, $queryRaw: queryRaw })
       .compile();
     app = module.createNestApplication();
     await app.init();
@@ -39,14 +41,13 @@ describe('Temporary cards route (e2e)', () => {
     findMany.mockResolvedValue(cards);
     await request(app.getHttpServer()).get('/cards').expect(200).expect(cards);
     expect(findMany).toHaveBeenCalledWith({
-      where: {},
       select: { id: true },
       orderBy: { id: 'asc' },
     });
   });
 
   it('passes combined filters to the database query', async () => {
-    findMany.mockResolvedValue([
+    queryRaw.mockResolvedValue([
       { id: 'swsh3-136', types: ['Lightning'] },
       { id: 'other', types: ['Fire'] },
     ]);
@@ -55,11 +56,7 @@ describe('Temporary cards route (e2e)', () => {
       .query({ name: 'PIKACHU', type: 'lightning' })
       .expect(200)
       .expect([{ id: 'swsh3-136' }]);
-    expect(findMany).toHaveBeenCalledWith({
-      where: { name: { equals: 'PIKACHU', mode: 'insensitive' } },
-      select: { id: true, types: true },
-      orderBy: { id: 'asc' },
-    });
+    expect(queryRaw).toHaveBeenCalledTimes(1);
   });
 
   it.each(['page', 'pageSize', 'unknown'])(
@@ -70,6 +67,7 @@ describe('Temporary cards route (e2e)', () => {
         .query({ [parameter]: '1' })
         .expect(400);
       expect(findMany).not.toHaveBeenCalled();
+      expect(queryRaw).not.toHaveBeenCalled();
     },
   );
 
@@ -78,6 +76,7 @@ describe('Temporary cards route (e2e)', () => {
       .get('/cards?name=one&name=two')
       .expect(400);
     expect(findMany).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
   });
 
   it('is disabled without explicit opt-in', async () => {

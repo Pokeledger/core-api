@@ -115,7 +115,7 @@ filtrent par correspondance exacte, sans distinction de casse. Plusieurs
 filtres sont combinés avec « et » ; `type` correspond à un élément du tableau
 `types`. Les autres paramètres de requête sont refusés. Les requêtes filtrées
 supposent que les colonnes correspondantes existent dans `catalog.cards`.
-Le filtre `type` est appliqué en mémoire après les autres filtres Prisma.
+Le filtre `type` est appliqué en mémoire après les autres filtres en base.
 
 Sans ces deux variables, `GET /cards` renvoie une réponse 404.
 
