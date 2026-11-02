@@ -42,9 +42,12 @@ La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
 gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
-Le schéma Prisma de ce dépôt est actuellement vide : il permet de générer un
-client PostgreSQL mais ne crée aucune table. Ne lancez pas de migration, de
-`db push` ou d'introspection sur une base partagée avant d'avoir défini les
+Le schéma Prisma de ce dépôt décrit une carte avec son identifiant et des
+champs indicatifs issus d'un exemple JSON. Ces champs sont ignorés par le
+client tant que leur correspondance avec la base n'est pas confirmée ; leurs
+types, noms et contraintes ne constituent pas une définition vérifiée de la
+table. Le schéma ne crée aucune table. Ne lancez pas de migration, de `db push`
+ou d'introspection sur une base partagée avant d'avoir défini les
 responsabilités avec les autres services.
 
 ## Démarrage local
@@ -70,6 +73,11 @@ Modifiez `.env` avec les paramètres de votre base :
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
 | `PORT` | Port HTTP ; `3000` par défaut |
 
+Le port PostgreSQL est configuré dans `DATABASE_URL`. La recherche interne
+par identifiant suppose une table existante `catalog.cards` avec une colonne
+`id` ; aucune table n'est créée par cette API et aucune route métier n'est
+encore exposée.
+
 Adaptez ou remplacez l'URL si votre `.env` existant pointe encore vers SQLite.
 N'utilisez pas d'identifiants de production en développement et ne commitez
 pas de secrets.
@@ -90,8 +98,21 @@ garantit donc pas que la base est accessible.
 | `GET /` | `Hello World!` | Route initiale du squelette |
 | `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
 
-Ces routes ne sont pas protégées. Aucune route métier ni route `/auth/*` n'est
-actuellement fournie.
+Ces routes ne sont pas protégées. Par défaut, aucune route métier ni route
+`/auth/*` n'est disponible.
+
+Pour expérimenter localement, une route temporaire non protégée peut être
+activée avec `NODE_ENV=development` et `ENABLE_UNPROTECTED_CARDS_ROUTE=true`.
+Elle suppose que `catalog.cards` existe déjà et ne doit pas être exposée en
+production. Les en-têtes `X-Page` et `X-Page-Size` définissent respectivement
+la page (1 par défaut) et sa taille (20 par défaut, maximum 100). La réponse
+contient uniquement les identifiants `id` déclarés dans le modèle Prisma :
+
+```sh
+curl -H "X-Page: 2" -H "X-Page-Size: 50" http://localhost:3000/cards
+```
+
+Sans ces deux variables, `GET /cards` renvoie une réponse 404.
 
 ## Commandes de développement
 

@@ -5,4 +5,30 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+  schemas  = ["catalog"]
+}
+
+model Card {
+  id String @id
+
+  // Champs indicatifs issus d'un exemple JSON, sans correspondance SQL verifiee.
+  // Ils sont ignores par le client jusqu'a confirmation du schema partage.
+  setId              String?  @ignore
+  name               String?  @ignore
+  number             String?  @ignore
+  imageSmall         String?  @ignore
+  imageLarge         String?  @ignore
+  rarity             String?  @ignore
+  supertype          String?  @ignore
+  subtypes           String[] @ignore
+  types              String[] @ignore
+  cardmarketLowPrice Float?   @ignore
+  tcgplayerLowPrice  Float?   @ignore
+  pricesUpdatedAt    String?  @ignore
+  cardmarketUrl      String?  @ignore
+  tcgplayerUrl       String?  @ignore
+  source             String?  @ignore
+
+  @@map("cards")
+  @@schema("catalog")
 }
