@@ -3,31 +3,53 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+
+export interface CardFilters {
+  name?: string;
+  setId?: string;
+  rarity?: string;
+  supertype?: string;
+  type?: string;
+}
 
 @Injectable()
 export class CardsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findPage(page = 1, pageSize = 20): Promise<{ id: string }[]> {
-    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
-      throw new BadRequestException('Page size must be between 1 and 100');
+  async findAll(filters: CardFilters = {}): Promise<{ id: string }[]> {
+    const where: Prisma.CardWhereInput = {};
+    for (const field of ['name', 'setId', 'rarity', 'supertype'] as const) {
+      const value = filters[field];
+      if (value !== undefined) {
+        where[field] = {
+          // Prisma uses ILIKE for case-insensitive PostgreSQL string filters.
+          equals: value.replace(/[\\%_]/g, '\\$&'),
+          mode: 'insensitive',
+        };
+      }
     }
 
-    const offset = (page - 1) * pageSize;
-    if (
-      !Number.isSafeInteger(page) ||
-      page < 1 ||
-      !Number.isSafeInteger(offset)
-    ) {
-      throw new BadRequestException('Invalid page number');
+    if (filters.type === undefined) {
+      return this.prisma.card.findMany({
+        where,
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      });
     }
 
-    return this.prisma.card.findMany({
+    const type = filters.type.toLowerCase();
+    const cards = await this.prisma.card.findMany({
+      where,
+      select: { id: true, types: true },
       orderBy: { id: 'asc' },
-      take: pageSize,
-      skip: offset,
     });
+    return cards
+      .filter((card) =>
+        card.types.some((cardType) => cardType.toLowerCase() === type),
+      )
+      .map(({ id }) => ({ id }));
   }
 
   async findById(id: string): Promise<{ id: string }> {
@@ -35,7 +57,10 @@ export class CardsService {
       throw new BadRequestException('Invalid card ID');
     }
 
-    const card = await this.prisma.card.findUnique({ where: { id } });
+    const card = await this.prisma.card.findUnique({
+      where: { id },
+      select: { id: true },
+    });
     if (!card) {
       throw new NotFoundException('Card not found');
     }

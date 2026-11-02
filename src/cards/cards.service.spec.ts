@@ -23,52 +23,84 @@ describe('CardsService', () => {
     service = module.get(CardsService);
   });
 
-  it.each([
-    [undefined, undefined, 20, 0],
-    [2, undefined, 20, 20],
-    [2, 1, 1, 1],
-    [3, 100, 100, 200],
-  ])('fetches page %s with size %s', async (page, pageSize, limit, offset) => {
-    const cards = [{ id: 'swsh3-136' }];
+  it('fetches all cards ordered by ID', async () => {
+    const cards = Array.from({ length: 25 }, (_, index) => ({
+      id: `card-${index}`,
+    }));
     findMany.mockResolvedValue(cards);
 
-    await expect(service.findPage(page, pageSize)).resolves.toEqual(cards);
+    await expect(service.findAll()).resolves.toEqual(cards);
     expect(findMany).toHaveBeenCalledWith({
+      where: {},
+      select: { id: true },
       orderBy: { id: 'asc' },
-      take: limit,
-      skip: offset,
     });
   });
 
-  it.each([0, -1, 1.5, 101, NaN, Infinity])(
-    'rejects invalid page size %s without querying',
-    async (pageSize) => {
-      await expect(service.findPage(1, pageSize)).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
-      expect(findMany).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each([0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER])(
-    'rejects invalid page number %s without querying',
-    async (page) => {
-      await expect(service.findPage(page)).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
-      expect(findMany).not.toHaveBeenCalled();
-    },
-  );
-
-  it('returns an empty page when there are no cards', async () => {
+  it('returns an empty list when there are no cards', async () => {
     findMany.mockResolvedValue([]);
-    await expect(service.findPage(3)).resolves.toEqual([]);
+    await expect(service.findAll()).resolves.toEqual([]);
   });
 
-  it('propagates database failures when fetching a page', async () => {
+  it.each(['name', 'setId', 'rarity', 'supertype'])(
+    'filters by %s without case sensitivity',
+    async (filter) => {
+      const cards = [{ id: 'card-1' }];
+      findMany.mockResolvedValue(cards);
+
+      await expect(service.findAll({ [filter]: 'Example' })).resolves.toEqual(
+        cards,
+      );
+      expect(findMany).toHaveBeenCalledWith({
+        where: { [filter]: { equals: 'Example', mode: 'insensitive' } },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      });
+    },
+  );
+
+  it('combines scalar filters and matches types case insensitively', async () => {
+    findMany.mockResolvedValue([
+      { id: 'card-1', types: ['Water', 'Lightning'] },
+      { id: 'card-2', types: ['Fire'] },
+      { id: 'card-3', types: [] },
+    ]);
+
+    await expect(
+      service.findAll({ name: 'Pikachu', type: 'LIGHTNING', rarity: '' }),
+    ).resolves.toEqual([{ id: 'card-1' }]);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        name: { equals: 'Pikachu', mode: 'insensitive' },
+        rarity: { equals: '', mode: 'insensitive' },
+      },
+      select: { id: true, types: true },
+      orderBy: { id: 'asc' },
+    });
+  });
+
+  it('treats SQL pattern characters as literal filter values', async () => {
+    findMany.mockResolvedValue([]);
+    await service.findAll({ name: String.raw`a%_\\b` });
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        name: { equals: String.raw`a\%\_\\\\b`, mode: 'insensitive' },
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+  });
+
+  it('propagates database failures when filtering cards', async () => {
     const error = new Error('Database unavailable');
     findMany.mockRejectedValue(error);
-    await expect(service.findPage()).rejects.toBe(error);
+    await expect(service.findAll({ type: 'Fire' })).rejects.toBe(error);
+  });
+
+  it('propagates database failures when fetching cards', async () => {
+    const error = new Error('Database unavailable');
+    findMany.mockRejectedValue(error);
+    await expect(service.findAll()).rejects.toBe(error);
   });
 
   it('fetches a card using its ID', async () => {
@@ -77,7 +109,10 @@ describe('CardsService', () => {
     findUnique.mockResolvedValue(card);
 
     await expect(service.findById(id)).resolves.toEqual(card);
-    expect(findUnique).toHaveBeenCalledWith({ where: { id } });
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { id },
+      select: { id: true },
+    });
   });
 
   it('rejects invalid IDs without querying', async () => {

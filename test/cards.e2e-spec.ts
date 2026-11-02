@@ -32,37 +32,50 @@ describe('Temporary cards route (e2e)', () => {
     else process.env.ENABLE_UNPROTECTED_CARDS_ROUTE = originalFlag;
   });
 
-  it('passes pagination headers to the service', async () => {
+  it('returns all cards without query parameters', async () => {
+    const cards = Array.from({ length: 25 }, (_, index) => ({
+      id: `card-${index}`,
+    }));
+    findMany.mockResolvedValue(cards);
+    await request(app.getHttpServer()).get('/cards').expect(200).expect(cards);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {},
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+  });
+
+  it('passes combined filters to the database query', async () => {
+    findMany.mockResolvedValue([
+      { id: 'swsh3-136', types: ['Lightning'] },
+      { id: 'other', types: ['Fire'] },
+    ]);
     await request(app.getHttpServer())
       .get('/cards')
-      .set('X-Page', '2')
-      .set('X-Page-Size', '50')
+      .query({ name: 'PIKACHU', type: 'lightning' })
       .expect(200)
       .expect([{ id: 'swsh3-136' }]);
     expect(findMany).toHaveBeenCalledWith({
+      where: { name: { equals: 'PIKACHU', mode: 'insensitive' } },
+      select: { id: true, types: true },
       orderBy: { id: 'asc' },
-      take: 50,
-      skip: 50,
     });
   });
 
-  it('uses the default pagination when headers are absent', async () => {
-    await request(app.getHttpServer()).get('/cards').expect(200);
-    expect(findMany).toHaveBeenCalledWith({
-      orderBy: { id: 'asc' },
-      take: 20,
-      skip: 0,
-    });
-  });
+  it.each(['page', 'pageSize', 'unknown'])(
+    'rejects unsupported query parameter %s',
+    async (parameter) => {
+      await request(app.getHttpServer())
+        .get('/cards')
+        .query({ [parameter]: '1' })
+        .expect(400);
+      expect(findMany).not.toHaveBeenCalled();
+    },
+  );
 
-  it.each([
-    ['X-Page', '0'],
-    ['X-Page-Size', '101'],
-    ['X-Page-Size', '1.5'],
-  ])('rejects invalid %s: %s', async (header, value) => {
+  it('rejects repeated filter parameters', async () => {
     await request(app.getHttpServer())
-      .get('/cards')
-      .set(header, value)
+      .get('/cards?name=one&name=two')
       .expect(400);
     expect(findMany).not.toHaveBeenCalled();
   });

@@ -42,11 +42,10 @@ La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
 gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
-Le schéma Prisma de ce dépôt décrit une carte avec son identifiant et des
-champs indicatifs issus d'un exemple JSON. Ces champs sont ignorés par le
-client tant que leur correspondance avec la base n'est pas confirmée ; leurs
-types, noms et contraintes ne constituent pas une définition vérifiée de la
-table. Le schéma ne crée aucune table. Ne lancez pas de migration, de `db push`
+Le schéma Prisma de ce dépôt décrit une carte avec son identifiant et les
+champs utilisés pour les filtres. Les autres champs indicatifs issus d'un
+exemple JSON restent ignorés par le client. Le schéma ne crée aucune table.
+Ne lancez pas de migration, de `db push`
 ou d'introspection sur une base partagée avant d'avoir défini les
 responsabilités avec les autres services.
 
@@ -104,13 +103,19 @@ Ces routes ne sont pas protégées. Par défaut, aucune route métier ni route
 Pour expérimenter localement, une route temporaire non protégée peut être
 activée avec `NODE_ENV=development` et `ENABLE_UNPROTECTED_CARDS_ROUTE=true`.
 Elle suppose que `catalog.cards` existe déjà et ne doit pas être exposée en
-production. Les en-têtes `X-Page` et `X-Page-Size` définissent respectivement
-la page (1 par défaut) et sa taille (20 par défaut, maximum 100). La réponse
-contient uniquement les identifiants `id` déclarés dans le modèle Prisma :
+production. Sans paramètre, la réponse contient tous les identifiants `id`
+déclarés dans le modèle Prisma, sans pagination :
 
 ```sh
-curl -H "X-Page: 2" -H "X-Page-Size: 50" http://localhost:3000/cards
+curl 'http://localhost:3000/cards'
 ```
+
+Les paramètres de requête `name`, `setId`, `rarity`, `supertype` et `type`
+filtrent par correspondance exacte, sans distinction de casse. Plusieurs
+filtres sont combinés avec « et » ; `type` correspond à un élément du tableau
+`types`. Les autres paramètres de requête sont refusés. Les requêtes filtrées
+supposent que les colonnes correspondantes existent dans `catalog.cards`.
+Le filtre `type` est appliqué en mémoire après les autres filtres Prisma.
 
 Sans ces deux variables, `GET /cards` renvoie une réponse 404.
 
