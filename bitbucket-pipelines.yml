@@ -11,7 +11,6 @@ pipelines:
             - npm install -g @anthropic-ai/claude-code@2.1.280
             - |
               set -eo pipefail
-              if [ "$BITBUCKET_BRANCH" = "develop" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" = "main" ]; then echo "PR develop vers main : review ignorée."; exit 0; fi
               API="https://api.bitbucket.org/2.0/repositories/$BITBUCKET_REPO_FULL_NAME/pullrequests/$BITBUCKET_PR_ID"
               AUTH="Authorization: Bearer $BITBUCKET_REVIEW_TOKEN"
               curl -fsSL -H "$AUTH" "$API/diff" -o /tmp/pr.diff
