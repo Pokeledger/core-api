@@ -20,11 +20,16 @@ pipelines:
               caches:
                 - node
               script:
-                - npm ci                   # installe les paquets exactement comme dans package-lock.json
-                - npm run prisma:generate  # crée le client Prisma (lint et build en ont besoin)
-                - npm run lint             # vérifie que le code est propre
-                - npm run build            # vérifie que le code se compile
-                - npm test                 # lance les tests
+                - |
+                  set -eo pipefail
+                  # Ce robot lance du code venant de la PR (tests, scripts npm).
+                  # On retire les secrets avant : ce code ne doit pas pouvoir les lire.
+                  unset BITBUCKET_REVIEW_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
+                  npm ci                   # installe les paquets exactement comme dans package-lock.json
+                  npm run prisma:generate  # crée le client Prisma (lint et build en ont besoin)
+                  npm run lint             # vérifie que le code est propre
+                  npm run build            # vérifie que le code se compile
+                  npm test                 # lance les tests
 
           - step:
               name: Claude review
