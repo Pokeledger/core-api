@@ -138,6 +138,18 @@ En déploiement, fournissez les variables et secrets par le mécanisme de votre
 environnement, sans les intégrer à l'image. Comme pour le démarrage local,
 `GET /health/live` ne vérifie pas la connexion à PostgreSQL.
 
+Prisma 7 utilise ici l'adaptateur PostgreSQL et le compilateur de requêtes
+WebAssembly inclus dans `@prisma/client` ; aucun moteur natif ne doit être
+copié dans l'image. Pour vérifier le client compilé dans l'image de production
+avec une base PostgreSQL temporaire et isolée :
+
+```sh
+sh test/docker-prisma-smoke.sh
+```
+
+Cette vérification nécessite Docker et Node.js. Elle ne modifie aucune base
+existante.
+
 ## Routes disponibles
 
 | Méthode et route | Réponse | Portée |
