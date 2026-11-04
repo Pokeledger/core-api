@@ -1,16 +1,13 @@
 # Bitbucket Pipelines : ce qui tourne automatiquement sur les pull requests.
 #
 # Deux étapes, indépendantes l'une de l'autre :
-#   1. "Qualité du code" : un robot SANS IA qui vérifie les fichiers de ce repo.
+#   1. "Qualité du code" : un robot SANS IA qui lance lint, build et tests.
 #      Résultat sûr : vert (ça passe) ou rouge (ça casse). C'est le CI.
 #      Elle tourne à CHAQUE push dans la pull request.
 #   2. "Claude review"   : une IA qui lit les changements et écrit un avis
 #      en commentaire. Elle ne bloque rien, c'est une aide.
 #      Elle tourne UNE SEULE FOIS, à l'ouverture de la pull request.
 #      Si Claude n'a plus de crédits, elle le signale en commentaire et reste verte.
-#
-# Ce repo ne contient pas de code métier : l'étape 1 vérifie surtout que la
-# configuration Docker est valide et qu'aucun secret n'est versionné.
 #
 # Voir docs : https://support.atlassian.com/bitbucket-cloud/docs/get-started-with-bitbucket-pipelines/
 
@@ -29,22 +26,20 @@ pipelines:
     '**':
       - step:
           name: Qualité du code
-          image: docker:27-cli
           max-time: 10
-          services:
-            - docker
+          caches:
+            - node
           script:
-            # Les secrets ne servent pas ici : on les retire avant de toucher aux fichiers de la PR.
-            - unset BITBUCKET_REVIEW_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
-            - apk add --no-cache bash git
-            # 1. Le vrai .env (avec les mots de passe) ne doit jamais être dans git.
-            # Entre guillemets : sans eux, YAML lit « ERREUR : » comme une clé et Bitbucket refuse le fichier.
-            - 'test -z "$(git ls-files .env)" || { echo "ERREUR : .env est versionné"; exit 1; }'
-            # 2. Le fichier docker-compose.yml doit être valide (tous profils compris).
-            - cp .env.example .env
-            - docker compose --profile '*' config -q
-            # 3. Les scripts .sh ne doivent pas avoir d'erreur de syntaxe.
-            - for f in *.sh scripts/*.sh; do bash -n "$f"; done
+            - |
+              set -eo pipefail
+              # Ce robot lance du code venant de la PR (tests, scripts npm).
+              # On retire les secrets avant : ce code ne doit pas pouvoir les lire.
+              unset BITBUCKET_REVIEW_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
+              npm ci                   # installe les paquets exactement comme dans package-lock.json
+              npm run prisma:generate  # crée le client Prisma (lint et build en ont besoin)
+              npm run lint             # vérifie que le code est propre
+              npm run build            # vérifie que le code se compile
+              npm test                 # lance les tests
 
   custom:
     claude-review:
@@ -52,10 +47,10 @@ pipelines:
           name: Claude review
           max-time: 15
           script:
+            - apt-get update && apt-get install -y jq
+            - npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.314
             - |
               set -eo pipefail
-              apt-get update && apt-get install -y jq
-              npm install -g @anthropic-ai/claude-code@2.1.314
               # Un pipeline lancé par un trigger ne reçoit pas BITBUCKET_PR_ID : on retrouve la PR ouverte de la branche.
               AUTH="Authorization: Bearer $BITBUCKET_REVIEW_TOKEN"
               if [ -z "$BITBUCKET_PR_ID" ]; then
@@ -85,7 +80,8 @@ pipelines:
                   jq -n '{content: {raw: "⚠️ Revue Claude non effectuée : crédits épuisés ou limite d'\''utilisation atteinte. Une revue humaine est nécessaire."}}' | curl -fsS -X POST -H "$AUTH" -H "Content-Type: application/json" -d @- "$API/comments" || true
                   exit 0
                 fi
-                echo "La revue Claude a échoué (code $CLAUDE_STATUS)."
+                echo "La revue Claude a échoué (code $CLAUDE_STATUS). Sortie de claude :"
+                cat /tmp/review.md
                 exit 1
               fi
               jq -n --rawfile body /tmp/review.md '{content: {raw: $body}}' | curl -fsS -X POST -H "$AUTH" -H "Content-Type: application/json" -d @- "$API/comments"
