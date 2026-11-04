@@ -1,0 +1,17 @@
+services:
+  core-api:
+    build:
+      context: .
+      target: development
+    env_file:
+      - .env
+    environment:
+      PORT: "${PORT:-3000}"
+    ports:
+      - "${PORT:-3000}:${PORT:-3000}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./src:/app/src
+      - /app/src/generated/prisma
+      - ./prisma:/app/prisma:ro

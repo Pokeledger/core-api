@@ -83,6 +83,66 @@ L'API écoute par défaut sur le port `3000`. Prisma établit la connexion à
 PostgreSQL à la première requête, pas au démarrage : une API démarrée ne
 garantit donc pas que la base est accessible.
 
+## Docker
+
+Docker ne démarre que l'API : PostgreSQL doit déjà être accessible. Aucun
+schéma ni migration n'est appliqué automatiquement.
+
+### Développement
+
+Si ce n'est pas déjà fait, créez le fichier d'environnement :
+
+```sh
+cp .env.example .env
+```
+
+Dans `.env`, configurez `DATABASE_URL` avec l'adresse accessible
+depuis le conteneur et, au besoin, `PORT`. `localhost` désigne le conteneur
+lui-même : pour une base publiée sur la machine hôte, utilisez
+`host.docker.internal` et le port publié. La base doit accepter les connexions
+depuis le réseau Docker. Si elle n'est accessible que sur un réseau Docker
+privé, reliez l'API à ce réseau et utilisez le nom DNS de la base.
+Cette adresse peut différer de celle utilisée lorsque l'API tourne directement
+sur l'hôte. Ne commitez pas ce fichier, qui peut contenir des identifiants.
+
+```sh
+docker compose up -d --build
+```
+
+Les modifications dans `src/` sont rechargées automatiquement. Après une
+modification du schéma Prisma, régénérez le client dans le conteneur avec
+`docker compose exec core-api npm run prisma:generate`.
+Après une modification des dépendances ou de la configuration de compilation,
+reconstruisez l'image avec la commande `up --build` ci-dessus.
+Pour consulter les logs : `docker compose logs -f`.
+Pour arrêter les conteneurs : `docker compose down`.
+
+### Image de déploiement
+
+```sh
+docker build -t pokeledger-core-api .
+docker run --rm --env-file .env \
+  --add-host host.docker.internal:host-gateway \
+  -p 3000:3000 pokeledger-core-api
+```
+
+L'exemple publie le port `3000` ; adaptez le mappage si `PORT` est différent.
+En déploiement, fournissez les variables et secrets par le mécanisme de votre
+environnement, sans les intégrer à l'image. Comme pour le démarrage local,
+`GET /health/live` ne vérifie pas la connexion à PostgreSQL.
+
+Prisma 7 utilise ici l'adaptateur PostgreSQL et le compilateur de requêtes
+WebAssembly inclus dans `@prisma/client` ; aucun moteur natif ne doit être
+copié dans l'image. Pour vérifier le client compilé dans l'image de production
+avec une base PostgreSQL temporaire et isolée :
+
+```sh
+sh test/docker-prisma-smoke.sh
+```
+
+Cette vérification nécessite Docker et Node.js. Elle ne modifie aucune base
+existante.
+
 ## Routes disponibles
 
 | Méthode et route | Réponse | Portée |
