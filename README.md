@@ -42,12 +42,14 @@ La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
 gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
-Le schéma Prisma de ce dépôt décrit une carte avec son identifiant et les
-champs utilisés pour les filtres. Les autres champs indicatifs issus d'un
-exemple JSON restent ignorés par le client. Le schéma ne crée aucune table.
-Ne lancez pas de migration, de `db push`
-ou d'introspection sur une base partagée avant d'avoir défini les
-responsabilités avec les autres services.
+Le schéma Prisma de ce dépôt décrit les cartes du catalogue et les modèles
+`Binder`, `BinderCard` et `CardState` du schéma `collection`. Les autres
+champs indicatifs issus d'un exemple JSON restent ignorés par le client. Ces
+définitions ne créent aucune table par elles-mêmes. Une migration de renommage
+des anciens objets est préparée, mais n'a pas été appliquée. Ne lancez pas de
+migration, de `db push` ni d'introspection sur une base partagée avant d'avoir
+défini les responsabilités avec les autres services et vérifié les noms
+physiques attendus.
 
 ## Démarrage local
 
@@ -156,9 +158,60 @@ existante.
 | --- | --- | --- |
 | `GET /` | `Hello World!` | Route initiale du squelette |
 | `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
+| `GET /:userId/binder?name=...` | Liste les classeurs de l'utilisateur, filtre optionnel sur le nom | Développement uniquement |
+| `GET /:userId/binder/:binderId` | Détail d'un classeur de l'utilisateur | Développement uniquement |
+| `POST /:userId/binder` | Crée un binder (`name`, `complete`) | Développement uniquement |
+| `PUT /:userId/binder/:binderId` | Modifie un binder | Développement uniquement |
+| `DELETE /:userId/binder/:binderId` | Supprime un binder | Développement uniquement |
+| `GET /binder/:binderId/cards?name=...&state=...&scanned=true` | Liste les cartes avec filtres optionnels par nom, état et statut scanné | Développement uniquement |
+| `GET /binder/:binderId/cards/:binderCardId` | Détail d'une carte du binder | Développement uniquement |
+| `POST /binder/:binderId/cards` | Ajoute une carte (`cardId`, `scanned`, `quantity`, `state` ou `states` optionnel) | Développement uniquement |
+| `POST /binder/:binderId/manual-cards` | Ajoute une carte hors catalogue (`name`, `scanned`, `quantity`; `setName` et `number` facultatifs) | Développement uniquement |
+| `PUT /binder/:binderId/cards/:binderCardId` | Modifie l'association carte-binder | Développement uniquement |
+| `DELETE /binder/:binderId/cards/:binderCardId` | Retire une carte du binder | Développement uniquement |
+| `POST /binder/:binderId/cards/:binderCardId/states` | Ajoute un état et sa quantité (`state`, `quantity`) | Développement uniquement |
+| `PUT /binder/:binderId/cards/:binderCardId/states/:cardStateId` | Modifie un état ou sa quantité | Développement uniquement |
+| `DELETE /binder/:binderId/cards/:binderCardId/states/:cardStateId` | Retire un état | Développement uniquement |
 
-Ces routes ne sont pas protégées. Par défaut, aucune route métier ni route
+Ces routes ne sont pas protégées. Pour activer les routes classeur localement,
+définissez `NODE_ENV=development` et
+`ENABLE_UNPROTECTED_BINDERS_ROUTE=true`. Elles sont masquées dans les autres
+environnements et ne doivent pas être exposées en production avant
+l'implémentation du guard de session. Par défaut, aucune route métier ni route
 `/auth/*` n'est disponible.
+
+Les paramètres `userId` doivent être des UUID et `binderId`, `binderCardId`
+et `cardStateId` des entiers. Les routes interrogent les tables
+`collection.Binder`, `collection.BinderCard` et `collection.CardState`.
+`CardState` référence un `BinderCard` via `binderCardId`; une association peut
+donc porter plusieurs états et quantités d'état. Les états autorisés sont
+`normal`, `holographique`, `reverse-holo` et `full-holo`. Le retrait d'une
+association supprime aussi ses états en cascade. La somme des quantités des
+états est vérifiée lors de l'ajout ou de la modification d'un état ainsi que
+lors de la modification de la quantité de la carte. Ces écritures utilisent des transactions sérialisables
+pour prévenir les dépassements dus aux mises à jour concurrentes.
+À l'ajout d'une carte, son état initial est `normal` par défaut et sa quantité
+égale celle de `BinderCard`. Le champ optionnel `state` choisit un seul état
+pour toute la quantité. Pour répartir la quantité entre plusieurs états,
+envoyez plutôt `states`, un tableau d'objets `{ state, quantity }` avec des états
+distincts. La somme de leurs quantités doit être inférieure ou égale à la
+quantité de `BinderCard`. Une même association ne peut pas avoir deux lignes
+`CardState` pour le même état. Répéter l'ajout de la même carte dans un binder
+augmente la quantité de l'association existante et ajoute les quantités à
+chaque état correspondant; un état manquant est créé. Dans ce cas, `scanned`
+prend la valeur du dernier ajout. Répéter l'ajout d'un état via la route
+`/states` incrémente aussi la quantité de cet état existant.
+Les quantités doivent être des entiers strictement positifs.
+`POST /binder/:binderId/cards` vérifie que `cardId` existe dans le catalogue
+et renvoie 404 sinon. Une carte absente du catalogue doit être ajoutée par
+`POST /binder/:binderId/manual-cards`; elle est enregistrée avec `name`
+obligatoire et `setName`/`number` facultatifs, sans créer d'entrée catalogue.
+Le filtre `name` de la liste des binders cherche dans `Binder.name`. Dans la
+liste des cartes, `name` recherche dans `catalog.cards` et dans les noms des
+cartes saisies manuellement, `state` recherche dans l'état de
+`collection.CardState` (valeur exacte parmi les quatre états autorisés), et
+`scanned` accepte `true` ou `false`. La recherche de nom est partielle et
+insensible à la casse.
 
 Pour expérimenter localement, une route temporaire non protégée peut être
 activée avec `NODE_ENV=development` et `ENABLE_UNPROTECTED_CARDS_ROUTE=true`.

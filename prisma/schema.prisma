@@ -5,11 +5,22 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  schemas  = ["catalog"]
+  schemas  = ["catalog", "collection"]
+}
+
+enum CardStateValue {
+  normal
+  holographique
+  reverse_holo @map("reverse-holo")
+  full_holo    @map("full-holo")
+
+  @@schema("collection")
 }
 
 model Card {
   id String @id
+
+  binderCards BinderCard[]
 
   setId              String?
   name               String?
@@ -31,4 +42,44 @@ model Card {
 
   @@map("cards")
   @@schema("catalog")
+}
+
+model Binder {
+  id       Int          @id @default(autoincrement())
+  userId   String       @db.Uuid
+  name     String
+  complete Boolean
+  cards    BinderCard[]
+
+  @@schema("collection")
+}
+
+model BinderCard {
+  id       Int         @id @default(autoincrement())
+  binderId Int
+  cardId   String?
+  scanned  Boolean
+  quantity Int
+  manualName    String?
+  manualSetName String?
+  manualNumber  String?
+
+  binder Binder      @relation(fields: [binderId], references: [id])
+  card   Card?       @relation(fields: [cardId], references: [id])
+  states CardState[]
+
+  @@unique([binderId, cardId])
+  @@schema("collection")
+}
+
+model CardState {
+  id           Int            @id @default(autoincrement())
+  binderCardId Int
+  state        CardStateValue
+  quantity     Int
+
+  binderCard BinderCard @relation(fields: [binderCardId], references: [id], onDelete: Cascade)
+
+  @@unique([binderCardId, state])
+  @@schema("collection")
 }

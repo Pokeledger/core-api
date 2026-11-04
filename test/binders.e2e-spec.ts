@@ -1,0 +1,651 @@
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { App } from 'supertest/types';
+import { AppModule } from '../src/app.module';
+import { PrismaService } from '../src/prisma/prisma.service';
+
+describe('Binder API (e2e)', () => {
+  let app: INestApplication<App>;
+  const mockUser = { id: 'a3bb189e-8bf9-3888-9912-ace4e6543002' };
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalFlag = process.env.ENABLE_UNPROTECTED_BINDERS_ROUTE;
+  const binder = {
+    findMany: jest.fn(),
+    findFirst: jest.fn(),
+    findUnique: jest.fn(),
+    create: jest.fn(),
+    updateMany: jest.fn(),
+    deleteMany: jest.fn(),
+  };
+  const binderCard = {
+    findMany: jest.fn(),
+    findFirst: jest.fn(),
+    findUnique: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+    updateMany: jest.fn(),
+    deleteMany: jest.fn(),
+  };
+  const cardState = {
+    aggregate: jest.fn(),
+    findFirst: jest.fn(),
+    create: jest.fn(),
+    upsert: jest.fn(),
+    update: jest.fn(),
+    deleteMany: jest.fn(),
+  };
+  const catalogCard = {
+    findUnique: jest.fn(),
+  };
+  const transaction = jest.fn();
+  const transactionClient = { binderCard, cardState, card: catalogCard };
+
+  beforeEach(async () => {
+    process.env.NODE_ENV = 'development';
+    process.env.ENABLE_UNPROTECTED_BINDERS_ROUTE = 'true';
+    for (const model of [binder, binderCard, cardState, catalogCard]) {
+      for (const method of Object.values(model)) method.mockReset();
+    }
+    catalogCard.findUnique.mockResolvedValue({ id: 'sv1-1' });
+    transaction.mockReset();
+    transaction.mockImplementation((operation) =>
+      typeof operation === 'function'
+        ? operation(transactionClient)
+        : Promise.all(operation),
+    );
+
+    const module = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue({
+        binder,
+        binderCard,
+        cardState,
+        card: catalogCard,
+        $transaction: transaction,
+      })
+      .compile();
+    app = module.createNestApplication();
+    await app.init();
+  });
+
+  afterEach(async () => {
+    await app.close();
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+    if (originalFlag === undefined)
+      delete process.env.ENABLE_UNPROTECTED_BINDERS_ROUTE;
+    else process.env.ENABLE_UNPROTECTED_BINDERS_ROUTE = originalFlag;
+  });
+
+  it('lists binders for a user', async () => {
+    const binders = [{ id: 8, userId: mockUser.id, name: 'Favoris' }];
+    binder.findMany.mockResolvedValue(binders);
+
+    await request(app.getHttpServer())
+      .get(`/${mockUser.id}/binder`)
+      .expect(200)
+      .expect(binders);
+    expect(binder.findMany).toHaveBeenCalledWith({
+      where: { userId: mockUser.id },
+      orderBy: { id: 'asc' },
+    });
+  });
+
+  it('filters binders by name', async () => {
+    binder.findMany.mockResolvedValue([]);
+
+    await request(app.getHttpServer())
+      .get(`/${mockUser.id}/binder`)
+      .query({ name: 'favoris' })
+      .expect(200)
+      .expect([]);
+    expect(binder.findMany).toHaveBeenCalledWith({
+      where: {
+        userId: mockUser.id,
+        name: { contains: 'favoris', mode: 'insensitive' },
+      },
+      orderBy: { id: 'asc' },
+    });
+  });
+
+  it('filters binder cards by card name, state and scanned status', async () => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    binderCard.findMany.mockResolvedValue([]);
+
+    await request(app.getHttpServer())
+      .get('/binder/8/cards')
+      .query({ name: 'pikachu', state: 'full-holo', scanned: 'false' })
+      .expect(200)
+      .expect([]);
+    expect(binderCard.findMany).toHaveBeenCalledWith({
+      where: {
+        binderId: 8,
+        OR: [
+          {
+            card: {
+              is: { name: { contains: 'pikachu', mode: 'insensitive' } },
+            },
+          },
+          { manualName: { contains: 'pikachu', mode: 'insensitive' } },
+        ],
+        states: {
+          some: { state: 'full_holo' },
+        },
+        scanned: false,
+      },
+      include: { card: true, states: true },
+      orderBy: { id: 'asc' },
+    });
+  });
+
+  it('rejects invalid binder card filters', async () => {
+    await request(app.getHttpServer())
+      .get('/binder/8/cards')
+      .query({ scanned: 'yes' })
+      .expect(400);
+    expect(binder.findUnique).not.toHaveBeenCalled();
+    expect(binderCard.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each(['holo', 'full_holo', 'reverse'])(
+    'rejects unsupported card state filter %s',
+    async (state) => {
+      await request(app.getHttpServer())
+        .get('/binder/8/cards')
+        .query({ state })
+        .expect(400);
+      expect(binder.findUnique).not.toHaveBeenCalled();
+      expect(binderCard.findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['normal', 'normal'],
+    ['holographique', 'holographique'],
+    ['reverse-holo', 'reverse_holo'],
+    ['full-holo', 'full_holo'],
+  ])('filters by the supported card state %s', async (state, prismaEtat) => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    binderCard.findMany.mockResolvedValue([]);
+
+    await request(app.getHttpServer())
+      .get('/binder/8/cards')
+      .query({ state })
+      .expect(200)
+      .expect([]);
+    expect(binderCard.findMany).toHaveBeenCalledWith({
+      where: {
+        binderId: 8,
+        states: { some: { state: prismaEtat } },
+      },
+      include: { card: true, states: true },
+      orderBy: { id: 'asc' },
+    });
+  });
+
+  it('creates multiple distinct states when adding a card', async () => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    binderCard.create.mockResolvedValue({ id: 12 });
+
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send({
+        cardId: 'sv1-1',
+        scanned: false,
+        quantity: 5,
+        states: [
+          { state: 'normal', quantity: 2 },
+          { state: 'reverse-holo', quantity: 3 },
+        ],
+      })
+      .expect(201);
+    expect(binderCard.create).toHaveBeenCalledWith({
+      data: {
+        binderId: 8,
+        cardId: 'sv1-1',
+        scanned: false,
+        quantity: 5,
+        states: {
+          create: [
+            { state: 'normal', quantity: 2 },
+            { state: 'reverse_holo', quantity: 3 },
+          ],
+        },
+      },
+      include: { card: true, states: true },
+    });
+  });
+
+  it('rejects a catalog card that does not exist', async () => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    catalogCard.findUnique.mockResolvedValue(null);
+
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send({
+        cardId: 'unknown-card',
+        scanned: false,
+        quantity: 1,
+      })
+      .expect(404);
+    expect(catalogCard.findUnique).toHaveBeenCalledWith({
+      where: { id: 'unknown-card' },
+      select: { id: true },
+    });
+    expect(binderCard.create).not.toHaveBeenCalled();
+  });
+
+  it('adds an out-of-catalog card through the separate manual route', async () => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    const manualCard = {
+      id: 13,
+      binderId: 8,
+      cardId: null,
+      manualName: 'Promo spéciale',
+      manualSetName: 'Promo',
+      manualNumber: 'P-01',
+      scanned: false,
+      quantity: 2,
+      states: [{ state: 'normal', quantity: 2 }],
+    };
+    binderCard.create.mockResolvedValue(manualCard);
+
+    await request(app.getHttpServer())
+      .post('/binder/8/manual-cards')
+      .send({
+        name: 'Promo spéciale',
+        setName: 'Promo',
+        number: 'P-01',
+        scanned: false,
+        quantity: 2,
+      })
+      .expect(201)
+      .expect(manualCard);
+    expect(binderCard.create).toHaveBeenCalledWith({
+      data: {
+        binderId: 8,
+        scanned: false,
+        quantity: 2,
+        manualName: 'Promo spéciale',
+        manualSetName: 'Promo',
+        manualNumber: 'P-01',
+        states: { create: { state: 'normal', quantity: 2 } },
+      },
+      include: { card: true, states: true },
+    });
+    expect(catalogCard.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('requires a name for manual cards', async () => {
+    await request(app.getHttpServer())
+      .post('/binder/8/manual-cards')
+      .send({ scanned: false, quantity: 1 })
+      .expect(400);
+    expect(binderCard.create).not.toHaveBeenCalled();
+  });
+
+  it.each([0, -1])(
+    'rejects non-positive quantities across binder card operations (%s)',
+    async (quantity) => {
+      await request(app.getHttpServer())
+        .post('/binder/8/cards')
+        .send({ cardId: 'sv1-1', scanned: false, quantity })
+        .expect(400);
+      await request(app.getHttpServer())
+        .put('/binder/8/cards/12')
+        .send({ quantity })
+        .expect(400);
+      await request(app.getHttpServer())
+        .post('/binder/8/cards/12/states')
+        .send({ state: 'normal', quantity })
+        .expect(400);
+      await request(app.getHttpServer())
+        .put('/binder/8/cards/12/states/21')
+        .send({ quantity })
+        .expect(400);
+      await request(app.getHttpServer())
+        .post('/binder/8/manual-cards')
+        .send({ name: 'Manual', scanned: false, quantity })
+        .expect(400);
+
+      expect(binderCard.create).not.toHaveBeenCalled();
+      expect(binderCard.update).not.toHaveBeenCalled();
+      expect(cardState.create).not.toHaveBeenCalled();
+      expect(cardState.upsert).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects initial state quantities above the card quantity', async () => {
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send({
+        cardId: 'sv1-1',
+        scanned: false,
+        quantity: 4,
+        states: [
+          { state: 'normal', quantity: 3 },
+          { state: 'holographique', quantity: 2 },
+        ],
+      })
+      .expect(400);
+    expect(binderCard.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects duplicate states in the initial card state list', async () => {
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send({
+        cardId: 'sv1-1',
+        scanned: false,
+        quantity: 4,
+        states: [
+          { state: 'normal', quantity: 1 },
+          { state: 'normal', quantity: 2 },
+        ],
+      })
+      .expect(400);
+    expect(binderCard.create).not.toHaveBeenCalled();
+  });
+
+  it('returns a card association from the requested binder', async () => {
+    const association = { id: 12, binderId: 8, cardId: 'sv1-1' };
+    binderCard.findFirst.mockResolvedValue(association);
+
+    await request(app.getHttpServer())
+      .get('/binder/8/cards/12')
+      .expect(200)
+      .expect(association);
+    expect(binderCard.findFirst).toHaveBeenCalledWith({
+      where: { id: 12, binderId: 8 },
+      include: { card: true, states: true },
+    });
+  });
+
+  it('adds a card association with normal state by default', async () => {
+    const body = {
+      cardId: 'sv1-1',
+      scanned: true,
+      quantity: 1,
+    };
+    const association = { id: 12, binderId: 8, ...body };
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    binderCard.create.mockResolvedValue(association);
+
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send(body)
+      .expect(201)
+      .expect(association);
+    expect(binderCard.create).toHaveBeenCalledWith({
+      data: {
+        binderId: 8,
+        cardId: 'sv1-1',
+        scanned: true,
+        quantity: 1,
+        states: { create: { state: 'normal', quantity: 1 } },
+      },
+      include: { card: true, states: true },
+    });
+  });
+
+  it('increments quantity when the same card and state are added again', async () => {
+    const firstAssociation = {
+      id: 12,
+      binderId: 8,
+      cardId: 'sv1-1',
+      quantity: 1,
+      scanned: false,
+      states: [{ state: 'normal', quantity: 1 }],
+    };
+    const mergedAssociation = {
+      ...firstAssociation,
+      quantity: 3,
+      states: [{ state: 'normal', quantity: 3 }],
+    };
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    binderCard.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 12, quantity: 1 })
+      .mockResolvedValueOnce(mergedAssociation);
+    binderCard.create.mockResolvedValue(firstAssociation);
+    cardState.aggregate.mockResolvedValue({ _sum: { quantity: 1 } });
+
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send({
+        cardId: 'sv1-1',
+        scanned: false,
+        quantity: 1,
+      })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send({
+        cardId: 'sv1-1',
+        scanned: false,
+        quantity: 2,
+      })
+      .expect(201)
+      .expect(mergedAssociation);
+
+    expect(binderCard.update).toHaveBeenCalledWith({
+      where: { id: 12 },
+      data: { quantity: { increment: 2 }, scanned: false },
+    });
+    expect(cardState.upsert).toHaveBeenCalledWith({
+      where: {
+        binderCardId_state: { binderCardId: 12, state: 'normal' },
+      },
+      create: {
+        binderCardId: 12,
+        state: 'normal',
+        quantity: 2,
+      },
+      update: { quantity: { increment: 2 } },
+    });
+  });
+
+  it.each([
+    ['holographique', 'holographique'],
+    ['reverse-holo', 'reverse_holo'],
+    ['full-holo', 'full_holo'],
+  ])('adds a card with the requested %s state', async (state, prismaEtat) => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    binderCard.create.mockResolvedValue({
+      id: 12,
+      states: [{ state: prismaEtat, quantity: 2 }],
+    });
+
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send({
+        cardId: 'sv1-1',
+        scanned: false,
+        quantity: 2,
+        state,
+      })
+      .expect(201);
+    expect(binderCard.create).toHaveBeenCalledWith({
+      data: {
+        binderId: 8,
+        cardId: 'sv1-1',
+        scanned: false,
+        quantity: 2,
+        states: { create: { state: prismaEtat, quantity: 2 } },
+      },
+      include: { card: true, states: true },
+    });
+  });
+
+  it('rejects unsupported initial card state', async () => {
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send({
+        cardId: 'sv1-1',
+        scanned: false,
+        quantity: 1,
+        state: 'holo',
+      })
+      .expect(400);
+    expect(binder.findUnique).not.toHaveBeenCalled();
+    expect(binderCard.create).not.toHaveBeenCalled();
+  });
+
+  it('adds a card state when its quantity fits the card quantity', async () => {
+    const body = { state: 'reverse-holo', quantity: 1 };
+    const created = {
+      id: 21,
+      binderCardId: 12,
+      state: 'reverse_holo',
+      quantity: 1,
+    };
+    binderCard.findFirst.mockResolvedValue({ id: 12, quantity: 3 });
+    cardState.aggregate.mockResolvedValue({ _sum: { quantity: 1 } });
+    cardState.upsert.mockResolvedValue(created);
+
+    await request(app.getHttpServer())
+      .post('/binder/8/cards/12/states')
+      .send(body)
+      .expect(201)
+      .expect(created);
+    expect(cardState.upsert).toHaveBeenCalledWith({
+      where: {
+        binderCardId_state: {
+          binderCardId: 12,
+          state: 'reverse_holo',
+        },
+      },
+      create: {
+        binderCardId: 12,
+        state: 'reverse_holo',
+        quantity: 1,
+      },
+      update: { quantity: { increment: 1 } },
+    });
+  });
+
+  it('increments an existing state when adding the same state again', async () => {
+    binderCard.findFirst.mockResolvedValue({ id: 12, quantity: 3 });
+    cardState.aggregate.mockResolvedValue({ _sum: { quantity: 1 } });
+    cardState.upsert.mockResolvedValue({
+      id: 21,
+      binderCardId: 12,
+      state: 'normal',
+      quantity: 2,
+    });
+
+    await request(app.getHttpServer())
+      .post('/binder/8/cards/12/states')
+      .send({ state: 'normal', quantity: 1 })
+      .expect(201)
+      .expect({
+        id: 21,
+        binderCardId: 12,
+        state: 'normal',
+        quantity: 2,
+      });
+    expect(cardState.upsert).toHaveBeenCalledWith({
+      where: {
+        binderCardId_state: { binderCardId: 12, state: 'normal' },
+      },
+      create: {
+        binderCardId: 12,
+        state: 'normal',
+        quantity: 1,
+      },
+      update: { quantity: { increment: 1 } },
+    });
+  });
+
+  it('rejects adding a card state when total state quantities exceed the card quantity', async () => {
+    binderCard.findFirst.mockResolvedValue({ id: 12, quantity: 3 });
+    cardState.aggregate.mockResolvedValue({ _sum: { quantity: 2 } });
+
+    await request(app.getHttpServer())
+      .post('/binder/8/cards/12/states')
+      .send({ state: 'normal', quantity: 2 })
+      .expect(400);
+    expect(cardState.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects reducing a card quantity below the sum of its states', async () => {
+    binderCard.findFirst.mockResolvedValue({ id: 12, quantity: 4 });
+    cardState.aggregate.mockResolvedValue({ _sum: { quantity: 3 } });
+
+    await request(app.getHttpServer())
+      .put('/binder/8/cards/12')
+      .send({ quantity: 2 })
+      .expect(400);
+    expect(binderCard.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects increasing a card state above the remaining card quantity', async () => {
+    binderCard.findFirst.mockResolvedValue({ id: 12, quantity: 3 });
+    cardState.findFirst.mockResolvedValue({
+      id: 21,
+      binderCardId: 12,
+      quantity: 1,
+    });
+    cardState.aggregate.mockResolvedValue({ _sum: { quantity: 2 } });
+
+    await request(app.getHttpServer())
+      .put('/binder/8/cards/12/states/21')
+      .send({ quantity: 2 })
+      .expect(400);
+    expect(cardState.update).not.toHaveBeenCalled();
+  });
+
+  it('allows removing a state from the selected card', async () => {
+    cardState.deleteMany.mockResolvedValue({ count: 1 });
+
+    await request(app.getHttpServer())
+      .delete('/binder/8/cards/12/states/21')
+      .expect(200)
+      .expect({ deleted: true });
+    expect(cardState.deleteMany).toHaveBeenCalledWith({
+      where: {
+        id: 21,
+        binderCardId: 12,
+        binderCard: { binderId: 8 },
+      },
+    });
+  });
+
+  it('removes a binder and its card associations together', async () => {
+    binder.findFirst.mockResolvedValue({ id: 8 });
+    binderCard.deleteMany.mockResolvedValue({ count: 2 });
+    binder.deleteMany.mockResolvedValue({ count: 1 });
+
+    await request(app.getHttpServer())
+      .delete(`/${mockUser.id}/binder/8`)
+      .expect(200)
+      .expect({ deleted: true, associationsDeleted: 2 });
+    expect(binderCard.deleteMany).toHaveBeenCalledWith({
+      where: { binderId: 8 },
+    });
+    expect(binder.deleteMany).toHaveBeenCalledWith({
+      where: {
+        id: 8,
+        userId: mockUser.id,
+      },
+    });
+    expect(transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not delete another user binder card associations', async () => {
+    binder.findFirst.mockResolvedValue(null);
+
+    await request(app.getHttpServer())
+      .delete(`/${mockUser.id}/binder/8`)
+      .expect(404);
+    expect(binderCard.deleteMany).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('hides the binder API when its development-only opt-in is absent', async () => {
+    delete process.env.ENABLE_UNPROTECTED_BINDERS_ROUTE;
+    await request(app.getHttpServer()).get('/binder/8/cards').expect(404);
+    expect(binderCard.findMany).not.toHaveBeenCalled();
+  });
+});

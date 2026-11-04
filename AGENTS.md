@@ -66,10 +66,11 @@ Do not treat planned features as already implemented.
   Auth does not use Redis. Jobs use polling in the MVP.
 - Core **owns** the `catalog`, `collection`, `goals` and `history` schemas and runs their migrations
   **with the `core_svc` role** (the workers' privileges rely on `DEFAULT PRIVILEGES FOR ROLE core_svc`).
-  This repository's Prisma schema is currently empty: do not create tables, push a schema or
-  introspect a shared database until the reviewed data model is approved (Jira **P2A26E1-135**, "T01").
-  Checkable condition: when T01 is approved, this bullet is replaced by a link to the approved model;
-  as long as no such link appears here, do not create tables. Auth owns `auth.*`.
+  The Prisma schema describes `catalog.Card` and the `collection` models `Binder`,
+  `BinderCard` and `CardState`, approved from the supplied diagram. A migration renames the
+  previous collection tables and columns to these English names. These model definitions do
+  not apply database changes. Do not migrate, push a schema or introspect a shared database until
+  database responsibilities with the other services are agreed. Auth owns `auth.*`.
 - Core must authenticate requests with the bearer token: SHA-256 hash it, then
   `SELECT user_id, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
   (no row => 401). `user_id` is the business user ID. Never add a cross-service SQL foreign key to
