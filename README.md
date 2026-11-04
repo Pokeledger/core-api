@@ -42,9 +42,11 @@ La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
 gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
-Le schéma Prisma de ce dépôt est actuellement vide : il permet de générer un
-client PostgreSQL mais ne crée aucune table. Ne lancez pas de migration, de
-`db push` ou d'introspection sur une base partagée avant d'avoir défini les
+Le schéma Prisma de ce dépôt décrit une carte avec son identifiant et les
+champs utilisés pour les filtres. Les autres champs indicatifs issus d'un
+exemple JSON restent ignorés par le client. Le schéma ne crée aucune table.
+Ne lancez pas de migration, de `db push`
+ou d'introspection sur une base partagée avant d'avoir défini les
 responsabilités avec les autres services.
 
 ## Démarrage local
@@ -69,6 +71,11 @@ Modifiez `.env` avec les paramètres de votre base :
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
 | `PORT` | Port HTTP ; `3000` par défaut |
+
+Le port PostgreSQL est configuré dans `DATABASE_URL`. La recherche interne
+par identifiant suppose une table existante `catalog.cards` avec une colonne
+`id` ; aucune table n'est créée par cette API et aucune route métier n'est
+encore exposée.
 
 Adaptez ou remplacez l'URL si votre `.env` existant pointe encore vers SQLite.
 N'utilisez pas d'identifiants de production en développement et ne commitez
@@ -150,8 +157,27 @@ existante.
 | `GET /` | `Hello World!` | Route initiale du squelette |
 | `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
 
-Ces routes ne sont pas protégées. Aucune route métier ni route `/auth/*` n'est
-actuellement fournie.
+Ces routes ne sont pas protégées. Par défaut, aucune route métier ni route
+`/auth/*` n'est disponible.
+
+Pour expérimenter localement, une route temporaire non protégée peut être
+activée avec `NODE_ENV=development` et `ENABLE_UNPROTECTED_CARDS_ROUTE=true`.
+Elle suppose que `catalog.cards` existe déjà et ne doit pas être exposée en
+production. Sans paramètre, la réponse contient tous les identifiants `id`
+déclarés dans le modèle Prisma, sans pagination :
+
+```sh
+curl 'http://localhost:3000/cards'
+```
+
+Les paramètres de requête `name`, `setId`, `rarity`, `supertype` et `type`
+filtrent par correspondance exacte, sans distinction de casse. Plusieurs
+filtres sont combinés avec « et » ; `type` correspond à un élément du tableau
+`types`. Les autres paramètres de requête sont refusés. Les requêtes filtrées
+supposent que les colonnes correspondantes existent dans `catalog.cards`.
+Le filtre `type` est appliqué en mémoire après les autres filtres en base.
+
+Sans ces deux variables, `GET /cards` renvoie une réponse 404.
 
 ## Commandes de développement
 
