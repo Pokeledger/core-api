@@ -9,18 +9,16 @@ describe('CardsService', () => {
   let service: CardsService;
   const findMany = jest.fn();
   const findUnique = jest.fn();
-  const queryRaw = jest.fn();
 
   beforeEach(async () => {
     findMany.mockReset();
     findUnique.mockReset();
-    queryRaw.mockReset();
     const module = await Test.createTestingModule({
       providers: [
         CardsService,
         {
           provide: PrismaService,
-          useValue: { card: { findMany, findUnique }, $queryRaw: queryRaw },
+          useValue: { card: { findMany, findUnique } },
         },
       ],
     }).compile();
@@ -35,6 +33,7 @@ describe('CardsService', () => {
 
     await expect(service.findAll()).resolves.toEqual(cards);
     expect(findMany).toHaveBeenCalledWith({
+      where: {},
       select: { id: true },
       orderBy: { id: 'asc' },
     });
@@ -49,17 +48,21 @@ describe('CardsService', () => {
     'filters by %s without case sensitivity',
     async (filter) => {
       const cards = [{ id: 'card-1' }];
-      queryRaw.mockResolvedValue(cards);
+      findMany.mockResolvedValue(cards);
 
       await expect(service.findAll({ [filter]: 'Example' })).resolves.toEqual(
         cards,
       );
-      expect(queryRaw).toHaveBeenCalledTimes(1);
+      expect(findMany).toHaveBeenCalledWith({
+        where: { [filter]: { equals: 'Example', mode: 'insensitive' } },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      });
     },
   );
 
   it('combines scalar filters and matches types case insensitively', async () => {
-    queryRaw.mockResolvedValue([
+    findMany.mockResolvedValue([
       { id: 'card-1', types: ['Water', 'Lightning'] },
       { id: 'card-2', types: ['Fire'] },
       { id: 'card-3', types: [] },
@@ -68,7 +71,14 @@ describe('CardsService', () => {
     await expect(
       service.findAll({ name: 'Pikachu', type: 'LIGHTNING', rarity: '' }),
     ).resolves.toEqual([{ id: 'card-1' }]);
-    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        name: { equals: 'Pikachu', mode: 'insensitive' },
+        rarity: { equals: '', mode: 'insensitive' },
+      },
+      select: { id: true, types: true },
+      orderBy: { id: 'asc' },
+    });
   });
 
   it('matches types without scalar filters', async () => {
@@ -81,22 +91,21 @@ describe('CardsService', () => {
       { id: 'card-1' },
     ]);
     expect(findMany).toHaveBeenCalledWith({
+      where: {},
       select: { id: true, types: true },
       orderBy: { id: 'asc' },
     });
-    expect(queryRaw).not.toHaveBeenCalled();
   });
 
   it('propagates database failures when filtering cards', async () => {
     const error = new Error('Database unavailable');
     findMany.mockRejectedValue(error);
     await expect(service.findAll({ type: 'Fire' })).rejects.toBe(error);
-    queryRaw.mockRejectedValue(error);
     await expect(service.findAll({ name: 'Fire' })).rejects.toBe(error);
   });
 
-  describe('CardsService SQL filters', () => {
-    it('sends literal values in parameterized case-insensitive equality comparisons', async () => {
+  describe('CardsService Prisma filters', () => {
+    it('escapes wildcard characters in parameterized case-insensitive comparisons', async () => {
       const adapter = new PrismaPg({
         connectionString: 'postgresql://localhost:5432/test',
       });
@@ -130,29 +139,20 @@ describe('CardsService', () => {
         ).resolves.toEqual([]);
         expect(queryRaw).toHaveBeenCalledTimes(1);
         const query = queryRaw.mock.calls[0][0];
-        expect(query.sql).toMatch(
-          /SELECT "id", "types" FROM "catalog"\."cards"/,
-        );
-        expect(query.sql).toMatch(/LOWER\("name"\) = LOWER\(\$1\)/);
-        expect(query.sql).toMatch(/LOWER\("setId"\) = LOWER\(\$2\)/);
-        expect(query.sql).toMatch(/LOWER\("rarity"\) = LOWER\(\$3\)/);
-        expect(query.sql).toMatch(/LOWER\("supertype"\) = LOWER\(\$4\)/);
-        expect(query.sql.match(/\bAND\b/g)).toHaveLength(3);
-        expect(query.sql).toMatch(/ORDER BY "id" ASC/);
-        expect(query.args).toEqual([
-          filters.name,
-          filters.setId,
-          filters.rarity,
+        expect(query.sql.match(/\bILIKE\b/g)).toHaveLength(4);
+        expect(query.sql).not.toContain(filters.supertype);
+        expect(query.args.slice(0, 4)).toEqual([
+          String.raw`Pokémon\%`,
+          String.raw`set\_1`,
+          String.raw`a\\\\b`,
           filters.supertype,
         ]);
 
         queryRaw.mockClear();
         await module.get(CardsService).findAll({ name: '' });
         expect(queryRaw).toHaveBeenCalledTimes(1);
-        expect(queryRaw.mock.calls[0][0].sql).toMatch(
-          /SELECT "id" FROM "catalog"\."cards" WHERE LOWER\("name"\) = LOWER\(\$1\)/,
-        );
-        expect(queryRaw.mock.calls[0][0].args).toEqual(['']);
+        expect(queryRaw.mock.calls[0][0].sql).toMatch(/\bILIKE\b/);
+        expect(queryRaw.mock.calls[0][0].args[0]).toBe('');
       } finally {
         await prisma.$disconnect();
         await module.close();
