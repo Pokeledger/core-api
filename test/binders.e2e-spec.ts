@@ -558,6 +558,44 @@ describe('Binder API (e2e)', () => {
     expect(catalogCard.findUnique).not.toHaveBeenCalled();
   });
 
+  it('finds legacy manual cards with empty optional identity fields', async () => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    binderCard.findFirst.mockResolvedValue({ id: 13, quantity: 2 });
+    const mergedCard = {
+      id: 13,
+      binderId: 8,
+      manualName: 'Manual',
+      quantity: 3,
+      states: [{ state: 'normal', quantity: 3 }],
+    };
+    binderCard.findUnique.mockResolvedValue(mergedCard);
+    cardState.aggregate.mockResolvedValue({ _sum: { quantity: 2 } });
+
+    await request(app.getHttpServer())
+      .post('/binder/8/manual-cards')
+      .send({ name: 'Manual', scanned: false, quantity: 1 })
+      .expect(201)
+      .expect(mergedCard);
+
+    expect(binderCard.findFirst).toHaveBeenCalledWith({
+      where: {
+        binderId: 8,
+        cardId: null,
+        manualName: 'Manual',
+        AND: [
+          {
+            OR: [{ manualSetName: null }, { manualSetName: '' }],
+          },
+          {
+            OR: [{ manualNumber: null }, { manualNumber: '' }],
+          },
+        ],
+      },
+      select: { id: true, quantity: true },
+    });
+    expect(binderCard.create).not.toHaveBeenCalled();
+  });
+
   it('retries a manual card insert after a uniqueness conflict', async () => {
     binder.findUnique.mockResolvedValue({ id: 8 });
     binderCard.findFirst

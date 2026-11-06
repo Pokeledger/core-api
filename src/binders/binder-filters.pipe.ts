@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, PipeTransform } from '@nestjs/common';
 import { CardStateValue } from '../generated/prisma/enums';
+import { cardStateValues } from './card-state.constants';
 
 export interface BinderFilters {
   name?: string;
@@ -10,13 +11,6 @@ export interface BinderCardFilters {
   state?: CardStateValue;
   scanned?: boolean;
 }
-
-const cardStateValues: Readonly<Record<string, CardStateValue>> = {
-  normal: CardStateValue.normal,
-  holographique: CardStateValue.holographique,
-  'reverse-holo': CardStateValue.reverse_holo,
-  'full-holo': CardStateValue.full_holo,
-};
 
 @Injectable()
 export class BinderFiltersPipe implements PipeTransform<

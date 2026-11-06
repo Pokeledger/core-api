@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { CardStateValue } from '../generated/prisma/enums';
 import { Prisma } from '../generated/prisma/client';
+import { cardStateValues } from './card-state.constants';
 import { PrismaService } from '../prisma/prisma.service';
 import type { BinderCardFilters, BinderFilters } from './binder-filters.pipe';
 
@@ -51,13 +52,6 @@ export interface UpdateCardStateInput {
   state?: string;
   quantity?: number;
 }
-
-const cardStateValues: Readonly<Record<string, CardStateValue>> = {
-  normal: CardStateValue.normal,
-  holographique: CardStateValue.holographique,
-  'reverse-holo': CardStateValue.reverse_holo,
-  'full-holo': CardStateValue.full_holo,
-};
 
 @Injectable()
 export class BindersService {
@@ -313,13 +307,27 @@ export class BindersService {
         this.prisma.$transaction(
           async (tx) => {
             await this.ensureBinderExists(binderId, tx);
+            const manualIdentityFilters: Prisma.BinderCardWhereInput[] = [];
+            if (manualSetName === null) {
+              manualIdentityFilters.push({
+                OR: [{ manualSetName: null }, { manualSetName: '' }],
+              });
+            } else {
+              manualIdentityFilters.push({ manualSetName });
+            }
+            if (manualNumber === null) {
+              manualIdentityFilters.push({
+                OR: [{ manualNumber: null }, { manualNumber: '' }],
+              });
+            } else {
+              manualIdentityFilters.push({ manualNumber });
+            }
             const existing = await tx.binderCard.findFirst({
               where: {
                 binderId,
                 cardId: null,
                 manualName,
-                manualSetName,
-                manualNumber,
+                AND: manualIdentityFilters,
               },
               select: { id: true, quantity: true },
             });

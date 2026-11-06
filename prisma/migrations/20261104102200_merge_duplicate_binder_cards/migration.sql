@@ -56,8 +56,9 @@ USING "_BinderCardMergeMap" AS mapping
 WHERE card."id" = mapping."sourceId"
   AND mapping."sourceId" <> mapping."targetId";
 
-CREATE UNIQUE INDEX "BinderCard_binderId_cardId_key"
-ON "collection"."BinderCard" ("binderId", "cardId");
+ALTER TABLE "collection"."BinderCard"
+  ADD CONSTRAINT "BinderCard_binderId_cardId_key"
+  UNIQUE ("binderId", "cardId");
 
 DROP TABLE "_BinderCardStateMerge";
 DROP TABLE "_BinderCardMergeMap";
