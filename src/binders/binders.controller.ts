@@ -15,10 +15,8 @@ import {
   BinderCardFiltersPipe,
   BinderFiltersPipe,
 } from './binder-filters.pipe';
-import type {
-  BinderCardFilters,
-  BinderFilters,
-} from './binder-filters.pipe';
+import { BinderBodyPipe } from './binder-body.pipe';
+import type { BinderCardFilters, BinderFilters } from './binder-filters.pipe';
 import { BindersRouteEnabledGuard } from './binders-route-enabled.guard';
 import { BindersService } from './binders.service';
 import type {
@@ -71,7 +69,8 @@ export class BindersController {
   @Post(':userId/binder')
   create(
     @Param('userId', new ParseUUIDPipe()) userId: string,
-    @Body() input: CreateBinderInput,
+    @Body(new BinderBodyPipe(['name', 'complete']))
+    input: CreateBinderInput,
   ) {
     return this.bindersService.create(userId, input);
   }
@@ -79,7 +78,12 @@ export class BindersController {
   @Post('binder/:binderId/cards')
   addCard(
     @Param('binderId', ParseIntPipe) binderId: number,
-    @Body() input: CreateBinderCardInput,
+    @Body(
+      new BinderBodyPipe(['cardId', 'scanned', 'quantity', 'state', 'states'], {
+        states: ['state', 'quantity'],
+      }),
+    )
+    input: CreateBinderCardInput,
   ) {
     return this.bindersService.addCard(binderId, input);
   }
@@ -87,7 +91,13 @@ export class BindersController {
   @Post('binder/:binderId/manual-cards')
   addManualCard(
     @Param('binderId', ParseIntPipe) binderId: number,
-    @Body() input: ManualBinderCardInput,
+    @Body(
+      new BinderBodyPipe(
+        ['name', 'setName', 'number', 'scanned', 'quantity', 'state', 'states'],
+        { states: ['state', 'quantity'] },
+      ),
+    )
+    input: ManualBinderCardInput,
   ) {
     return this.bindersService.addManualCard(binderId, input);
   }
@@ -96,7 +106,8 @@ export class BindersController {
   update(
     @Param('userId', new ParseUUIDPipe()) userId: string,
     @Param('binderId', ParseIntPipe) binderId: number,
-    @Body() input: UpdateBinderInput,
+    @Body(new BinderBodyPipe(['name', 'complete']))
+    input: UpdateBinderInput,
   ) {
     return this.bindersService.update(userId, binderId, input);
   }
@@ -105,7 +116,8 @@ export class BindersController {
   updateCard(
     @Param('binderId', ParseIntPipe) binderId: number,
     @Param('binderCardId', ParseIntPipe) binderCardId: number,
-    @Body() input: UpdateBinderCardInput,
+    @Body(new BinderBodyPipe(['scanned', 'quantity']))
+    input: UpdateBinderCardInput,
   ) {
     return this.bindersService.updateCard(binderId, binderCardId, input);
   }
@@ -114,23 +126,19 @@ export class BindersController {
   addCardState(
     @Param('binderId', ParseIntPipe) binderId: number,
     @Param('binderCardId', ParseIntPipe) binderCardId: number,
-    @Body() input: CreateCardStateInput,
+    @Body(new BinderBodyPipe(['state', 'quantity']))
+    input: CreateCardStateInput,
   ) {
-    return this.bindersService.addCardState(
-      binderId,
-      binderCardId,
-      input,
-    );
+    return this.bindersService.addCardState(binderId, binderCardId, input);
   }
 
-  @Put(
-    'binder/:binderId/cards/:binderCardId/states/:cardStateId',
-  )
+  @Put('binder/:binderId/cards/:binderCardId/states/:cardStateId')
   updateCardState(
     @Param('binderId', ParseIntPipe) binderId: number,
     @Param('binderCardId', ParseIntPipe) binderCardId: number,
     @Param('cardStateId', ParseIntPipe) cardStateId: number,
-    @Body() input: UpdateCardStateInput,
+    @Body(new BinderBodyPipe(['state', 'quantity']))
+    input: UpdateCardStateInput,
   ) {
     return this.bindersService.updateCardState(
       binderId,
@@ -140,9 +148,7 @@ export class BindersController {
     );
   }
 
-  @Delete(
-    'binder/:binderId/cards/:binderCardId/states/:cardStateId',
-  )
+  @Delete('binder/:binderId/cards/:binderCardId/states/:cardStateId')
   removeCardState(
     @Param('binderId', ParseIntPipe) binderId: number,
     @Param('binderCardId', ParseIntPipe) binderCardId: number,

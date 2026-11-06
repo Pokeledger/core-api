@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -209,79 +210,84 @@ export class BindersService {
   async addCard(binderId: number, input: CreateBinderCardInput) {
     this.assertInput(input);
     const states = this.validateCardInput(input);
-    await this.ensureBinderExists(binderId);
     const cardId = input.cardId.trim();
-    return this.prisma.$transaction(
-      async (tx) => {
-        const catalogCard = await tx.card.findUnique({
-          where: { id: cardId },
-          select: { id: true },
-        });
-        if (!catalogCard) {
-          throw new NotFoundException('Card not found in catalog');
-        }
-        const existing = await tx.binderCard.findUnique({
-          where: { binderId_cardId: { binderId, cardId } },
-          select: { id: true, quantity: true },
-        });
-        if (!existing) {
-          return tx.binderCard.create({
-            data: {
-              binderId,
-              scanned: input.scanned,
-              quantity: input.quantity,
-              cardId,
-              states: {
-                create: states.length === 1 ? states[0] : states,
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await this.ensureBinderExists(binderId, tx);
+          const catalogCard = await tx.card.findUnique({
+            where: { id: cardId },
+            select: { id: true },
+          });
+          if (!catalogCard) {
+            throw new NotFoundException('Card not found in catalog');
+          }
+          const existing = await tx.binderCard.findUnique({
+            where: { binderId_cardId: { binderId, cardId } },
+            select: { id: true, quantity: true },
+          });
+          if (!existing) {
+            return tx.binderCard.create({
+              data: {
+                binderId,
+                scanned: input.scanned,
+                quantity: input.quantity,
+                cardId,
+                states: {
+                  create: states.length === 1 ? states[0] : states,
+                },
               },
+              include: { card: true, states: true },
+            });
+          }
+
+          const currentStates = await tx.cardState.aggregate({
+            where: { binderCardId: existing.id },
+            _sum: { quantity: true },
+          });
+          const addedStateQuantity = states.reduce(
+            (total, state) => total + state.quantity,
+            0,
+          );
+          if (
+            (currentStates._sum.quantity ?? 0) + addedStateQuantity >
+            existing.quantity + input.quantity
+          ) {
+            throw new BadRequestException(
+              'Sum of CardState quantities cannot exceed BinderCard quantity',
+            );
+          }
+
+          await tx.binderCard.update({
+            where: { id: existing.id },
+            data: {
+              quantity: { increment: input.quantity },
+              scanned: input.scanned,
             },
+          });
+          for (const state of states) {
+            await tx.cardState.upsert({
+              where: {
+                binderCardId_state: {
+                  binderCardId: existing.id,
+                  state: state.state,
+                },
+              },
+              create: { binderCardId: existing.id, ...state },
+              update: { quantity: { increment: state.quantity } },
+            });
+          }
+          return tx.binderCard.findUnique({
+            where: { id: existing.id },
             include: { card: true, states: true },
           });
-        }
-
-        const currentStates = await tx.cardState.aggregate({
-          where: { binderCardId: existing.id },
-          _sum: { quantity: true },
-        });
-        const addedStateQuantity = states.reduce(
-          (total, state) => total + state.quantity,
-          0,
-        );
-        if (
-          (currentStates._sum.quantity ?? 0) + addedStateQuantity >
-          existing.quantity + input.quantity
-        ) {
-          throw new BadRequestException(
-            'Sum of CardState quantities cannot exceed BinderCard quantity',
-          );
-        }
-
-        await tx.binderCard.update({
-          where: { id: existing.id },
-          data: {
-            quantity: { increment: input.quantity },
-            scanned: input.scanned,
-          },
-        });
-        for (const state of states) {
-          await tx.cardState.upsert({
-            where: {
-              binderCardId_state: {
-                binderCardId: existing.id,
-                state: state.state,
-              },
-            },
-            create: { binderCardId: existing.id, ...state },
-            update: { quantity: { increment: state.quantity } },
-          });
-        }
-        return tx.binderCard.findUnique({
-          where: { id: existing.id },
-          include: { card: true, states: true },
-        });
-      },
-      { isolationLevel: 'Serializable' },
-    );
+        },
+        { isolationLevel: 'Serializable' },
+      );
+    } catch (error) {
+      await this.throwIfBinderMissing(binderId, error);
+      throw error;
+    }
   }
 
   async addManualCard(binderId: number, input: ManualBinderCardInput) {
@@ -305,13 +311,13 @@ export class BindersService {
       input.state,
       input.states,
     );
-    await this.ensureBinderExists(binderId);
     const manualName = input.name.trim();
     const manualSetName = input.setName?.trim() ?? null;
     const manualNumber = input.number?.trim() ?? null;
     const addManualCard = () =>
       this.prisma.$transaction(
         async (tx) => {
+          await this.ensureBinderExists(binderId, tx);
           const existing = await tx.binderCard.findFirst({
             where: {
               binderId,
@@ -379,17 +385,26 @@ export class BindersService {
         },
         { isolationLevel: 'Serializable' },
       );
-    try {
-      return await addManualCard();
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        (error.code === 'P2002' || error.code === 'P2034')
-      ) {
-        return addManualCard();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await addManualCard();
+      } catch (error) {
+        await this.throwIfBinderMissing(binderId, error);
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === 'P2002' || error.code === 'P2034')
+        ) {
+          if (attempt < 2) continue;
+          throw new ConflictException(
+            'Could not add the card due to concurrent updates; retry the request',
+          );
+        }
+        throw error;
       }
-      throw error;
     }
+    throw new ConflictException(
+      'Could not add the card due to concurrent updates; retry the request',
+    );
   }
 
   async updateCard(
@@ -583,14 +598,27 @@ export class BindersService {
     return { deleted: true };
   }
 
-  private async ensureBinderExists(binderId: number) {
-    const binder = await this.prisma.binder.findUnique({
+  private async ensureBinderExists(
+    binderId: number,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const binder = await (tx?.binder ?? this.prisma.binder).findUnique({
       where: { id: binderId },
       select: { id: true },
     });
     if (!binder) {
       throw new NotFoundException('Binder not found');
     }
+  }
+
+  private async throwIfBinderMissing(binderId: number, error: unknown) {
+    if (
+      !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+      (error.code !== 'P2003' && error.code !== 'P2034')
+    ) {
+      return;
+    }
+    await this.ensureBinderExists(binderId);
   }
 
   private validateCardInput(input: CreateBinderCardInput) {

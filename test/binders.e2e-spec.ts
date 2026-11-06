@@ -117,6 +117,15 @@ describe('Binder API (e2e)', () => {
     });
   });
 
+  it('rejects unknown binder request fields', async () => {
+    await request(app.getHttpServer())
+      .put(`/${mockUser.id}/binder/8`)
+      .send({ name: 'Favoris', compleete: true })
+      .expect(400);
+
+    expect(binder.update).not.toHaveBeenCalled();
+  });
+
   it('updates a binder and returns the updated record atomically', async () => {
     const updatedBinder = {
       id: 8,
@@ -245,6 +254,94 @@ describe('Binder API (e2e)', () => {
       },
       include: { card: true, states: true },
     });
+  });
+
+  it.each([
+    [
+      '/binder/8/cards',
+      {
+        cardId: 'sv1-1',
+        scanned: false,
+        quantity: 1,
+        scannned: true,
+      },
+    ],
+    [
+      '/binder/8/manual-cards',
+      {
+        name: 'Manual',
+        scanned: false,
+        quantity: 1,
+        states: [{ state: 'normal', quantity: 1, extra: true }],
+      },
+    ],
+  ])('rejects unknown card fields in %s', async (path, body) => {
+    await request(app.getHttpServer()).post(path).send(body).expect(400);
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(binderCard.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['/binder/8/cards', '/binder/8/manual-cards'])(
+    'checks that binder %s exists inside the add transaction',
+    async (path) => {
+      binder.findUnique.mockResolvedValue(null);
+
+      const body =
+        path === '/binder/8/cards'
+          ? { cardId: 'sv1-1', scanned: false, quantity: 1 }
+          : { name: 'Manual', scanned: false, quantity: 1 };
+      await request(app.getHttpServer()).post(path).send(body).expect(404);
+
+      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(binder.findUnique).toHaveBeenCalledWith({
+        where: { id: 8 },
+        select: { id: true },
+      });
+      expect(binderCard.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['/binder/8/cards', '/binder/8/manual-cards'])(
+    'returns not found when binder %s is deleted during insertion',
+    async (path) => {
+      binder.findUnique
+        .mockResolvedValueOnce({ id: 8 })
+        .mockResolvedValueOnce(null);
+      binderCard.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError(
+          'Foreign key constraint failed',
+          { code: 'P2003', clientVersion: 'test' },
+        ),
+      );
+      const body =
+        path === '/binder/8/cards'
+          ? { cardId: 'sv1-1', scanned: false, quantity: 1 }
+          : { name: 'Manual', scanned: false, quantity: 1 };
+
+      await request(app.getHttpServer()).post(path).send(body).expect(404);
+
+      expect(binder.findUnique).toHaveBeenCalledTimes(2);
+      expect(transaction).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('returns a conflict after bounded manual card retries are exhausted', async () => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    binderCard.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+
+    await request(app.getHttpServer())
+      .post('/binder/8/manual-cards')
+      .send({ name: 'Manual', scanned: false, quantity: 1 })
+      .expect(409);
+
+    expect(transaction).toHaveBeenCalledTimes(3);
+    expect(binderCard.create).toHaveBeenCalledTimes(3);
   });
 
   it('rejects a catalog card that does not exist', async () => {
