@@ -21,7 +21,7 @@ complète et la stack Docker (`./start-all.sh`).
    Pas de clé étrangère SQL vers `auth.users`. Détail : docs/03 §6 du repo d'infra.
 5. Un schéma Postgres par domaine, **un rôle par service** ; **seul Auth** touche `auth`.
 6. Import/export = **module de Core** (requêtes synchrones). Il n'y a pas de worker import-export.
-7. Finitions : **`normal`, `holo`, `reverse`** seulement. Doubles = `max(quantité − 1, 0)` **par carte ET finition**.
+7. Finitions : **`normal`, `holographique`, `reverse-holo` et `full-holo`**. Doubles = `max(quantité − 1, 0)` **par carte ET finition**.
 8. Numéro Pokédex ≠ numéro de collection ≠ identifiant fournisseur : ne jamais les substituer.
 9. Ne rien inventer : donnée absente = signalée. Sujet ouvert (voir « points ouverts ») = on propose et on demande.
 
@@ -81,7 +81,7 @@ Do not treat planned features as already implemented.
 ## MVP domain constraints
 
 - The catalog provider is **Cardex** (English cards only). Card IDs are opaque provider IDs (e.g. `swsh3-136`).
-- Card finishes are `normal`, `holo` and `reverse` only (client decision; there is no `promo`).
+- Card finishes are `normal`, `holographique`, `reverse-holo` and `full-holo` (there is no `promo`).
 - Binders are virtual many-to-many groupings and do not change quantities.
 - Import/export is a Core module using **synchronous requests** (no worker, no queue): preview, then
   confirmed idempotent apply; merge only (never overwrite). The file format is still to be proven

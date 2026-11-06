@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import { Prisma } from '../src/generated/prisma/client';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 
@@ -15,7 +16,9 @@ describe('Binder API (e2e)', () => {
     findFirst: jest.fn(),
     findUnique: jest.fn(),
     create: jest.fn(),
+    update: jest.fn(),
     updateMany: jest.fn(),
+    delete: jest.fn(),
     deleteMany: jest.fn(),
   };
   const binderCard = {
@@ -39,7 +42,12 @@ describe('Binder API (e2e)', () => {
     findUnique: jest.fn(),
   };
   const transaction = jest.fn();
-  const transactionClient = { binderCard, cardState, card: catalogCard };
+  const transactionClient = {
+    binder,
+    binderCard,
+    cardState,
+    card: catalogCard,
+  };
 
   beforeEach(async () => {
     process.env.NODE_ENV = 'development';
@@ -107,6 +115,28 @@ describe('Binder API (e2e)', () => {
       },
       orderBy: { id: 'asc' },
     });
+  });
+
+  it('updates a binder and returns the updated record atomically', async () => {
+    const updatedBinder = {
+      id: 8,
+      userId: mockUser.id,
+      name: 'Favoris',
+      complete: true,
+    };
+    binder.update.mockResolvedValue(updatedBinder);
+
+    await request(app.getHttpServer())
+      .put(`/${mockUser.id}/binder/8`)
+      .send({ name: 'Favoris', complete: true })
+      .expect(200)
+      .expect(updatedBinder);
+
+    expect(binder.update).toHaveBeenCalledWith({
+      where: { id: 8, userId: mockUser.id },
+      data: { name: 'Favoris', complete: true },
+    });
+    expect(binder.findUnique).not.toHaveBeenCalled();
   });
 
   it('filters binder cards by card name, state and scanned status', async () => {
@@ -275,6 +305,39 @@ describe('Binder API (e2e)', () => {
       include: { card: true, states: true },
     });
     expect(catalogCard.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('retries a manual card insert after a uniqueness conflict', async () => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    binderCard.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 13, quantity: 2 });
+    const mergedCard = {
+      id: 13,
+      binderId: 8,
+      quantity: 3,
+      states: [{ state: 'normal', quantity: 3 }],
+    };
+    binderCard.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+    binderCard.findUnique.mockResolvedValue(mergedCard);
+    cardState.aggregate.mockResolvedValue({ _sum: { quantity: 2 } });
+
+    await request(app.getHttpServer())
+      .post('/binder/8/manual-cards')
+      .send({ name: 'Manual', scanned: false, quantity: 1 })
+      .expect(201)
+      .expect(mergedCard);
+
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(binderCard.update).toHaveBeenCalledWith({
+      where: { id: 13 },
+      data: { quantity: { increment: 1 }, scanned: false },
+    });
   });
 
   it('requires a name for manual cards', async () => {
@@ -615,7 +678,7 @@ describe('Binder API (e2e)', () => {
   it('removes a binder and its card associations together', async () => {
     binder.findFirst.mockResolvedValue({ id: 8 });
     binderCard.deleteMany.mockResolvedValue({ count: 2 });
-    binder.deleteMany.mockResolvedValue({ count: 1 });
+    binder.delete.mockResolvedValue({ id: 8 });
 
     await request(app.getHttpServer())
       .delete(`/${mockUser.id}/binder/8`)
@@ -624,13 +687,14 @@ describe('Binder API (e2e)', () => {
     expect(binderCard.deleteMany).toHaveBeenCalledWith({
       where: { binderId: 8 },
     });
-    expect(binder.deleteMany).toHaveBeenCalledWith({
-      where: {
-        id: 8,
-        userId: mockUser.id,
-      },
+    expect(binder.findFirst).toHaveBeenCalledWith({
+      where: { id: 8, userId: mockUser.id },
+      select: { id: true },
     });
     expect(transaction).toHaveBeenCalledTimes(1);
+    expect(binder.findFirst.mock.invocationCallOrder[0]).toBeLessThan(
+      binderCard.deleteMany.mock.invocationCallOrder[0],
+    );
   });
 
   it('does not delete another user binder card associations', async () => {
@@ -640,7 +704,8 @@ describe('Binder API (e2e)', () => {
       .delete(`/${mockUser.id}/binder/8`)
       .expect(404);
     expect(binderCard.deleteMany).not.toHaveBeenCalled();
-    expect(transaction).not.toHaveBeenCalled();
+    expect(binder.delete).not.toHaveBeenCalled();
+    expect(transaction).toHaveBeenCalledTimes(1);
   });
 
   it('hides the binder API when its development-only opt-in is absent', async () => {
