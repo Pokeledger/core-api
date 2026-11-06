@@ -195,18 +195,16 @@ export class BindersService {
     if (filters.scanned !== undefined) {
       where.scanned = filters.scanned;
     }
-    return this.withSerializableRetry(() =>
-      this.prisma.$transaction(
-        async (tx) => {
-          await this.ensureBinderExists(binderId, tx);
-          return tx.binderCard.findMany({
-            where,
-            include: { card: true, states: true },
-            orderBy: { id: 'asc' },
-          });
-        },
-        { isolationLevel: 'Serializable' },
-      ),
+    return this.prisma.$transaction(
+      async (tx) => {
+        await this.ensureBinderExists(binderId, tx);
+        return tx.binderCard.findMany({
+          where,
+          include: { card: true, states: true },
+          orderBy: { id: 'asc' },
+        });
+      },
+      { isolationLevel: 'ReadCommitted' },
     );
   }
 
@@ -254,23 +252,6 @@ export class BindersService {
                 },
                 include: { card: true, states: true },
               });
-            }
-
-            const currentStates = await tx.cardState.aggregate({
-              where: { binderCardId: existing.id },
-              _sum: { quantity: true },
-            });
-            const addedStateQuantity = states.reduce(
-              (total, state) => total + state.quantity,
-              0,
-            );
-            if (
-              (currentStates._sum.quantity ?? 0) + addedStateQuantity >
-              existing.quantity + input.quantity
-            ) {
-              throw new BadRequestException(
-                'Sum of CardState quantities cannot exceed BinderCard quantity',
-              );
             }
 
             await tx.binderCard.update({
@@ -357,22 +338,6 @@ export class BindersService {
               });
             }
 
-            const currentStates = await tx.cardState.aggregate({
-              where: { binderCardId: existing.id },
-              _sum: { quantity: true },
-            });
-            const addedStateQuantity = states.reduce(
-              (total, state) => total + state.quantity,
-              0,
-            );
-            if (
-              (currentStates._sum.quantity ?? 0) + addedStateQuantity >
-              existing.quantity + input.quantity
-            ) {
-              throw new BadRequestException(
-                'Sum of CardState quantities cannot exceed BinderCard quantity',
-              );
-            }
             await tx.binderCard.update({
               where: { id: existing.id },
               data: {

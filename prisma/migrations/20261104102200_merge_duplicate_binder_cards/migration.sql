@@ -18,7 +18,8 @@ WITH totals AS (
   SELECT
     mapping."targetId" AS "id",
     SUM(card."quantity")::integer AS "quantity",
-    BOOL_OR(card."scanned") AS "scanned"
+    -- The greatest generated id is the latest inserted association.
+    (ARRAY_AGG(card."scanned" ORDER BY card."id" DESC))[1] AS "scanned"
   FROM "collection"."BinderCard" AS card
   JOIN "_BinderCardMergeMap" AS mapping
     ON mapping."sourceId" = card."id"

@@ -305,7 +305,7 @@ describe('Binder API (e2e)', () => {
       orderBy: { id: 'asc' },
     });
     expect(transaction).toHaveBeenCalledWith(expect.any(Function), {
-      isolationLevel: 'Serializable',
+      isolationLevel: 'ReadCommitted',
     });
   });
 
@@ -315,7 +315,7 @@ describe('Binder API (e2e)', () => {
     await request(app.getHttpServer()).get('/binder/8/cards').expect(404);
 
     expect(transaction).toHaveBeenCalledWith(expect.any(Function), {
-      isolationLevel: 'Serializable',
+      isolationLevel: 'ReadCommitted',
     });
     expect(binderCard.findMany).not.toHaveBeenCalled();
   });

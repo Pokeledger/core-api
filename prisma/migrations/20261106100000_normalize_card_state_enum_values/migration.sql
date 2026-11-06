@@ -85,18 +85,5 @@ BEGIN
     WHERE "state"::text = 'reverse';
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_enum AS enum_value
-    JOIN pg_type AS enum_type ON enum_type.oid = enum_value.enumtypid
-    JOIN pg_namespace AS enum_namespace
-      ON enum_namespace.oid = enum_type.typnamespace
-    WHERE enum_namespace.nspname = enum_schema
-      AND enum_type.typname = enum_name
-      AND enum_value.enumlabel = 'full-holo'
-  ) THEN
-    ALTER TYPE "collection"."CardStateValue"
-      ADD VALUE 'full-holo';
-  END IF;
 END
 $$;
