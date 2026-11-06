@@ -142,26 +142,32 @@ export class BindersService {
   }
 
   async remove(userId: string, binderId: number) {
-    return this.prisma.$transaction(async (tx) => {
-      const binder = await tx.binder.findFirst({
-        where: { id: binderId, userId },
-        select: { id: true },
-      });
-      if (!binder) {
-        throw new NotFoundException('Binder not found');
-      }
-      const associations = await tx.binderCard.deleteMany({
-        where: { binderId },
-      });
-      await tx.binder.delete({
-        where: { id: binderId },
-      });
-      return { deleted: true, associationsDeleted: associations.count };
-    });
+    return this.withSerializableRetry(
+      () =>
+        this.prisma.$transaction(
+          async (tx) => {
+            const binder = await tx.binder.findFirst({
+              where: { id: binderId, userId },
+              select: { id: true },
+            });
+            if (!binder) {
+              throw new NotFoundException('Binder not found');
+            }
+            const associations = await tx.binderCard.deleteMany({
+              where: { binderId },
+            });
+            await tx.binder.delete({
+              where: { id: binderId },
+            });
+            return { deleted: true, associationsDeleted: associations.count };
+          },
+          { isolationLevel: 'Serializable' },
+        ),
+      { binderId, retryForeignKeyConflict: true },
+    );
   }
 
   async findCards(binderId: number, filters: BinderCardFilters = {}) {
-    await this.ensureBinderExists(binderId);
     const where: Prisma.BinderCardWhereInput = {
       binderId: binderId,
     };
@@ -189,11 +195,19 @@ export class BindersService {
     if (filters.scanned !== undefined) {
       where.scanned = filters.scanned;
     }
-    return this.prisma.binderCard.findMany({
-      where,
-      include: { card: true, states: true },
-      orderBy: { id: 'asc' },
-    });
+    return this.withSerializableRetry(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          await this.ensureBinderExists(binderId, tx);
+          return tx.binderCard.findMany({
+            where,
+            include: { card: true, states: true },
+            orderBy: { id: 'asc' },
+          });
+        },
+        { isolationLevel: 'Serializable' },
+      ),
+    );
   }
 
   async findCard(binderId: number, binderCardId: number) {
@@ -588,7 +602,11 @@ export class BindersService {
 
   private async withSerializableRetry<T>(
     operation: () => Promise<T>,
-    options: { binderId?: number; retryUniqueConflict?: boolean } = {},
+    options: {
+      binderId?: number;
+      retryUniqueConflict?: boolean;
+      retryForeignKeyConflict?: boolean;
+    } = {},
   ): Promise<T> {
     for (let attempt = 1; ; attempt += 1) {
       try {
@@ -603,7 +621,8 @@ export class BindersService {
             : undefined;
         if (
           code !== 'P2034' &&
-          !(options.retryUniqueConflict && code === 'P2002')
+          !(options.retryUniqueConflict && code === 'P2002') &&
+          !(options.retryForeignKeyConflict && code === 'P2003')
         ) {
           throw error;
         }
@@ -700,13 +719,12 @@ export class BindersService {
   }
 
   private parseCardState(state: string) {
-    const value = cardStateValues[state];
     if (!Object.hasOwn(cardStateValues, state)) {
       throw new BadRequestException(
         `state must be one of: ${Object.keys(cardStateValues).join(', ')}`,
       );
     }
-    return value;
+    return cardStateValues[state];
   }
 
   private validatePositiveQuantity(quantity: number) {

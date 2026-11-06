@@ -68,6 +68,8 @@ model BinderCard {
   card   Card?       @relation(fields: [cardId], references: [id])
   states CardState[]
 
+  // Manual-card uniqueness is enforced by the partial expression index in
+  // migration 20261106080000; Prisma cannot represent that index.
   @@unique([binderId, cardId])
   @@schema("collection")
 }

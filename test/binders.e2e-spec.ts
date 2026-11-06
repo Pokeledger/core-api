@@ -304,6 +304,20 @@ describe('Binder API (e2e)', () => {
       include: { card: true, states: true },
       orderBy: { id: 'asc' },
     });
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'Serializable',
+    });
+  });
+
+  it('returns not found when listing cards for a missing binder', async () => {
+    binder.findUnique.mockResolvedValue(null);
+
+    await request(app.getHttpServer()).get('/binder/8/cards').expect(404);
+
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'Serializable',
+    });
+    expect(binderCard.findMany).not.toHaveBeenCalled();
   });
 
   it('rejects invalid binder card filters', async () => {
@@ -929,9 +943,33 @@ describe('Binder API (e2e)', () => {
       select: { id: true },
     });
     expect(transaction).toHaveBeenCalledTimes(1);
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'Serializable',
+    });
     expect(binder.findFirst.mock.invocationCallOrder[0]).toBeLessThan(
       binderCard.deleteMany.mock.invocationCallOrder[0],
     );
+  });
+
+  it('retries binder removal after a concurrent card insert conflict', async () => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    binder.findFirst.mockResolvedValue({ id: 8 });
+    binderCard.deleteMany.mockResolvedValue({ count: 2 });
+    binder.delete.mockResolvedValue({ id: 8 });
+    transaction.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError(
+        'Foreign key constraint failed',
+        { code: 'P2003', clientVersion: 'test' },
+      ),
+    );
+
+    await request(app.getHttpServer())
+      .delete(`/${mockUser.id}/binder/8`)
+      .expect(200)
+      .expect({ deleted: true, associationsDeleted: 2 });
+
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(binderCard.deleteMany).toHaveBeenCalledTimes(1);
   });
 
   it('does not delete another user binder card associations', async () => {
