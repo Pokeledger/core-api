@@ -140,6 +140,80 @@ describe('Binder API (e2e)', () => {
     expect(binderCard.create).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['PUT', '/binder/8/cards/12', { quantity: 2 }, 200],
+    [
+      'POST',
+      '/binder/8/cards/12/states',
+      { state: 'normal', quantity: 1 },
+      201,
+    ],
+    ['PUT', '/binder/8/cards/12/states/21', { quantity: 1 }, 200],
+  ])(
+    'retries %s %s after a serialization conflict',
+    async (method, path, body, successStatus) => {
+      binderCard.findFirst.mockResolvedValue({ id: 12, quantity: 3 });
+      binderCard.findUnique.mockResolvedValue({ id: 12, quantity: 3 });
+      cardState.aggregate.mockResolvedValue({ _sum: { quantity: 0 } });
+      cardState.findFirst.mockResolvedValue({
+        id: 21,
+        binderCardId: 12,
+        state: 'normal',
+        quantity: 1,
+      });
+      cardState.upsert.mockResolvedValue({
+        id: 21,
+        binderCardId: 12,
+        state: 'normal',
+        quantity: 1,
+      });
+      cardState.update.mockResolvedValue({
+        id: 21,
+        binderCardId: 12,
+        state: 'normal',
+        quantity: 1,
+      });
+      transaction.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError(
+          'Transaction failed due to a write conflict or a deadlock',
+          { code: 'P2034', clientVersion: 'test' },
+        ),
+      );
+
+      const call =
+        method === 'PUT'
+          ? request(app.getHttpServer()).put(path)
+          : request(app.getHttpServer()).post(path);
+      await call.send(body).expect(successStatus);
+
+      expect(transaction).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ['PUT', '/binder/8/cards/12', { quantity: 2 }],
+    ['POST', '/binder/8/cards/12/states', { state: 'normal', quantity: 1 }],
+    ['PUT', '/binder/8/cards/12/states/21', { quantity: 1 }],
+  ])(
+    'returns 409 when %s %s exhausts serialization retries',
+    async (method, path, body) => {
+      transaction.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError(
+          'Transaction failed due to a write conflict or a deadlock',
+          { code: 'P2034', clientVersion: 'test' },
+        ),
+      );
+
+      const call =
+        method === 'PUT'
+          ? request(app.getHttpServer()).put(path)
+          : request(app.getHttpServer()).post(path);
+      await call.send(body).expect(409);
+
+      expect(transaction).toHaveBeenCalledTimes(3);
+    },
+  );
+
   it('lists binders for a user', async () => {
     const binders = [{ id: 8, userId: mockUser.id, name: 'Favoris' }];
     binder.findMany.mockResolvedValue(binders);
