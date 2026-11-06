@@ -252,7 +252,7 @@ connexion réelle à la base.
 - Catalogue local synchronisé depuis Cardex (cartes anglaises) ; les identifiants
   de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
-  classeurs. Finitions prévues : `normal`, `holo` et `reverse`.
+  classeurs. Finitions : `normal`, `holographique`, `reverse-holo` et `full-holo`.
 - Objectifs, progression, historique et statistiques.
 - Import/export (module de Core, requêtes synchrones) : prévisualisation de
   l'import, confirmation, puis application par fusion ; format de fichier à

@@ -77,6 +77,15 @@ describe('Binder API (e2e)', () => {
     await app.init();
   });
 
+  it('rejects prototype property names as card state filters', async () => {
+    await request(app.getHttpServer())
+      .get('/binder/8/cards')
+      .query({ state: '__proto__' })
+      .expect(400);
+
+    expect(binderCard.findMany).not.toHaveBeenCalled();
+  });
+
   afterEach(async () => {
     await app.close();
     if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
@@ -84,6 +93,51 @@ describe('Binder API (e2e)', () => {
     if (originalFlag === undefined)
       delete process.env.ENABLE_UNPROTECTED_BINDERS_ROUTE;
     else process.env.ENABLE_UNPROTECTED_BINDERS_ROUTE = originalFlag;
+  });
+
+  it('retries a catalog card addition after a serialization conflict', async () => {
+    const association = {
+      id: 12,
+      binderId: 8,
+      cardId: 'sv1-1',
+      quantity: 1,
+      scanned: false,
+    };
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    transaction.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError(
+        'Transaction failed due to a write conflict or a deadlock',
+        { code: 'P2034', clientVersion: 'test' },
+      ),
+    );
+    binderCard.create.mockResolvedValue(association);
+
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send({ cardId: 'sv1-1', scanned: false, quantity: 1 })
+      .expect(201)
+      .expect(association);
+
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(binderCard.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns a conflict after catalog card retries are exhausted', async () => {
+    binder.findUnique.mockResolvedValue({ id: 8 });
+    transaction.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError(
+        'Transaction failed due to a write conflict or a deadlock',
+        { code: 'P2034', clientVersion: 'test' },
+      ),
+    );
+
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send({ cardId: 'sv1-1', scanned: false, quantity: 1 })
+      .expect(409);
+
+    expect(transaction).toHaveBeenCalledTimes(3);
+    expect(binderCard.create).not.toHaveBeenCalled();
   });
 
   it('lists binders for a user', async () => {
@@ -187,7 +241,7 @@ describe('Binder API (e2e)', () => {
     expect(binderCard.findMany).not.toHaveBeenCalled();
   });
 
-  it.each(['holo', 'full_holo', 'reverse'])(
+  it.each(['holo', 'full_holo', 'reverse', '__proto__'])(
     'rejects unsupported card state filter %s',
     async (state) => {
       await request(app.getHttpServer())
@@ -280,6 +334,18 @@ describe('Binder API (e2e)', () => {
 
     expect(transaction).not.toHaveBeenCalled();
     expect(binderCard.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects prototype property names as initial card states', async () => {
+    const body = JSON.parse(
+      '{"cardId":"sv1-1","scanned":false,"quantity":1,"state":"__proto__"}',
+    );
+    await request(app.getHttpServer())
+      .post('/binder/8/cards')
+      .send(body)
+      .expect(400);
+
+    expect(transaction).not.toHaveBeenCalled();
   });
 
   it.each(['/binder/8/cards', '/binder/8/manual-cards'])(

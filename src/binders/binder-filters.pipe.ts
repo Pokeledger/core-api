@@ -71,13 +71,13 @@ export class BinderCardFiltersPipe implements PipeTransform<
         }
         if (name === 'name') filters.name = value.trim();
         else {
-          const state = cardStateValues[value.trim()];
-          if (!state) {
+          const normalizedState = value.trim();
+          if (!Object.hasOwn(cardStateValues, normalizedState)) {
             throw new BadRequestException(
               `Query parameter state must be one of: ${Object.keys(cardStateValues).join(', ')}`,
             );
           }
-          filters.state = state;
+          filters.state = cardStateValues[normalizedState];
         }
       }
     }

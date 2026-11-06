@@ -211,8 +211,8 @@ export class BindersService {
     this.assertInput(input);
     const states = this.validateCardInput(input);
     const cardId = input.cardId.trim();
-    try {
-      return await this.prisma.$transaction(
+    const addCard = () =>
+      this.prisma.$transaction(
         async (tx) => {
           await this.ensureBinderExists(binderId, tx);
           const catalogCard = await tx.card.findUnique({
@@ -284,10 +284,26 @@ export class BindersService {
         },
         { isolationLevel: 'Serializable' },
       );
-    } catch (error) {
-      await this.throwIfBinderMissing(binderId, error);
-      throw error;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await addCard();
+      } catch (error) {
+        await this.throwIfBinderMissing(binderId, error);
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === 'P2002' || error.code === 'P2034')
+        ) {
+          if (attempt < 2) continue;
+          throw new ConflictException(
+            'Could not add the card due to concurrent updates; retry the request',
+          );
+        }
+        throw error;
+      }
     }
+    throw new ConflictException(
+      'Could not add the card due to concurrent updates; retry the request',
+    );
   }
 
   async addManualCard(binderId: number, input: ManualBinderCardInput) {
@@ -683,7 +699,7 @@ export class BindersService {
 
   private parseCardState(state: string) {
     const value = cardStateValues[state];
-    if (!value) {
+    if (!Object.hasOwn(cardStateValues, state)) {
       throw new BadRequestException(
         `state must be one of: ${Object.keys(cardStateValues).join(', ')}`,
       );
