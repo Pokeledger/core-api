@@ -77,6 +77,18 @@ describe('BindersService binders', () => {
     });
   });
 
+  it('updates and re-reads the binder in one transaction', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+    prisma.binder.findFirst.mockResolvedValue({ id: 7, name: 'x' });
+
+    await expect(service.update(USER_A, 7, { name: 'x' })).resolves.toEqual({
+      id: 7,
+      name: 'x',
+    });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
   it('deletes only the binder of the session user (items are kept)', async () => {
     const { prisma, service } = setup();
     prisma.binder.deleteMany.mockResolvedValue({ count: 1 });

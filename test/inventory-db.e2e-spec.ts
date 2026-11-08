@@ -174,6 +174,42 @@ describeDb('Inventory against a real PostgreSQL', () => {
     });
   });
 
+  it('creates a single local card when two identical requests run together', async () => {
+    const user = randomUUID();
+    const input = {
+      name: `Course ${user}`,
+      number: '9',
+      setId: 'swsh3',
+      finish: 'normal' as const,
+      quantity: 1,
+      scanned: false,
+    };
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => items.addLocal(user, input)),
+    );
+
+    const cards = await prisma.card.count({ where: { ownerId: user } });
+    expect(cards).toBe(1);
+    expect(new Set(results.map((r) => r.cardId)).size).toBe(1);
+    expect((await items.list(user, filters)).data[0].quantity).toBe(5);
+  });
+
+  it('refuses finish + quantity when the target exists and keeps every card', async () => {
+    const user = randomUUID();
+    const normal = await add(user, 'swsh3-136', 'normal', 5);
+    await add(user, 'swsh3-136', 'holo', 2);
+
+    await expect(
+      items.update(user, normal.id, { finish: 'holo', quantity: 3 }),
+    ).rejects.toThrow(/Change the finish alone/);
+
+    const list = await items.list(user, filters);
+    expect(list.data.map((i) => i.quantity).sort((a, b) => a - b)).toEqual([
+      2, 5,
+    ]);
+  });
+
   it('merges a finish change into the existing finish without losing quantity (S8)', async () => {
     const user = randomUUID();
     const normal = await add(user, 'swsh3-136', 'normal', 1);

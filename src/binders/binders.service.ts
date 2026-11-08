@@ -43,12 +43,20 @@ export class BindersService {
   }
 
   async update(userId: string, binderId: number, input: UpdateBinderInput) {
-    const result = await this.prisma.binder.updateMany({
-      where: { id: binderId, userId },
-      data: input,
+    // Meme transaction : la ligne modifiee reste verrouillee jusqu'a la relecture,
+    // une suppression concurrente ne peut pas s'intercaler.
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.binder.updateMany({
+        where: { id: binderId, userId },
+        data: input,
+      });
+      if (result.count === 0) throw new NotFoundException('Binder not found');
+      const binder = await tx.binder.findFirst({
+        where: { id: binderId, userId },
+      });
+      if (!binder) throw new NotFoundException('Binder not found');
+      return binder;
     });
-    if (result.count === 0) throw new NotFoundException('Binder not found');
-    return this.findById(userId, binderId);
   }
 
   // RM-BND-02 : les associations partent (cascade), jamais les possessions.

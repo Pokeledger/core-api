@@ -51,7 +51,22 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     $transaction: jest.fn(),
   };
 
-  beforeEach(async () => {
+  // L'application est creee une seule fois (rapide) ; les doublures Prisma sont
+  // remises a zero avant chaque test.
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue(prisma)
+      .compile();
+    app = module.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(() => {
     for (const model of [
       prisma.card,
       prisma.item,
@@ -69,17 +84,6 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     prisma.card.findUnique.mockResolvedValue(CATALOG_CARD);
     prisma.item.findMany.mockResolvedValue([]);
     prisma.item.count.mockResolvedValue(0);
-
-    const module = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(PrismaService)
-      .useValue(prisma)
-      .compile();
-    app = module.createNestApplication();
-    await app.init();
-  });
-
-  afterEach(async () => {
-    await app.close();
   });
 
   describe('session protection', () => {

@@ -145,6 +145,11 @@ Au moins un champ. Changer la `finish` vers une finition déjà présente **fusi
 perdre de quantité (RM-INV-08) ; les classeurs déjà liés à la cible gardent un seul lien.
 `400` si la finition n'existe pas pour la carte. `200` avec la possession.
 
+**Finition et quantité ensemble** : si la finition cible existe déjà, la demande est refusée (`400`).
+Fusionner et fixer une quantité dans le même appel ferait disparaître des cartes sans prévenir.
+Il faut deux appels : d'abord la `finish` (fusion), puis la `quantity`. Si la finition cible n'existe
+pas encore, les deux champs sont acceptés ensemble.
+
 ### `DELETE /collection/items/:id`
 
 Retire la possession et ses liens aux classeurs ; la carte du catalogue est conservée (RM-INV-09).

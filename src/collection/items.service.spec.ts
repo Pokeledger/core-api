@@ -507,6 +507,48 @@ describe('ItemsService.update', () => {
   });
 });
 
+describe('ItemsService.update finish and quantity together', () => {
+  it('refuses finish + quantity when the target finish exists, and writes nothing', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(
+      row({ id: 1, finish: 'normal', quantity: 5 }),
+    );
+    prisma.item.findUnique.mockResolvedValue(
+      row({ id: 2, finish: 'holo', quantity: 2 }),
+    );
+
+    await expect(
+      service.update(USER_A, 1, { finish: 'holo', quantity: 3 }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.item.update).not.toHaveBeenCalled();
+    expect(prisma.item.delete).not.toHaveBeenCalled();
+    expect(prisma.binderCard.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('still accepts finish + quantity when the target finish does not exist yet', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(
+      row({ id: 1, finish: 'normal', quantity: 5 }),
+    );
+    prisma.item.findUnique.mockResolvedValue(null);
+    prisma.item.update.mockResolvedValue(
+      row({ id: 1, finish: 'holo', quantity: 3 }),
+    );
+
+    const result = await service.update(USER_A, 1, {
+      finish: 'holo',
+      quantity: 3,
+    });
+
+    expect(prisma.item.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { finish: 'holo', quantity: 3, scanned: false },
+      }),
+    );
+    expect(result.quantity).toBe(3);
+  });
+});
+
 describe('ItemsService.remove', () => {
   it('removes the item of the session user', async () => {
     const { prisma, service } = setup();
@@ -613,5 +655,22 @@ describe('ItemsService.addLocal (RM-CAT-12)', () => {
     expect(verifier.criteriaCalls).toEqual([]);
     expect(prisma.card.create).not.toHaveBeenCalled();
     expect(prisma.item.upsert.mock.calls[0][0].create.cardId).toBe('local-9');
+  });
+
+  it('reuses a card created by a concurrent request instead of creating a twin', async () => {
+    const { prisma, service } = setup({ status: 'absent' });
+    prisma.card.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'local-9' });
+    prisma.item.upsert.mockResolvedValue(row({ cardId: 'local-9' }));
+
+    await service.addLocal(USER_A, input);
+
+    expect(prisma.card.findFirst).toHaveBeenCalledTimes(2);
+    expect(prisma.card.create).not.toHaveBeenCalled();
+    expect(prisma.item.upsert.mock.calls[0][0].create.cardId).toBe('local-9');
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'Serializable',
+    });
   });
 });

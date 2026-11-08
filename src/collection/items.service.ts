@@ -88,14 +88,7 @@ export class ItemsService {
   // confirme qu'elle est absente du catalogue (RM-CAT-14). `setId` ne sert qu'a
   // cette verification : la carte creee n'est dans aucun set officiel.
   async addLocal(userId: string, input: CreateLocalCardInput) {
-    const existing = await this.prisma.card.findFirst({
-      where: {
-        ownerId: userId,
-        name: { equals: input.name, mode: 'insensitive' },
-        collectionNumber: input.number,
-      },
-      select: { id: true },
-    });
+    const existing = await this.findOwnLocalCard(this.prisma, userId, input);
     if (existing) {
       const row = await withSerializableRetry(
         () =>
@@ -104,25 +97,47 @@ export class ItemsService {
       );
       return toView(row);
     }
+    // La verification (reseau, 3 s au plus) reste hors transaction.
     await this.assertAbsentFromCatalog(input);
-    const cardId = `local-${randomUUID()}`;
+    // Le controle est refait dans la transaction serialisable : deux demandes
+    // identiques en meme temps ne peuvent pas creer deux cartes (la perdante est
+    // rejouee, retrouve la carte et s'y rattache).
     const row = await withSerializableRetry(() =>
       this.prisma.$transaction(
         async (tx) => {
-          await tx.card.create({
-            data: {
-              id: cardId,
-              ownerId: userId,
-              name: input.name,
-              collectionNumber: input.number,
-            },
-          });
+          const twin = await this.findOwnLocalCard(tx, userId, input);
+          const cardId = twin?.id ?? `local-${randomUUID()}`;
+          if (!twin) {
+            await tx.card.create({
+              data: {
+                id: cardId,
+                ownerId: userId,
+                name: input.name,
+                collectionNumber: input.number,
+              },
+            });
+          }
           return this.upsertItem(tx, userId, this.asItem(cardId, input));
         },
         { isolationLevel: 'Serializable' },
       ),
     );
     return toView(row);
+  }
+
+  private findOwnLocalCard(
+    db: Pick<Prisma.TransactionClient, 'card'>,
+    userId: string,
+    input: CreateLocalCardInput,
+  ) {
+    return db.card.findFirst({
+      where: {
+        ownerId: userId,
+        name: { equals: input.name, mode: 'insensitive' },
+        collectionNumber: input.number,
+      },
+      select: { id: true },
+    });
   }
 
   // RM-INV-12 : pagine, ordre deterministe, filtres combinables.
@@ -201,7 +216,14 @@ export class ItemsService {
         include: WITH_CARD,
       });
     }
-    return this.mergeInto(tx, item.id, target.id, quantity, scanned);
+    // Fusionner ET fixer une quantite est ambigu : une partie du stock
+    // disparaitrait sans prevenir (RM-INV-08). Deux appels, un seul sens.
+    if (input.quantity !== undefined) {
+      throw new BadRequestException(
+        'Change the finish alone when the target finish already exists: the rows are merged. Then update the quantity in a second request',
+      );
+    }
+    return this.mergeInto(tx, item.id, target.id, item.quantity, scanned);
   }
 
   // RM-INV-08 : fusion, aucune quantite perdue ; les classeurs deja lies a la
