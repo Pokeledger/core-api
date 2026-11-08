@@ -1,12 +1,20 @@
--- Inventaire : la quantite n'existe qu'a un seul endroit (RM-BND-10).
---   items        = une ligne par (utilisateur, carte, finition), avec la quantite.
---   binder_cards = simple lien classeur -> possession, avec la position.
+-- Schema `collection` de Core : inventaire et classeurs.
+--   items        = une ligne par (utilisateur, carte, finition), avec la quantite
+--                  (RM-INV-01, RM-BND-10). Seul endroit ou vit la quantite.
+--   Binder       = un classeur cree par l'utilisateur. L'inventaire, lui, est le
+--                  classeur par defaut VIRTUEL : il n'a aucune ligne ici (RM-BND-09).
+--   binder_cards = simple lien classeur -> possession, avec sa position.
 -- Trois finitions seulement (RM-INV-03).
 --
--- ATTENTION, DESTRUCTIF : supprime les anciennes tables "BinderCard" et
--- "CardState" (quantite par classeur, etats a quatre valeurs) et leur enum.
--- Les migrations precedentes n'ont jamais ete appliquees a une base partagee
--- (voir README) : il n'y a donc pas de donnees a conserver.
+-- PREREQUIS : le schema `collection` (cree par l'infra) et la table
+-- `catalog.cards` doivent exister. Les migrations du catalogue vivent dans le
+-- depot catalog-sync (docs/migrations-catalogue.md) et passent AVANT celle-ci.
+--
+-- Cette migration remplace l'ancienne suite (renommages Cartable -> Binder,
+-- cartes manuelles, etats de carte a quatre valeurs). Cette suite partait de
+-- tables que aucune migration ne creait et n'a jamais ete appliquee a une base
+-- partagee : une base locale de developpement qui l'aurait jouee doit etre
+-- recreee (`prisma migrate reset`).
 
 CREATE TYPE "collection"."Finish" AS ENUM ('normal', 'holo', 'reverse');
 
@@ -33,9 +41,16 @@ ALTER TABLE "collection"."items"
     ADD CONSTRAINT "items_cardId_fkey" FOREIGN KEY ("cardId")
     REFERENCES "catalog"."cards"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
-DROP TABLE IF EXISTS "collection"."CardState";
-DROP TABLE IF EXISTS "collection"."BinderCard";
-DROP TYPE IF EXISTS "collection"."CardStateValue";
+CREATE TABLE "collection"."Binder" (
+    "id" SERIAL NOT NULL,
+    "userId" UUID NOT NULL,
+    "name" TEXT NOT NULL,
+    "complete" BOOLEAN NOT NULL,
+
+    CONSTRAINT "Binder_pkey" PRIMARY KEY ("id")
+);
+
+CREATE INDEX "Binder_userId_idx" ON "collection"."Binder"("userId");
 
 CREATE TABLE "collection"."binder_cards" (
     "id" SERIAL NOT NULL,

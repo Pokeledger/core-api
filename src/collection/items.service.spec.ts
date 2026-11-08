@@ -1,4 +1,9 @@
-import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { CatalogVerifier } from './catalog-verifier';
 import type { VerificationResult } from './catalog-verifier';
 import { ItemsService } from './items.service';
@@ -7,6 +12,14 @@ import type { ItemFilters } from './item-input.pipes';
 const USER_A = '11111111-1111-4111-8111-111111111111';
 const USER_B = '22222222-2222-4222-8222-222222222222';
 const CARD = { id: 'swsh3-136', name: 'Eevee', setId: 'swsh3' };
+const CATALOG_CARD = {
+  id: CARD.id,
+  ownerId: null,
+  status: 'active',
+  hasNormal: null,
+  hasHolo: null,
+  hasReverse: null,
+};
 
 const baseFilters: ItemFilters = {
   sort: 'set',
@@ -37,11 +50,20 @@ class FakeVerifier extends CatalogVerifier {
     this.calls.push(cardId);
     return Promise.resolve(this.verdict);
   }
+  criteriaCalls: unknown[] = [];
+  verifyCardByCriteria(criteria: unknown): Promise<VerificationResult> {
+    this.criteriaCalls.push(criteria);
+    return Promise.resolve(this.verdict);
+  }
 }
 
 function setup(verdict: VerificationResult = { status: 'absent' }) {
   const prisma = {
-    card: { findUnique: jest.fn().mockResolvedValue({ id: CARD.id }) },
+    card: {
+      findUnique: jest.fn().mockResolvedValue(CATALOG_CARD),
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest.fn(),
+    },
     item: {
       upsert: jest.fn().mockResolvedValue(row()),
       findMany: jest.fn().mockResolvedValue([row()]),
@@ -145,7 +167,7 @@ describe('ItemsService.add', () => {
     const { prisma, verifier, service } = setup({ status: 'found' });
     prisma.card.findUnique
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'new-1' });
+      .mockResolvedValueOnce({ ...CATALOG_CARD, id: 'new-1' });
 
     await service.add(USER_A, {
       cardId: 'new-1',
@@ -173,6 +195,89 @@ describe('ItemsService.add', () => {
   });
 });
 
+describe('ItemsService.add catalog rules', () => {
+  const input = {
+    cardId: CARD.id,
+    finish: 'holo' as const,
+    quantity: 1,
+    scanned: false,
+  };
+
+  it('refuses a finish the card does not exist in (has_holo = false)', async () => {
+    const { prisma, service } = setup();
+    prisma.card.findUnique.mockResolvedValue({
+      ...CATALOG_CARD,
+      hasHolo: false,
+    });
+
+    await expect(service.add(USER_A, input)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(prisma.item.upsert).not.toHaveBeenCalled();
+  });
+
+  it('accepts any of the three finishes when the availability is unknown (null)', async () => {
+    const { prisma, service } = setup();
+
+    for (const finish of ['normal', 'holo', 'reverse'] as const) {
+      await service.add(USER_A, { ...input, finish });
+    }
+
+    expect(prisma.item.upsert).toHaveBeenCalledTimes(3);
+  });
+
+  it('accepts a finish flagged available', async () => {
+    const { prisma, service } = setup();
+    prisma.card.findUnique.mockResolvedValue({
+      ...CATALOG_CARD,
+      hasHolo: true,
+    });
+
+    await service.add(USER_A, input);
+
+    expect(prisma.item.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a card retired from the catalog with 409', async () => {
+    const { prisma, service } = setup();
+    prisma.card.findUnique.mockResolvedValue({
+      ...CATALOG_CARD,
+      status: 'retired',
+    });
+
+    await expect(service.add(USER_A, input)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(prisma.item.upsert).not.toHaveBeenCalled();
+  });
+
+  it('accepts the local card of the same user', async () => {
+    const { prisma, service } = setup();
+    prisma.card.findUnique.mockResolvedValue({
+      ...CATALOG_CARD,
+      ownerId: USER_A,
+    });
+
+    await service.add(USER_A, input);
+
+    expect(prisma.item.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers 404 for the local card of another user, without asking catalog-sync', async () => {
+    const { prisma, verifier, service } = setup();
+    prisma.card.findUnique.mockResolvedValue({
+      ...CATALOG_CARD,
+      ownerId: USER_B,
+    });
+
+    await expect(service.add(USER_A, input)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(verifier.calls).toEqual([]);
+    expect(prisma.item.upsert).not.toHaveBeenCalled();
+  });
+});
+
 describe('ItemsService.list', () => {
   it('only reads the rows of the session user, with the default stable order', async () => {
     const { prisma, service } = setup();
@@ -185,6 +290,7 @@ describe('ItemsService.list', () => {
     expect(args.take).toBe(20);
     expect(args.orderBy).toEqual([
       { card: { setId: 'asc' } },
+      { card: { collectionNumber: 'asc' } },
       { card: { id: 'asc' } },
       { finish: 'asc' },
       { id: 'asc' },
@@ -232,6 +338,33 @@ describe('ItemsService.list', () => {
     });
     expect(prisma.item.findMany.mock.calls[1][0].where.quantity).toEqual({
       gte: 5,
+    });
+  });
+
+  it('filters by collection number, pokedex number and secret cards', async () => {
+    const { prisma, service } = setup();
+
+    await service.list(USER_A, {
+      ...baseFilters,
+      number: '136',
+      pokedex: 133,
+      secret: true,
+    });
+
+    expect(prisma.item.findMany.mock.calls[0][0].where.card).toEqual({
+      collectionNumber: { equals: '136', mode: 'insensitive' },
+      pokedexNumbers: { has: 133 },
+      isSecret: true,
+    });
+  });
+
+  it('keeps unknown (null) cards in the non secret list', async () => {
+    const { prisma, service } = setup();
+
+    await service.list(USER_A, { ...baseFilters, secret: false });
+
+    expect(prisma.item.findMany.mock.calls[0][0].where.card).toEqual({
+      OR: [{ isSecret: false }, { isSecret: null }],
     });
   });
 
@@ -309,6 +442,20 @@ describe('ItemsService.update', () => {
     expect(result.quantity).toBe(7);
   });
 
+  it('refuses to change to a finish the card does not exist in', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row({ finish: 'normal' }));
+    prisma.card.findUnique.mockResolvedValue({
+      ...CATALOG_CARD,
+      hasReverse: false,
+    });
+
+    await expect(
+      service.update(USER_A, 1, { finish: 'reverse' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.item.update).not.toHaveBeenCalled();
+  });
+
   it('changes the finish in place when the target finish does not exist yet', async () => {
     const { prisma, service } = setup();
     prisma.item.findFirst.mockResolvedValue(row());
@@ -378,5 +525,93 @@ describe('ItemsService.remove', () => {
     await expect(service.remove(USER_B, 1)).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+});
+
+describe('ItemsService.addLocal (RM-CAT-12)', () => {
+  const input = {
+    name: 'Ma carte maison',
+    number: '7',
+    setId: 'swsh3',
+    finish: 'normal' as const,
+    quantity: 2,
+    scanned: false,
+  };
+
+  it('creates a card owned by the user after catalog-sync confirms it is absent', async () => {
+    const { prisma, verifier, service } = setup({ status: 'absent' });
+    prisma.card.create.mockResolvedValue({ id: 'local-1' });
+    prisma.item.upsert.mockResolvedValue(
+      row({ cardId: 'local-1', quantity: 2 }),
+    );
+
+    const result = await service.addLocal(USER_A, input);
+
+    expect(verifier.criteriaCalls).toEqual([
+      { setId: 'swsh3', name: 'Ma carte maison', number: '7' },
+    ]);
+    const created = prisma.card.create.mock.calls[0][0].data;
+    expect(created).toMatchObject({
+      ownerId: USER_A,
+      name: 'Ma carte maison',
+      collectionNumber: '7',
+    });
+    expect(created.id).toMatch(/^local-/);
+    expect(created.setId).toBeUndefined();
+    expect(created.providerId).toBeUndefined();
+    expect(prisma.item.upsert.mock.calls[0][0].create).toMatchObject({
+      userId: USER_A,
+      cardId: created.id,
+      quantity: 2,
+    });
+    expect(result.quantity).toBe(2);
+  });
+
+  it('creates the card and the possession in one transaction', async () => {
+    const { prisma, service } = setup({ status: 'absent' });
+    prisma.card.create.mockResolvedValue({ id: 'local-1' });
+    prisma.item.upsert.mockResolvedValue(row());
+
+    await service.addLocal(USER_A, input);
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers 409 when the card exists in the catalog and creates nothing', async () => {
+    const { prisma, service } = setup({ status: 'found' });
+
+    await expect(service.addLocal(USER_A, input)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(prisma.card.create).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 when the verification is unavailable and creates nothing', async () => {
+    const { prisma, service } = setup({ status: 'unavailable' });
+
+    await expect(service.addLocal(USER_A, input)).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(prisma.card.create).not.toHaveBeenCalled();
+  });
+
+  it('reuses the local card the user already created, without asking again', async () => {
+    const { prisma, verifier, service } = setup({ status: 'absent' });
+    prisma.card.findFirst.mockResolvedValue({ id: 'local-9' });
+    prisma.item.upsert.mockResolvedValue(row({ cardId: 'local-9' }));
+
+    await service.addLocal(USER_A, input);
+
+    expect(prisma.card.findFirst).toHaveBeenCalledWith({
+      where: {
+        ownerId: USER_A,
+        name: { equals: 'Ma carte maison', mode: 'insensitive' },
+        collectionNumber: '7',
+      },
+      select: { id: true },
+    });
+    expect(verifier.criteriaCalls).toEqual([]);
+    expect(prisma.card.create).not.toHaveBeenCalled();
+    expect(prisma.item.upsert.mock.calls[0][0].create.cardId).toBe('local-9');
   });
 });

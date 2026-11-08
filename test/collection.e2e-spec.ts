@@ -12,13 +12,22 @@ import {
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const CARD = { id: 'swsh3-136', name: 'Eevee', setId: 'swsh3' };
+// Ce que la base rend pour une carte officielle active, disponibilite inconnue.
+const CATALOG_CARD = {
+  id: CARD.id,
+  ownerId: null,
+  status: 'active',
+  hasNormal: null,
+  hasHolo: null,
+  hasReverse: null,
+};
 const asA = { Authorization: `Bearer ${MOCK_TOKEN_USER_A}` };
 const asB = { Authorization: `Bearer ${MOCK_TOKEN_USER_B}` };
 
 describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
   let app: INestApplication<App>;
   const prisma = {
-    card: { findUnique: jest.fn() },
+    card: { findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn() },
     item: {
       upsert: jest.fn(),
       findMany: jest.fn(),
@@ -57,7 +66,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         ? (arg as (tx: typeof prisma) => unknown)(prisma)
         : Promise.all(arg as Promise<unknown>[]),
     );
-    prisma.card.findUnique.mockResolvedValue({ id: CARD.id });
+    prisma.card.findUnique.mockResolvedValue(CATALOG_CARD);
     prisma.item.findMany.mockResolvedValue([]);
     prisma.item.count.mockResolvedValue(0);
 
@@ -299,6 +308,113 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       expect(prisma.binderCard.create).toHaveBeenCalledWith({
         data: { binderId: 1, itemId: 4, position: 0 },
       });
+    });
+  });
+
+  describe('common error format', () => {
+    it('answers { statusCode, code, message } for a validation error', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/collection/items')
+        .set(asA)
+        .send({ cardId: CARD.id, finish: 'promo', quantity: 1 })
+        .expect(400);
+
+      expect(response.body).toEqual({
+        statusCode: 400,
+        code: 'VALIDATION_FAILED',
+        message: expect.stringContaining('finish must be one of'),
+      });
+    });
+
+    it('answers NOT_FOUND for a missing resource and for an unknown route', async () => {
+      prisma.item.deleteMany.mockResolvedValue({ count: 0 });
+      const http = request(app.getHttpServer());
+
+      const missing = await http
+        .delete('/collection/items/5')
+        .set(asA)
+        .expect(404);
+      const route = await http.get('/nope').set(asA).expect(404);
+
+      expect(missing.body).toMatchObject({
+        statusCode: 404,
+        code: 'NOT_FOUND',
+      });
+      expect(route.body).toMatchObject({ statusCode: 404, code: 'NOT_FOUND' });
+    });
+
+    it('hides the cause of an unexpected error behind INTERNAL_ERROR', async () => {
+      prisma.item.findMany.mockRejectedValue(new Error('password=hunter2'));
+
+      const response = await request(app.getHttpServer())
+        .get('/collection/items')
+        .set(asA)
+        .expect(500);
+
+      expect(response.body).toEqual({
+        statusCode: 500,
+        code: 'INTERNAL_ERROR',
+        message: 'Internal server error.',
+      });
+    });
+  });
+
+  describe('local cards (RM-CAT-12)', () => {
+    const body = {
+      name: 'Ma carte maison',
+      number: '7',
+      setId: 'swsh3',
+      finish: 'normal',
+      quantity: 2,
+    };
+
+    it('answers 401 without a token', async () => {
+      await request(app.getHttpServer())
+        .post('/collection/items/local')
+        .send(body)
+        .expect(401);
+    });
+
+    it('creates the card for the user behind the token', async () => {
+      prisma.card.findFirst.mockResolvedValue(null);
+      prisma.card.create.mockResolvedValue({ id: 'local-1' });
+      prisma.item.upsert.mockResolvedValue({
+        id: 1,
+        userId: MOCK_USER_A_ID,
+        cardId: 'local-1',
+        finish: 'normal',
+        quantity: 2,
+        scanned: false,
+        card: { id: 'local-1', ownerId: MOCK_USER_A_ID, name: body.name },
+      });
+
+      const response = await request(app.getHttpServer())
+        .post('/collection/items/local')
+        .set(asA)
+        .send(body)
+        .expect(201);
+
+      expect(response.body).toMatchObject({ quantity: 2, doubles: 1 });
+      expect(prisma.card.create.mock.calls[0][0].data.ownerId).toBe(
+        MOCK_USER_A_ID,
+      );
+    });
+
+    it('answers 400 without a setId, and 400 for an owner sent by the client', async () => {
+      const http = request(app.getHttpServer());
+
+      await http
+        .post('/collection/items/local')
+        .set(asA)
+        .send({ ...body, setId: undefined })
+        .expect(400);
+      await http
+        .post('/collection/items/local')
+        .set(asA)
+        .send({ ...body, ownerId: MOCK_USER_B_ID })
+        .expect(400);
+
+      expect(prisma.card.create).not.toHaveBeenCalled();
     });
   });
 });

@@ -18,6 +18,15 @@ export interface UpdateItemInput {
   scanned?: boolean;
 }
 
+export interface CreateLocalCardInput {
+  name: string;
+  number: string;
+  setId: string;
+  finish: FinishName;
+  quantity: number;
+  scanned: boolean;
+}
+
 export const SORTS = ['set', 'name', 'quantity'] as const;
 export const ORDERS = ['asc', 'desc'] as const;
 export type ItemSort = (typeof SORTS)[number];
@@ -28,6 +37,9 @@ export interface ItemFilters {
   setId?: string;
   supertype?: string;
   rarity?: string;
+  number?: string;
+  pokedex?: number;
+  secret?: boolean;
   finish?: FinishName;
   minQuantity?: number;
   doublesOnly?: boolean;
@@ -89,6 +101,50 @@ export class CreateItemPipe implements PipeTransform<unknown, CreateItemInput> {
     }
     return {
       cardId: body.cardId.trim(),
+      finish: finishOf(body.finish),
+      quantity: quantityOf(body.quantity),
+      scanned:
+        body.scanned === undefined ? false : booleanOf(body.scanned, 'scanned'),
+    };
+  }
+}
+
+// Memes limites que le worker de catalog-sync pour les criteres de recherche :
+// texte non vide, sans espace en bordure, 200 caracteres au plus.
+const MAX_CRITERIA_LENGTH = 200;
+
+function criteriaTextOf(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw bad(`${field} must be a non-empty string`);
+  }
+  const text = value.trim();
+  if (text.length > MAX_CRITERIA_LENGTH) {
+    throw bad(`${field} must be at most ${MAX_CRITERIA_LENGTH} characters`);
+  }
+  return text;
+}
+
+@Injectable()
+export class CreateLocalCardPipe implements PipeTransform<
+  unknown,
+  CreateLocalCardInput
+> {
+  transform(value: unknown): CreateLocalCardInput {
+    const body = asObject(value);
+    rejectUnknown(body, [
+      'name',
+      'number',
+      'setId',
+      'finish',
+      'quantity',
+      'scanned',
+    ]);
+    const setId = criteriaTextOf(body.setId, 'setId');
+    if (setId === '.' || setId === '..') throw bad('setId is not a valid id');
+    return {
+      name: criteriaTextOf(body.name, 'name'),
+      number: criteriaTextOf(body.number, 'number'),
+      setId,
       finish: finishOf(body.finish),
       quantity: quantityOf(body.quantity),
       scanned:
@@ -162,6 +218,9 @@ const FILTER_NAMES = [
   'setId',
   'supertype',
   'rarity',
+  'number',
+  'pokedex',
+  'secret',
   'finish',
   'minQuantity',
   'doublesOnly',
@@ -191,6 +250,15 @@ export class ItemFiltersPipe implements PipeTransform<
         ? { supertype: textOf(query.supertype, 'supertype') }
         : {}),
       ...(has('rarity') ? { rarity: textOf(query.rarity, 'rarity') } : {}),
+      ...(has('number') ? { number: textOf(query.number, 'number') } : {}),
+      ...(has('pokedex')
+        ? { pokedex: integerOf(query.pokedex, 'pokedex', 1) }
+        : {}),
+      ...(has('secret')
+        ? {
+            secret: oneOf(query.secret, 'secret', ['true', 'false']) === 'true',
+          }
+        : {}),
       ...(has('finish')
         ? { finish: oneOf(query.finish, 'finish', FINISHES) }
         : {}),

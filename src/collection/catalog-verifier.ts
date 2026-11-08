@@ -4,11 +4,23 @@ import { Injectable } from '@nestjs/common';
 export type VerificationResult =
   { status: 'found' } | { status: 'absent' } | { status: 'unavailable' };
 
+// Criteres de recherche d'une carte qui n'a pas d'identifiant fournisseur.
+// Le numero de collection reste une chaine (« 136 », « TG05 »).
+export interface CardCriteria {
+  setId: string;
+  name: string;
+  number: string;
+}
+
 // PORT : Core ne parle jamais a Cardex. Il demande a catalog-sync (job `verify`
 // via Redis). Le format des messages Redis n'est pas encore approuve.
 export abstract class CatalogVerifier {
   // `found` ne doit etre rendu qu'apres que la carte est enregistree en base.
   abstract verifyCard(cardId: string): Promise<VerificationResult>;
+  // Carte locale (RM-CAT-12) : on ne la cree que si catalog-sync confirme `absent`.
+  abstract verifyCardByCriteria(
+    criteria: CardCriteria,
+  ): Promise<VerificationResult>;
 }
 
 // Doublure en attendant Redis : conclut toujours `absent`, donc 404.
@@ -16,6 +28,10 @@ export abstract class CatalogVerifier {
 @Injectable()
 export class StubCatalogVerifier extends CatalogVerifier {
   verifyCard(): Promise<VerificationResult> {
+    return Promise.resolve({ status: 'absent' });
+  }
+
+  verifyCardByCriteria(): Promise<VerificationResult> {
     return Promise.resolve({ status: 'absent' });
   }
 }

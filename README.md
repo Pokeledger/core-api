@@ -160,6 +160,7 @@ existante.
 | `GET /` | `Hello World!` | Route initiale du squelette |
 | `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
+| `POST /collection/items/local` | Crée une carte locale (hors catalogue) et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) ; refusée si catalog-sync la trouve | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
 | `PATCH /collection/items/:id` | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte | Session |
 | `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
@@ -183,26 +184,45 @@ fait en remplaçant ce seul fournisseur dans `src/auth-guard/auth-guard.module.t
 Par défaut, aucune route `/auth/*` n'est disponible.
 
 Finitions : `normal`, `holo` et `reverse` seulement. Quantité : entier supérieur
-ou égal à 1. Une carte absente de la base locale déclenche une vérification
-auprès de catalog-sync : `absent` donne `404`, `unavailable` donne `503`.
-Faute de transport Redis, cette vérification est pour l'instant une doublure qui
-répond toujours `absent` (`StubCatalogVerifier`).
+ou égal à 1. Une finition dont la colonne `has_normal`, `has_holo` ou
+`has_reverse` vaut `false` est refusée (`400`) ; une valeur vide (inconnue)
+accepte les trois finitions. Une carte retirée du catalogue (`status = retired`)
+répond `409`. La carte locale d'un autre compte répond `404`.
+
+Une carte absente de la base locale déclenche une vérification auprès de
+catalog-sync par Redis (job `verify`, trois secondes au plus) : `absent` donne
+`404`, `unavailable` (panne, quota, délai dépassé) donne `503`. La file et les
+messages sont ceux du worker de catalog-sync. `REDIS_URL` est obligatoire en
+production ; hors production, sans `REDIS_URL`, une doublure répond toujours
+`absent` (`StubCatalogVerifier`) et un avertissement est journalisé.
+
+Carte locale (RM-CAT-12) : `POST /collection/items/local` demande à catalog-sync de
+chercher la carte par `setId`, `name` et `number`. Seul `absent` autorise la
+création : `found` répond `409` (utiliser l'identifiant de la carte), `unavailable`
+répond `503`. La carte créée appartient au compte, n'a ni identifiant fournisseur ni
+set officiel (`setId` ne sert qu'à la vérification) et ne compte jamais dans la
+complétion d'un set. Recréer la même carte (nom et numéro) réutilise la carte
+existante du compte.
 
 Filtres de `GET /collection/items`, tous combinables : `name`, `setId`,
-`supertype`, `rarity`, `finish`, `minQuantity`, `doublesOnly`. Tri : `sort`
-(`set`, `name`, `quantity`) et `order` (`asc`, `desc`). Pagination : `page`
-(1 par défaut) et `pageSize` (20 par défaut, 100 au maximum). Les filtres par
-numéro de carte et par numéro Pokédex attendent que ces champs soient déclarés
-dans le modèle `Card` (ils sont aujourd'hui ignorés).
+`supertype`, `rarity`, `number` (numéro de collection), `pokedex` (numéro national),
+`secret` (`true`/`false`), `finish`, `minQuantity`, `doublesOnly`. Tri : `sort`
+(`set`, `name`, `quantity`) et `order` (`asc`, `desc`). Le tri par défaut est le set
+puis le numéro de collection ; le numéro étant un texte, l'ordre est alphabétique
+(`1`, `170`, `2`). Pagination : `page` (1 par défaut) et `pageSize` (20 par défaut,
+100 au maximum). Une carte dont `is_secret` est vide n'est pas comptée comme secrète.
+
+Toutes les erreurs ont le même format que les autres services :
+`{ "statusCode": 404, "code": "NOT_FOUND", "message": "..." }`. Les codes sont
+`VALIDATION_FAILED` (400), `UNAUTHORIZED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404),
+`CONFLICT` (409), `SERVICE_UNAVAILABLE` (503) et `INTERNAL_ERROR` (500, sans détail).
+Le contrat complet, avec des exemples, est dans
+[docs/api-inventaire.md](docs/api-inventaire.md).
 
 Les paramètres `id`, `binderId` et `itemId` doivent être des entiers. Le filtre
 `name` de `GET /binders` cherche dans le nom du classeur ; dans l'inventaire il
 cherche dans le nom de la carte du catalogue. La recherche de nom est partielle
 et insensible à la casse.
-
-Les cartes hors catalogue (« cartes locales », RM-CAT-12) ne sont pas encore
-prises en charge : elles exigent un modèle de catalogue avec propriétaire et un
-verdict `absent` récent de catalog-sync.
 
 Pour expérimenter localement, une route temporaire non protégée peut être
 activée avec `NODE_ENV=development` et `ENABLE_UNPROTECTED_CARDS_ROUTE=true`.
@@ -230,13 +250,24 @@ npm run build                    # Générer le client Prisma et compiler
 npm run lint                     # Analyse statique
 npm test -- --runInBand          # Tests unitaires
 npm run test:e2e -- --runInBand  # Tests HTTP de bout en bout
+npm run test:db                  # Tests contre un vrai PostgreSQL (TEST_DATABASE_URL)
 npm run format                   # Formater les fichiers TypeScript
 ```
 
 `npm run build`, `npm test` et `npm run test:e2e` génèrent automatiquement le
-client Prisma dans `src/generated/prisma/`, un répertoire non versionné. Les
-tests actuels ne nécessitent pas de serveur PostgreSQL et ne vérifient pas de
-connexion réelle à la base.
+client Prisma dans `src/generated/prisma/`, un répertoire non versionné. Ces
+tests simulent Prisma et ne nécessitent pas de serveur PostgreSQL.
+
+`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` contre un vrai
+PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.
+Il est ignoré tant que `TEST_DATABASE_URL` n'est pas défini. Préparer une base
+jetable dans cet ordre : (1) la migration `0_init_catalog` du dépôt catalog-sync,
+(2) `test/db/catalog-seed.sql`, (3) les `prisma/migrations/*/migration.sql` de ce
+dépôt. Les migrations du catalogue appartiennent à catalog-sync
+(`docs/migrations-catalogue.md` chez eux) et passent avant celles de Core.
+Le modèle `Card` de `prisma/schema.prisma` est une copie de celui de catalog-sync :
+`prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma`
+doit rendre une migration vide.
 
 ## Fonctionnalités prévues pour le MVP
 

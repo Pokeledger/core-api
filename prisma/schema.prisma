@@ -17,30 +17,103 @@ enum Finish {
   @@schema("collection")
 }
 
-model Card {
-  id String @id
+// ---------------------------------------------------------------------------
+// Catalogue : COPIE du modele du depot catalog-sync (prisma/schema.prisma), qui
+// maintient les migrations du catalogue (docs/migrations-catalogue.md). Core ne
+// fait que LIRE ces tables, sauf pour ses propres cartes locales (owner_id non
+// nul, RM-CAT-12). Garder cette copie IDENTIQUE a l'original, sinon
+// `prisma migrate dev` proposerait de modifier le catalogue partage.
+// La seule ligne propre a Core est `items Item[]` dans Card.
+// ---------------------------------------------------------------------------
+enum CardStatus {
+  active
+  retired
 
+  @@map("card_status")
+  @@schema("catalog")
+}
+
+enum CatalogSyncMode {
+  full
+  incremental
+
+  @@map("sync_mode")
+  @@schema("catalog")
+}
+
+enum CatalogSyncStatus {
+  queued
+  running
+  completed
+  partial
+  failed
+
+  @@map("sync_status")
+  @@schema("catalog")
+}
+
+model CatalogSet {
+  id              String   @id
+  name            String
+  series          String?
+  total           Int
+  lastSyncedTotal Int?     @map("last_synced_total")
+  releaseDate     DateTime? @map("release_date") @db.Date
+  logoUrl         String?  @map("logo_url")
+  symbolUrl       String?  @map("symbol_url")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  cards           Card[]
+
+  @@map("sets")
+  @@schema("catalog")
+}
+
+model Card {
+  id               String     @id
+  providerId       String?    @unique(map: "cards_provider_id_key") @map("provider_id")
+  ownerId          String?    @map("owner_id")
+  setId            String?
+  set              CatalogSet? @relation(fields: [setId], references: [id], onDelete: Restrict, onUpdate: Cascade, map: "cards_set_id_fkey")
+  name             String
+  collectionNumber String?    @map("collection_number")
+  pokedexNumbers   Int[]      @default([]) @map("pokedex_numbers")
+  rarity           String?
+  supertype        String?
+  types            String[]   @default([])
+  subtypes         String[]   @default([])
+  evolvesFrom      String?    @map("evolves_from")
+  imageSmall       String?    @map("image_small")
+  imageLarge       String?    @map("image_large")
+  isSecret         Boolean?   @map("is_secret")
+  hasNormal        Boolean?   @map("has_normal")
+  hasHolo          Boolean?   @map("has_holo")
+  hasReverse       Boolean?   @map("has_reverse")
+  status           CardStatus @default(active)
+  updatedAt        DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // Cote Core : les possessions qui pointent vers cette carte.
   items Item[]
 
-  setId              String?
-  name               String?
-  rarity             String?
-  supertype          String?
-  types              String[]
-
-  // Autres champs indicatifs ignores jusqu'a confirmation du schema partage.
-  number             String?  @ignore
-  imageSmall         String?  @ignore
-  imageLarge         String?  @ignore
-  subtypes           String[] @ignore
-  cardmarketLowPrice Float?   @ignore
-  tcgplayerLowPrice  Float?   @ignore
-  pricesUpdatedAt    String?  @ignore
-  cardmarketUrl      String?  @ignore
-  tcgplayerUrl       String?  @ignore
-  source             String?  @ignore
-
+  @@index([setId, collectionNumber], map: "cards_set_number_idx")
+  @@index([ownerId, id], map: "cards_owner_id_idx")
+  @@index([pokedexNumbers], type: Gin, map: "cards_pokedex_idx")
   @@map("cards")
+  @@schema("catalog")
+}
+
+model CatalogSyncRun {
+  id             String            @id
+  mode           CatalogSyncMode
+  status         CatalogSyncStatus @default(queued)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt      DateTime?         @map("started_at") @db.Timestamptz(3)
+  finishedAt     DateTime?         @map("finished_at") @db.Timestamptz(3)
+  counters       Json              @default("{}")
+  error          Json?
+  checkpoint     Json?
+
+  @@index([createdAt, id], map: "sync_runs_created_id_idx")
+  @@map("sync_runs")
   @@schema("catalog")
 }
 
@@ -72,6 +145,7 @@ model Binder {
   complete Boolean
   cards    BinderCard[]
 
+  @@index([userId])
   @@schema("collection")
 }
 

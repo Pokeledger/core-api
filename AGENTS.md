@@ -66,7 +66,9 @@ Do not treat planned features as already implemented.
   Auth does not use Redis. Jobs use polling in the MVP.
 - Core **owns** the `catalog`, `collection`, `goals` and `history` schemas and runs their migrations
   **with the `core_svc` role** (the workers' privileges rely on `DEFAULT PRIVILEGES FOR ROLE core_svc`).
-  The Prisma schema describes `catalog.Card` and the `collection` models `Item`, `Binder` and
+  The Prisma schema holds a COPY of the catalog models of the catalog-sync repository (`Card`,
+  `CatalogSet`, `CatalogSyncRun`: keep it identical, `prisma migrate diff` must stay empty; catalog-sync
+  maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder` and
   `BinderCard`. `collection.items` holds the single quantity, one row per (user, card, finish)
   (RM-INV-01, RM-BND-10); `binder_cards` is only a link plus a `position`. The inventory is the
   virtual default binder (RM-BND-09): it has no row in `Binder`. Migrations are written but have
@@ -103,9 +105,13 @@ Do not treat planned features as already implemented.
   versioned. `npm run build`, `npm test` and `npm run test:e2e` generate it.
 - Relevant checks are `npm run build`, `npm run lint`,
   `npm test -- --runInBand` and `npm run test:e2e -- --runInBand`. Unit and
-  end-to-end tests currently do not verify a real PostgreSQL connection.
+  end-to-end tests mock Prisma. `npm run test:db` runs the inventory against a real
+  PostgreSQL when `TEST_DATABASE_URL` is set (see README).
+- Catalog verification goes through the BullMQ queue `catalog-sync`, job `verify`
+  (`REDIS_URL`, required in production). Without it, outside production, a stub answers `absent`.
+  Local cards (RM-CAT-12) are created only when catalog-sync answers `absent`.
 - `GET /health/live` checks only process liveness, not database readiness.
-  Redis, business modules and session protection are not yet implemented.
+  Real session lookup (auth.sessions) is not wired yet: the mock lookup is used.
 
 ## Production data: NestJS Observe
 

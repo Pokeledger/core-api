@@ -17,9 +17,11 @@ import {
 } from '../auth-guard';
 import {
   CreateItemPipe,
+  CreateLocalCardPipe,
   ItemFiltersPipe,
   UpdateItemPipe,
   type CreateItemInput,
+  type CreateLocalCardInput,
   type ItemFilters,
   type UpdateItemInput,
 } from './item-input.pipes';
@@ -39,6 +41,16 @@ export class ItemsController {
     @Body(CreateItemPipe) input: CreateItemInput,
   ) {
     return this.itemsService.add(session.userId, input);
+  }
+
+  // Carte hors catalogue (RM-CAT-12) : creee seulement si catalog-sync confirme
+  // son absence.
+  @Post('local')
+  addLocal(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(CreateLocalCardPipe) input: CreateLocalCardInput,
+  ) {
+    return this.itemsService.addLocal(session.userId, input);
   }
 
   @Get()

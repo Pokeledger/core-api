@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -7,8 +10,10 @@ import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
 import { CatalogVerifier } from './catalog-verifier';
+import type { FinishName } from './finish';
 import type {
   CreateItemInput,
+  CreateLocalCardInput,
   ItemFilters,
   UpdateItemInput,
 } from './item-input.pipes';
@@ -23,6 +28,44 @@ function toView(row: ItemRow) {
   return { ...row, doubles: Math.max(row.quantity - 1, 0) };
 }
 
+const CARD_RULE_FIELDS = {
+  id: true,
+  ownerId: true,
+  status: true,
+  hasNormal: true,
+  hasHolo: true,
+  hasReverse: true,
+} as const;
+
+type CatalogCardRules = Prisma.CardGetPayload<{
+  select: typeof CARD_RULE_FIELDS;
+}>;
+
+// RM-INV-03 / point A18 : `null` = disponibilite inconnue, on accepte ; seul
+// un `false` explicite refuse la finition.
+function isFinishAvailable(
+  card: CatalogCardRules,
+  finish: FinishName,
+): boolean {
+  const flag = {
+    normal: card.hasNormal,
+    holo: card.hasHolo,
+    reverse: card.hasReverse,
+  }[finish];
+  return flag !== false;
+}
+
+function assertFinishAvailable(
+  card: CatalogCardRules,
+  finish: FinishName,
+): void {
+  if (!isFinishAvailable(card, finish)) {
+    throw new BadRequestException(
+      `Finish ${finish} does not exist for this card`,
+    );
+  }
+}
+
 @Injectable()
 export class ItemsService {
   constructor(
@@ -32,25 +75,52 @@ export class ItemsService {
 
   // RM-INV-06 : cumul atomique ; RM-CAT-14 : carte inconnue -> verification.
   async add(userId: string, input: CreateItemInput) {
-    await this.ensureCardInCatalog(input.cardId);
+    await this.ensureCardUsable(userId, input.cardId, input.finish);
     const row = await withSerializableRetry(
-      () =>
-        this.prisma.item.upsert({
-          where: {
-            userId_cardId_finish: {
-              userId,
-              cardId: input.cardId,
-              finish: input.finish,
-            },
-          },
-          create: { userId, ...input },
-          update: {
-            quantity: { increment: input.quantity },
-            scanned: input.scanned,
-          },
-          include: WITH_CARD,
-        }),
+      () => this.upsertItem(this.prisma, userId, input),
       { retryUniqueConflict: true },
+    );
+    return toView(row);
+  }
+
+  // RM-CAT-12 : carte locale, hors API. Elle appartient au compte, n'a ni
+  // identifiant fournisseur ni set officiel, et n'est creee que si catalog-sync
+  // confirme qu'elle est absente du catalogue (RM-CAT-14). `setId` ne sert qu'a
+  // cette verification : la carte creee n'est dans aucun set officiel.
+  async addLocal(userId: string, input: CreateLocalCardInput) {
+    const existing = await this.prisma.card.findFirst({
+      where: {
+        ownerId: userId,
+        name: { equals: input.name, mode: 'insensitive' },
+        collectionNumber: input.number,
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      const row = await withSerializableRetry(
+        () =>
+          this.upsertItem(this.prisma, userId, this.asItem(existing.id, input)),
+        { retryUniqueConflict: true },
+      );
+      return toView(row);
+    }
+    await this.assertAbsentFromCatalog(input);
+    const cardId = `local-${randomUUID()}`;
+    const row = await withSerializableRetry(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          await tx.card.create({
+            data: {
+              id: cardId,
+              ownerId: userId,
+              name: input.name,
+              collectionNumber: input.number,
+            },
+          });
+          return this.upsertItem(tx, userId, this.asItem(cardId, input));
+        },
+        { isolationLevel: 'Serializable' },
+      ),
     );
     return toView(row);
   }
@@ -114,6 +184,11 @@ export class ItemsService {
         include: WITH_CARD,
       });
     }
+    const card = await tx.card.findUnique({
+      where: { id: item.cardId },
+      select: CARD_RULE_FIELDS,
+    });
+    if (card) assertFinishAvailable(card, finish);
     const target = await tx.item.findUnique({
       where: {
         userId_cardId_finish: { userId, cardId: item.cardId, finish },
@@ -164,28 +239,97 @@ export class ItemsService {
     });
   }
 
-  private async ensureCardInCatalog(cardId: string): Promise<void> {
-    if (await this.isInLocalCatalog(cardId)) return;
-    const verdict = await this.verifier.verifyCard(cardId);
-    if (verdict.status === 'absent') {
-      throw new NotFoundException('Card not found in catalog');
+  private asItem(cardId: string, input: CreateLocalCardInput): CreateItemInput {
+    return {
+      cardId,
+      finish: input.finish,
+      quantity: input.quantity,
+      scanned: input.scanned,
+    };
+  }
+
+  // Cumul atomique : INSERT, ou ajout a la quantite de la ligne existante.
+  private upsertItem(
+    client: Pick<Prisma.TransactionClient, 'item'>,
+    userId: string,
+    input: CreateItemInput,
+  ) {
+    return client.item.upsert({
+      where: {
+        userId_cardId_finish: {
+          userId,
+          cardId: input.cardId,
+          finish: input.finish,
+        },
+      },
+      create: { userId, ...input },
+      update: {
+        quantity: { increment: input.quantity },
+        scanned: input.scanned,
+      },
+      include: WITH_CARD,
+    });
+  }
+
+  private async assertAbsentFromCatalog(
+    input: CreateLocalCardInput,
+  ): Promise<void> {
+    const verdict = await this.verifier.verifyCardByCriteria({
+      setId: input.setId,
+      name: input.name,
+      number: input.number,
+    });
+    if (verdict.status === 'found') {
+      throw new ConflictException(
+        'This card exists in the catalog: add it by its card id',
+      );
     }
-    if (
-      verdict.status === 'unavailable' ||
-      !(await this.isInLocalCatalog(cardId))
-    ) {
+    if (verdict.status === 'unavailable') {
       throw new ServiceUnavailableException(
         'Catalog verification is unavailable',
       );
     }
   }
 
-  private async isInLocalCatalog(cardId: string): Promise<boolean> {
-    const card = await this.prisma.card.findUnique({
+  // RM-CAT-14 : carte absente de la base locale -> verification par catalog-sync.
+  // Ensuite : carte retiree, carte locale d'autrui, finition inexistante.
+  private async ensureCardUsable(
+    userId: string,
+    cardId: string,
+    finish: FinishName,
+  ): Promise<void> {
+    const card =
+      (await this.findCardRules(cardId)) ?? (await this.verifyThenFind(cardId));
+    // Une carte locale n'est visible que par son proprietaire (RM-CAT-12).
+    if (card.ownerId !== null && card.ownerId !== userId) {
+      throw new NotFoundException('Card not found in catalog');
+    }
+    if (card.status === 'retired') {
+      throw new ConflictException('Card is retired from the catalog');
+    }
+    assertFinishAvailable(card, finish);
+  }
+
+  private async verifyThenFind(cardId: string): Promise<CatalogCardRules> {
+    const verdict = await this.verifier.verifyCard(cardId);
+    if (verdict.status === 'absent') {
+      throw new NotFoundException('Card not found in catalog');
+    }
+    const card =
+      verdict.status === 'found' ? await this.findCardRules(cardId) : null;
+    if (!card) {
+      throw new ServiceUnavailableException(
+        'Catalog verification is unavailable',
+      );
+    }
+    return card;
+  }
+
+  private findCardRules(cardId: string): Promise<CatalogCardRules | null> {
+    return this.prisma.card.findUnique({
       where: { id: cardId },
-      select: { id: true },
+      select: CARD_RULE_FIELDS,
     });
-    return card !== null;
   }
 
   private buildWhere(
@@ -209,6 +353,17 @@ export class ItemsService {
       ...(filters.rarity === undefined
         ? {}
         : { rarity: insensitive(filters.rarity) }),
+      ...(filters.number === undefined
+        ? {}
+        : { collectionNumber: insensitive(filters.number) }),
+      ...(filters.pokedex === undefined
+        ? {}
+        : { pokedexNumbers: { has: filters.pokedex } }),
+      // RM-CAT-05 : une carte `null` (inconnue) n'est pas comptee comme secrete.
+      ...(filters.secret === true ? { isSecret: true } : {}),
+      ...(filters.secret === false
+        ? { OR: [{ isSecret: false }, { isSecret: null }] }
+        : {}),
     };
     const minQuantity = filters.doublesOnly
       ? Math.max(filters.minQuantity ?? 0, MIN_QUANTITY_FOR_A_DOUBLE)
@@ -246,6 +401,7 @@ export class ItemsService {
       default:
         return [
           { card: { setId: filters.order } },
+          { card: { collectionNumber: filters.order } },
           { card: { id: filters.order } },
           ...tieBreak,
         ];

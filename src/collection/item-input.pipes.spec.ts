@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import {
+  CreateLocalCardPipe,
   CreateItemPipe,
   ItemFiltersPipe,
   UpdateItemPipe,
@@ -90,6 +91,9 @@ describe('ItemFiltersPipe', () => {
         supertype: 'Pokémon',
         rarity: 'Rare',
         finish: 'holo',
+        number: '136',
+        pokedex: '133',
+        secret: 'false',
         minQuantity: '2',
         doublesOnly: 'true',
         sort: 'quantity',
@@ -103,6 +107,9 @@ describe('ItemFiltersPipe', () => {
       supertype: 'Pokémon',
       rarity: 'Rare',
       finish: 'holo',
+      number: '136',
+      pokedex: 133,
+      secret: false,
       minQuantity: 2,
       doublesOnly: true,
       sort: 'quantity',
@@ -125,7 +132,46 @@ describe('ItemFiltersPipe', () => {
     ['an unknown order', { order: 'up' }],
     ['a non boolean doublesOnly', { doublesOnly: 'maybe' }],
     ['a repeated parameter', { name: ['a', 'b'] }],
+    ['a pokedex number of 0', { pokedex: '0' }],
+    ['a non boolean secret', { secret: 'maybe' }],
+    ['an empty number', { number: ' ' }],
   ])('rejects %s', (_label, query) => {
     expect(() => pipe.transform(query)).toThrow(BadRequestException);
+  });
+});
+
+describe('CreateLocalCardPipe', () => {
+  const pipe = new CreateLocalCardPipe();
+  const valid = {
+    name: ' Ma carte maison ',
+    number: '7',
+    setId: 'swsh3',
+    finish: 'normal',
+    quantity: 2,
+  };
+
+  it('accepts a valid body, trims the text and defaults scanned to false', () => {
+    expect(pipe.transform(valid)).toEqual({
+      name: 'Ma carte maison',
+      number: '7',
+      setId: 'swsh3',
+      finish: 'normal',
+      quantity: 2,
+      scanned: false,
+    });
+  });
+
+  it.each([
+    ['a missing name', { ...valid, name: undefined }],
+    ['an empty name', { ...valid, name: ' ' }],
+    ['a name above 200 characters', { ...valid, name: 'x'.repeat(201) }],
+    ['a missing number', { ...valid, number: undefined }],
+    ['a missing setId', { ...valid, setId: undefined }],
+    ['the dot setId', { ...valid, setId: '.' }],
+    ['an unknown finish', { ...valid, finish: 'promo' }],
+    ['a zero quantity', { ...valid, quantity: 0 }],
+    ['an unknown field', { ...valid, ownerId: 'x' }],
+  ])('rejects %s', (_label, body) => {
+    expect(() => pipe.transform(body)).toThrow(BadRequestException);
   });
 });
