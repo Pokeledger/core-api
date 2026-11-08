@@ -1,0 +1,21 @@
+import { Injectable } from '@nestjs/common';
+
+// Verdict de catalog-sync pour une carte absente de la base locale (RM-CAT-14).
+export type VerificationResult =
+  { status: 'found' } | { status: 'absent' } | { status: 'unavailable' };
+
+// PORT : Core ne parle jamais a Cardex. Il demande a catalog-sync (job `verify`
+// via Redis). Le format des messages Redis n'est pas encore approuve.
+export abstract class CatalogVerifier {
+  // `found` ne doit etre rendu qu'apres que la carte est enregistree en base.
+  abstract verifyCard(cardId: string): Promise<VerificationResult>;
+}
+
+// Doublure en attendant Redis : conclut toujours `absent`, donc 404.
+// A remplacer dans collection.module.ts par l'adaptateur BullMQ.
+@Injectable()
+export class StubCatalogVerifier extends CatalogVerifier {
+  verifyCard(): Promise<VerificationResult> {
+    return Promise.resolve({ status: 'absent' });
+  }
+}

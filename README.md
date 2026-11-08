@@ -43,13 +43,14 @@ gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
 Le schéma Prisma de ce dépôt décrit les cartes du catalogue et les modèles
-`Binder`, `BinderCard` et `CardState` du schéma `collection`. Les autres
-champs indicatifs issus d'un exemple JSON restent ignorés par le client. Ces
-définitions ne créent aucune table par elles-mêmes. Une migration de renommage
-des anciens objets est préparée, mais n'a pas été appliquée. Ne lancez pas de
+`Item`, `Binder` et `BinderCard` du schéma `collection`. `collection.items` porte
+la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
+qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
+défaut, virtuel : il n'a aucune ligne dans `Binder`. Les autres champs
+indicatifs issus d'un exemple JSON restent ignorés par le client. Les migrations
+sont écrites mais n'ont pas été appliquées à une base partagée : ne lancez pas de
 migration, de `db push` ni d'introspection sur une base partagée avant d'avoir
-défini les responsabilités avec les autres services et vérifié les noms
-physiques attendus.
+défini les responsabilités avec les autres services.
 
 ## Démarrage local
 
@@ -158,60 +159,50 @@ existante.
 | --- | --- | --- |
 | `GET /` | `Hello World!` | Route initiale du squelette |
 | `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
-| `GET /:userId/binder?name=...` | Liste les classeurs de l'utilisateur, filtre optionnel sur le nom | Développement uniquement |
-| `GET /:userId/binder/:binderId` | Détail d'un classeur de l'utilisateur | Développement uniquement |
-| `POST /:userId/binder` | Crée un binder (`name`, `complete`) | Développement uniquement |
-| `PUT /:userId/binder/:binderId` | Modifie un binder | Développement uniquement |
-| `DELETE /:userId/binder/:binderId` | Supprime un binder | Développement uniquement |
-| `GET /binder/:binderId/cards?name=...&state=...&scanned=true` | Liste les cartes avec filtres optionnels par nom, état et statut scanné | Développement uniquement |
-| `GET /binder/:binderId/cards/:binderCardId` | Détail d'une carte du binder | Développement uniquement |
-| `POST /binder/:binderId/cards` | Ajoute une carte (`cardId`, `scanned`, `quantity`, `state` ou `states` optionnel) | Développement uniquement |
-| `POST /binder/:binderId/manual-cards` | Ajoute une carte hors catalogue (`name`, `scanned`, `quantity`; `setName` et `number` facultatifs) | Développement uniquement |
-| `PUT /binder/:binderId/cards/:binderCardId` | Modifie l'association carte-binder | Développement uniquement |
-| `DELETE /binder/:binderId/cards/:binderCardId` | Retire une carte du binder | Développement uniquement |
-| `POST /binder/:binderId/cards/:binderCardId/states` | Ajoute un état et sa quantité (`state`, `quantity`) | Développement uniquement |
-| `PUT /binder/:binderId/cards/:binderCardId/states/:cardStateId` | Modifie un état ou sa quantité | Développement uniquement |
-| `DELETE /binder/:binderId/cards/:binderCardId/states/:cardStateId` | Retire un état | Développement uniquement |
+| `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
+| `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
+| `PATCH /collection/items/:id` | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte | Session |
+| `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
+| `GET /binders?name=...` | Liste les classeurs de l'utilisateur | Session |
+| `POST /binders` | Crée un classeur (`name`, `complete`) | Session |
+| `GET /binders/:binderId` | Détail d'un classeur | Session |
+| `PUT /binders/:binderId` | Modifie un classeur | Session |
+| `DELETE /binders/:binderId` | Supprime le classeur et ses liens, jamais les possessions | Session |
+| `GET /binders/:binderId/items` | Possessions du classeur, dans l'ordre manuel | Session |
+| `POST /binders/:binderId/items` | Lie une possession (`itemId`) à la fin du classeur, sans doublon | Session |
+| `PUT /binders/:binderId/items/:itemId` | Change la position (`position`) | Session |
+| `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
 
-Ces routes ne sont pas protégées. Pour activer les routes classeur localement,
-définissez `NODE_ENV=development` et
-`ENABLE_UNPROTECTED_BINDERS_ROUTE=true`. Elles sont masquées dans les autres
-environnements et ne doivent pas être exposées en production avant
-l'implémentation du guard de session. Par défaut, aucune route métier ni route
-`/auth/*` n'est disponible.
+Ces routes exigent `Authorization: Bearer <jeton>`. Sans jeton valide, la réponse
+est `401 UNAUTHORIZED`. L'identifiant de l'utilisateur vient toujours de la session
+et jamais de l'adresse ni du corps de la requête ; la ressource d'un autre
+utilisateur répond `404`. Le fournisseur de sessions est pour l'instant un faux
+(`MockSessionLookup`, refusé en production) : le jeton `mock-token-user-a` donne
+l'utilisateur A et `mock-token-user-b` l'utilisateur B. Brancher le vrai Auth se
+fait en remplaçant ce seul fournisseur dans `src/auth-guard/auth-guard.module.ts`.
+Par défaut, aucune route `/auth/*` n'est disponible.
 
-Les paramètres `userId` doivent être des UUID et `binderId`, `binderCardId`
-et `cardStateId` des entiers. Les routes interrogent les tables
-`collection.Binder`, `collection.BinderCard` et `collection.CardState`.
-`CardState` référence un `BinderCard` via `binderCardId`; une association peut
-donc porter plusieurs états et quantités d'état. Les états autorisés sont
-`normal`, `holographique`, `reverse-holo` et `full-holo`. Le retrait d'une
-association supprime aussi ses états en cascade. La somme des quantités des
-états est vérifiée lors de l'ajout ou de la modification d'un état ainsi que
-lors de la modification de la quantité de la carte. Ces écritures utilisent des transactions sérialisables
-pour prévenir les dépassements dus aux mises à jour concurrentes.
-À l'ajout d'une carte, son état initial est `normal` par défaut et sa quantité
-égale celle de `BinderCard`. Le champ optionnel `state` choisit un seul état
-pour toute la quantité. Pour répartir la quantité entre plusieurs états,
-envoyez plutôt `states`, un tableau d'objets `{ state, quantity }` avec des états
-distincts. La somme de leurs quantités doit être inférieure ou égale à la
-quantité de `BinderCard`. Une même association ne peut pas avoir deux lignes
-`CardState` pour le même état. Répéter l'ajout de la même carte dans un binder
-augmente la quantité de l'association existante et ajoute les quantités à
-chaque état correspondant; un état manquant est créé. Dans ce cas, `scanned`
-prend la valeur du dernier ajout. Répéter l'ajout d'un état via la route
-`/states` incrémente aussi la quantité de cet état existant.
-Les quantités doivent être des entiers strictement positifs.
-`POST /binder/:binderId/cards` vérifie que `cardId` existe dans le catalogue
-et renvoie 404 sinon. Une carte absente du catalogue doit être ajoutée par
-`POST /binder/:binderId/manual-cards`; elle est enregistrée avec `name`
-obligatoire et `setName`/`number` facultatifs, sans créer d'entrée catalogue.
-Le filtre `name` de la liste des binders cherche dans `Binder.name`. Dans la
-liste des cartes, `name` recherche dans `catalog.cards` et dans les noms des
-cartes saisies manuellement, `state` recherche dans l'état de
-`collection.CardState` (valeur exacte parmi les quatre états autorisés), et
-`scanned` accepte `true` ou `false`. La recherche de nom est partielle et
-insensible à la casse.
+Finitions : `normal`, `holo` et `reverse` seulement. Quantité : entier supérieur
+ou égal à 1. Une carte absente de la base locale déclenche une vérification
+auprès de catalog-sync : `absent` donne `404`, `unavailable` donne `503`.
+Faute de transport Redis, cette vérification est pour l'instant une doublure qui
+répond toujours `absent` (`StubCatalogVerifier`).
+
+Filtres de `GET /collection/items`, tous combinables : `name`, `setId`,
+`supertype`, `rarity`, `finish`, `minQuantity`, `doublesOnly`. Tri : `sort`
+(`set`, `name`, `quantity`) et `order` (`asc`, `desc`). Pagination : `page`
+(1 par défaut) et `pageSize` (20 par défaut, 100 au maximum). Les filtres par
+numéro de carte et par numéro Pokédex attendent que ces champs soient déclarés
+dans le modèle `Card` (ils sont aujourd'hui ignorés).
+
+Les paramètres `id`, `binderId` et `itemId` doivent être des entiers. Le filtre
+`name` de `GET /binders` cherche dans le nom du classeur ; dans l'inventaire il
+cherche dans le nom de la carte du catalogue. La recherche de nom est partielle
+et insensible à la casse.
+
+Les cartes hors catalogue (« cartes locales », RM-CAT-12) ne sont pas encore
+prises en charge : elles exigent un modèle de catalogue avec propriétaire et un
+verdict `absent` récent de catalog-sync.
 
 Pour expérimenter localement, une route temporaire non protégée peut être
 activée avec `NODE_ENV=development` et `ENABLE_UNPROTECTED_CARDS_ROUTE=true`.
@@ -252,7 +243,7 @@ connexion réelle à la base.
 - Catalogue local synchronisé depuis Cardex (cartes anglaises) ; les identifiants
   de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
-  classeurs. Finitions : `normal`, `holographique`, `reverse-holo` et `full-holo`.
+  classeurs. Finitions : `normal`, `holo` et `reverse`.
 - Objectifs, progression, historique et statistiques.
 - Import/export (module de Core, requêtes synchrones) : prévisualisation de
   l'import, confirmation, puis application par fusion ; format de fichier à

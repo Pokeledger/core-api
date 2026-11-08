@@ -21,7 +21,7 @@ complète et la stack Docker (`./start-all.sh`).
    Pas de clé étrangère SQL vers `auth.users`. Détail : docs/03 §6 du repo d'infra.
 5. Un schéma Postgres par domaine, **un rôle par service** ; **seul Auth** touche `auth`.
 6. Import/export = **module de Core** (requêtes synchrones). Il n'y a pas de worker import-export.
-7. Finitions : **`normal`, `holographique`, `reverse-holo` et `full-holo`**. Doubles = `max(quantité − 1, 0)` **par carte ET finition**.
+7. Finitions : **`normal`, `holo`, `reverse`** seulement. Doubles = `max(quantité − 1, 0)` **par carte ET finition**.
 8. Numéro Pokédex ≠ numéro de collection ≠ identifiant fournisseur : ne jamais les substituer.
 9. Ne rien inventer : donnée absente = signalée. Sujet ouvert (voir « points ouverts ») = on propose et on demande.
 
@@ -66,22 +66,24 @@ Do not treat planned features as already implemented.
   Auth does not use Redis. Jobs use polling in the MVP.
 - Core **owns** the `catalog`, `collection`, `goals` and `history` schemas and runs their migrations
   **with the `core_svc` role** (the workers' privileges rely on `DEFAULT PRIVILEGES FOR ROLE core_svc`).
-  The Prisma schema describes `catalog.Card` and the `collection` models `Binder`,
-  `BinderCard` and `CardState`, approved from the supplied diagram. A migration renames the
-  previous collection tables and columns to these English names. These model definitions do
-  not apply database changes. Do not migrate, push a schema or introspect a shared database until
-  database responsibilities with the other services are agreed. Auth owns `auth.*`.
+  The Prisma schema describes `catalog.Card` and the `collection` models `Item`, `Binder` and
+  `BinderCard`. `collection.items` holds the single quantity, one row per (user, card, finish)
+  (RM-INV-01, RM-BND-10); `binder_cards` is only a link plus a `position`. The inventory is the
+  virtual default binder (RM-BND-09): it has no row in `Binder`. Migrations are written but have
+  not been applied to a shared database: do not migrate, push a schema or introspect a shared
+  database until database responsibilities with the other services are agreed. Auth owns `auth.*`.
 - Core must authenticate requests with the bearer token: SHA-256 hash it, then
   `SELECT user_id, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
   (no row => 401). `user_id` is the business user ID. Never add a cross-service SQL foreign key to
-  `auth.users`. Contract: infra docs 03 §6. No `JWT_SECRET` anymore. The guard is not implemented yet: do not
-  expose unprotected business endpoints as production-ready. The `SELECT` grant on `auth.sessions` comes
+  `auth.users`. Contract: infra docs 03 §6. No `JWT_SECRET` anymore. The guard lives in `src/auth-guard/` and currently uses `MockSessionLookup` (tokens
+  `mock-token-user-a` / `mock-token-user-b`, refused in production). Plugging the real Auth means replacing the
+  one `SessionLookup` provider in `auth-guard.module.ts`. Never take a user id from the URL or body. The `SELECT` grant on `auth.sessions` comes
   from Auth's migration.
 
 ## MVP domain constraints
 
 - The catalog provider is **Cardex** (English cards only). Card IDs are opaque provider IDs (e.g. `swsh3-136`).
-- Card finishes are `normal`, `holographique`, `reverse-holo` and `full-holo` (there is no `promo`).
+- Card finishes are `normal`, `holo` and `reverse` only (client decision; there is no `promo`, no `full-holo`).
 - Binders are virtual many-to-many groupings and do not change quantities.
 - Import/export is a Core module using **synchronous requests** (no worker, no queue): preview, then
   confirmed idempotent apply; merge only (never overwrite). The file format is still to be proven

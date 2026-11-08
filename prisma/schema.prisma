@@ -8,11 +8,11 @@ datasource db {
   schemas  = ["catalog", "collection"]
 }
 
-enum CardStateValue {
+// RM-INV-03 : trois finitions seulement (decision client, pas de promo).
+enum Finish {
   normal
-  holographique
-  reverse_holo @map("reverse-holo")
-  full_holo    @map("full-holo")
+  holo
+  reverse
 
   @@schema("collection")
 }
@@ -20,7 +20,7 @@ enum CardStateValue {
 model Card {
   id String @id
 
-  binderCards BinderCard[]
+  items Item[]
 
   setId              String?
   name               String?
@@ -44,6 +44,27 @@ model Card {
   @@schema("catalog")
 }
 
+// RM-INV-01 : une possession = (utilisateur, carte, finition, quantite).
+// Seul endroit ou vit la quantite (RM-BND-10). `userId` vient de la session,
+// sans cle etrangere vers auth.users. La contrainte quantity >= 1 (RM-INV-02)
+// est dans la migration car Prisma ne sait pas la decrire.
+model Item {
+  id       Int    @id @default(autoincrement())
+  userId   String @db.Uuid
+  cardId   String
+  finish   Finish
+  quantity Int
+  scanned  Boolean @default(false)
+
+  card        Card         @relation(fields: [cardId], references: [id])
+  binderCards BinderCard[]
+
+  @@unique([userId, cardId, finish])
+  @@index([userId])
+  @@map("items")
+  @@schema("collection")
+}
+
 model Binder {
   id       Int          @id @default(autoincrement())
   userId   String       @db.Uuid
@@ -54,34 +75,18 @@ model Binder {
   @@schema("collection")
 }
 
+// RM-BND-03/10 : un classeur ne fait que pointer vers une possession et fixer
+// sa position. Aucune quantite ici.
 model BinderCard {
-  id       Int         @id @default(autoincrement())
+  id       Int @id @default(autoincrement())
   binderId Int
-  cardId   String?
-  scanned  Boolean
-  quantity Int
-  manualName    String?
-  manualSetName String?
-  manualNumber  String?
+  itemId   Int
+  position Int @default(0)
 
-  binder Binder      @relation(fields: [binderId], references: [id])
-  card   Card?       @relation(fields: [cardId], references: [id])
-  states CardState[]
+  binder Binder @relation(fields: [binderId], references: [id], onDelete: Cascade)
+  item   Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
-  // Manual-card uniqueness is enforced by the partial expression index in
-  // migration 20261106080000; Prisma cannot represent that index.
-  @@unique([binderId, cardId])
-  @@schema("collection")
-}
-
-model CardState {
-  id           Int            @id @default(autoincrement())
-  binderCardId Int
-  state        CardStateValue
-  quantity     Int
-
-  binderCard BinderCard @relation(fields: [binderCardId], references: [id], onDelete: Cascade)
-
-  @@unique([binderCardId, state])
+  @@unique([binderId, itemId])
+  @@map("binder_cards")
   @@schema("collection")
 }

@@ -5,175 +5,114 @@ import {
   Get,
   Param,
   ParseIntPipe,
-  ParseUUIDPipe,
   Post,
-  Query,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
-  BinderCardFiltersPipe,
+  CurrentSession,
+  SessionGuard,
+  type AuthenticatedSession,
+} from '../auth-guard';
+import {
   BinderFiltersPipe,
-} from './binder-filters.pipe';
-import { BinderBodyPipe } from './binder-body.pipe';
-import type { BinderCardFilters, BinderFilters } from './binder-filters.pipe';
-import { BindersRouteEnabledGuard } from './binders-route-enabled.guard';
+  CreateBinderPipe,
+  LinkItemPipe,
+  MoveItemPipe,
+  UpdateBinderPipe,
+  type BinderFilters,
+  type CreateBinderInput,
+  type UpdateBinderInput,
+} from './binder-input.pipes';
 import { BindersService } from './binders.service';
-import type {
-  CreateBinderCardInput,
-  CreateCardStateInput,
-  CreateBinderInput,
-  ManualBinderCardInput,
-  UpdateCardStateInput,
-  UpdateBinderCardInput,
-  UpdateBinderInput,
-} from './binders.service';
 
-@Controller()
-@UseGuards(BindersRouteEnabledGuard)
+// Classeurs de l'utilisateur de la session. Aucun `userId` dans l'adresse :
+// il vient toujours de la session (RM-SEC-02).
+@Controller('binders')
+@UseGuards(SessionGuard)
 export class BindersController {
   constructor(private readonly bindersService: BindersService) {}
 
-  @Get(':userId/binder')
-  findAll(
-    @Param('userId', new ParseUUIDPipe()) userId: string,
+  @Get()
+  list(
+    @CurrentSession() session: AuthenticatedSession,
     @Query(BinderFiltersPipe) filters: BinderFilters,
   ) {
-    return this.bindersService.findAllByUser(userId, filters);
+    return this.bindersService.list(session.userId, filters);
   }
 
-  @Get(':userId/binder/:binderId')
-  findById(
-    @Param('userId', new ParseUUIDPipe()) userId: string,
-    @Param('binderId', ParseIntPipe) binderId: number,
-  ) {
-    return this.bindersService.findById(userId, binderId);
-  }
-
-  @Get('binder/:binderId/cards')
-  findCards(
-    @Param('binderId', ParseIntPipe) binderId: number,
-    @Query(BinderCardFiltersPipe) filters: BinderCardFilters,
-  ) {
-    return this.bindersService.findCards(binderId, filters);
-  }
-
-  @Get('binder/:binderId/cards/:binderCardId')
-  findCard(
-    @Param('binderId', ParseIntPipe) binderId: number,
-    @Param('binderCardId', ParseIntPipe) binderCardId: number,
-  ) {
-    return this.bindersService.findCard(binderId, binderCardId);
-  }
-
-  @Post(':userId/binder')
+  @Post()
   create(
-    @Param('userId', new ParseUUIDPipe()) userId: string,
-    @Body(new BinderBodyPipe(['name', 'complete']))
-    input: CreateBinderInput,
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(CreateBinderPipe) input: CreateBinderInput,
   ) {
-    return this.bindersService.create(userId, input);
+    return this.bindersService.create(session.userId, input);
   }
 
-  @Post('binder/:binderId/cards')
-  addCard(
+  @Get(':binderId')
+  findById(
+    @CurrentSession() session: AuthenticatedSession,
     @Param('binderId', ParseIntPipe) binderId: number,
-    @Body(
-      new BinderBodyPipe(['cardId', 'scanned', 'quantity', 'state', 'states'], {
-        states: ['state', 'quantity'],
-      }),
-    )
-    input: CreateBinderCardInput,
   ) {
-    return this.bindersService.addCard(binderId, input);
+    return this.bindersService.findById(session.userId, binderId);
   }
 
-  @Post('binder/:binderId/manual-cards')
-  addManualCard(
-    @Param('binderId', ParseIntPipe) binderId: number,
-    @Body(
-      new BinderBodyPipe(
-        ['name', 'setName', 'number', 'scanned', 'quantity', 'state', 'states'],
-        { states: ['state', 'quantity'] },
-      ),
-    )
-    input: ManualBinderCardInput,
-  ) {
-    return this.bindersService.addManualCard(binderId, input);
-  }
-
-  @Put(':userId/binder/:binderId')
+  @Put(':binderId')
   update(
-    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @CurrentSession() session: AuthenticatedSession,
     @Param('binderId', ParseIntPipe) binderId: number,
-    @Body(new BinderBodyPipe(['name', 'complete']))
-    input: UpdateBinderInput,
+    @Body(UpdateBinderPipe) input: UpdateBinderInput,
   ) {
-    return this.bindersService.update(userId, binderId, input);
+    return this.bindersService.update(session.userId, binderId, input);
   }
 
-  @Put('binder/:binderId/cards/:binderCardId')
-  updateCard(
-    @Param('binderId', ParseIntPipe) binderId: number,
-    @Param('binderCardId', ParseIntPipe) binderCardId: number,
-    @Body(new BinderBodyPipe(['scanned', 'quantity']))
-    input: UpdateBinderCardInput,
-  ) {
-    return this.bindersService.updateCard(binderId, binderCardId, input);
-  }
-
-  @Post('binder/:binderId/cards/:binderCardId/states')
-  addCardState(
-    @Param('binderId', ParseIntPipe) binderId: number,
-    @Param('binderCardId', ParseIntPipe) binderCardId: number,
-    @Body(new BinderBodyPipe(['state', 'quantity']))
-    input: CreateCardStateInput,
-  ) {
-    return this.bindersService.addCardState(binderId, binderCardId, input);
-  }
-
-  @Put('binder/:binderId/cards/:binderCardId/states/:cardStateId')
-  updateCardState(
-    @Param('binderId', ParseIntPipe) binderId: number,
-    @Param('binderCardId', ParseIntPipe) binderCardId: number,
-    @Param('cardStateId', ParseIntPipe) cardStateId: number,
-    @Body(new BinderBodyPipe(['state', 'quantity']))
-    input: UpdateCardStateInput,
-  ) {
-    return this.bindersService.updateCardState(
-      binderId,
-      binderCardId,
-      cardStateId,
-      input,
-    );
-  }
-
-  @Delete('binder/:binderId/cards/:binderCardId/states/:cardStateId')
-  removeCardState(
-    @Param('binderId', ParseIntPipe) binderId: number,
-    @Param('binderCardId', ParseIntPipe) binderCardId: number,
-    @Param('cardStateId', ParseIntPipe) cardStateId: number,
-  ) {
-    return this.bindersService.removeCardState(
-      binderId,
-      binderCardId,
-      cardStateId,
-    );
-  }
-
-  @Delete(':userId/binder/:binderId')
+  @Delete(':binderId')
   remove(
-    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @CurrentSession() session: AuthenticatedSession,
     @Param('binderId', ParseIntPipe) binderId: number,
   ) {
-    return this.bindersService.remove(userId, binderId);
+    return this.bindersService.remove(session.userId, binderId);
   }
 
-  @Delete('binder/:binderId/cards/:binderCardId')
-  removeCard(
+  @Get(':binderId/items')
+  listItems(
+    @CurrentSession() session: AuthenticatedSession,
     @Param('binderId', ParseIntPipe) binderId: number,
-    @Param('binderCardId', ParseIntPipe) binderCardId: number,
   ) {
-    return this.bindersService.removeCard(binderId, binderCardId);
+    return this.bindersService.listItems(session.userId, binderId);
+  }
+
+  @Post(':binderId/items')
+  linkItem(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('binderId', ParseIntPipe) binderId: number,
+    @Body(LinkItemPipe) input: { itemId: number },
+  ) {
+    return this.bindersService.linkItem(session.userId, binderId, input.itemId);
+  }
+
+  @Put(':binderId/items/:itemId')
+  moveItem(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('binderId', ParseIntPipe) binderId: number,
+    @Param('itemId', ParseIntPipe) itemId: number,
+    @Body(MoveItemPipe) input: { position: number },
+  ) {
+    return this.bindersService.moveItem(
+      session.userId,
+      binderId,
+      itemId,
+      input.position,
+    );
+  }
+
+  @Delete(':binderId/items/:itemId')
+  unlinkItem(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('binderId', ParseIntPipe) binderId: number,
+    @Param('itemId', ParseIntPipe) itemId: number,
+  ) {
+    return this.bindersService.unlinkItem(session.userId, binderId, itemId);
   }
 }
