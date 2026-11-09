@@ -32,6 +32,8 @@ describeDb('Inventory against a real PostgreSQL', () => {
   let items: ItemsService;
   let binders: BindersService;
 
+  const originalDatabaseUrl = process.env.DATABASE_URL;
+
   beforeAll(() => {
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     prisma = new PrismaService();
@@ -41,6 +43,8 @@ describeDb('Inventory against a real PostgreSQL', () => {
 
   afterAll(async () => {
     await prisma.$disconnect();
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabaseUrl;
   });
 
   const add = (

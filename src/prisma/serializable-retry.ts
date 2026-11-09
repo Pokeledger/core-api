@@ -24,6 +24,9 @@ export async function withSerializableRetry<T>(
         (options.retryUniqueConflict === true && code === UNIQUE_VIOLATION);
       if (!retryable) throw error;
       if (attempt >= MAX_ATTEMPTS) {
+        // Doublon persistant (P2002) : l'erreur d'origine dit la verite ; le
+        // message « mises a jour concurrentes » ne vaut que pour P2034.
+        if (code === UNIQUE_VIOLATION) throw error;
         throw new ConflictException(
           'Could not complete the request due to concurrent updates; retry the request',
         );

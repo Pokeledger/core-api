@@ -19,11 +19,9 @@ const KNOWN_ROLES: ReadonlySet<string> = new Set<Role>(['user', 'admin']);
 
 // Vrai fournisseur de sessions : lit auth.sessions en LECTURE SEULE (SELECT accordé
 // à core_svc par la migration d'Auth). Core n'écrit jamais dans le schéma auth.
+// L'expiration est jugée une seule fois, par la base (`expires_at > now()`).
 export class PgSessionLookup extends SessionLookup {
-  constructor(
-    private readonly db: RawQueryClient,
-    private readonly now: () => Date = () => new Date(),
-  ) {
+  constructor(private readonly db: RawQueryClient) {
     super();
   }
 
@@ -35,7 +33,6 @@ export class PgSessionLookup extends SessionLookup {
 
     const row = rows[0];
     if (!row) return null;
-    if (row.expires_at.getTime() <= this.now().getTime()) return null;
     if (!KNOWN_ROLES.has(row.role)) return null;
 
     return { userId: row.user_id, role: row.role as Role };

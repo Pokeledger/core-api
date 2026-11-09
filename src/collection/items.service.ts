@@ -223,7 +223,14 @@ export class ItemsService {
         'Change the finish alone when the target finish already exists: the rows are merged. Then update the quantity in a second request',
       );
     }
-    return this.mergeInto(tx, item.id, target.id, item.quantity, scanned);
+    // La cible garde scanned: true si elle l'avait deja (jamais ecrasee).
+    return this.mergeInto(
+      tx,
+      item.id,
+      target.id,
+      item.quantity,
+      scanned || target.scanned,
+    );
   }
 
   // RM-INV-08 : fusion, aucune quantite perdue ; les classeurs deja lies a la
@@ -337,11 +344,15 @@ export class ItemsService {
     if (verdict.status === 'absent') {
       throw new NotFoundException('Card not found in catalog');
     }
-    const card =
-      verdict.status === 'found' ? await this.findCardRules(cardId) : null;
-    if (!card) {
+    if (verdict.status !== 'found') {
       throw new ServiceUnavailableException(
         'Catalog verification is unavailable',
+      );
+    }
+    const card = await this.findCardRules(cardId);
+    if (!card) {
+      throw new ServiceUnavailableException(
+        'The card exists, but the local catalog is not up to date yet: retry later',
       );
     }
     return card;

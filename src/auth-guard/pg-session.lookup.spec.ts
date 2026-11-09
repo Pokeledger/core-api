@@ -1,6 +1,5 @@
 import { PgSessionLookup, type SessionRow } from './pg-session.lookup';
 
-const NOW = new Date('2026-11-08T12:00:00.000Z');
 const USER_ID = '33333333-3333-4333-8333-333333333333';
 const HASH = 'a'.repeat(64);
 
@@ -13,7 +12,7 @@ const row = (overrides: Partial<SessionRow> = {}): SessionRow => ({
 
 const lookupReturning = (rows: SessionRow[]) => {
   const queryRaw = jest.fn().mockResolvedValue(rows);
-  const lookup = new PgSessionLookup({ $queryRaw: queryRaw }, () => NOW);
+  const lookup = new PgSessionLookup({ $queryRaw: queryRaw });
   return { lookup, queryRaw };
 };
 
@@ -42,20 +41,6 @@ describe('PgSessionLookup', () => {
     await expect(lookup.find(HASH)).resolves.toBeNull();
   });
 
-  it('returns null when the session has expired', async () => {
-    const { lookup } = lookupReturning([
-      row({ expires_at: new Date('2026-11-08T11:59:59.000Z') }),
-    ]);
-
-    await expect(lookup.find(HASH)).resolves.toBeNull();
-  });
-
-  it('returns null at the exact expiry instant', async () => {
-    const { lookup } = lookupReturning([row({ expires_at: NOW })]);
-
-    await expect(lookup.find(HASH)).resolves.toBeNull();
-  });
-
   it('returns null when the stored role is not a known role', async () => {
     const { lookup } = lookupReturning([row({ role: 'superuser' })]);
 
@@ -74,13 +59,14 @@ describe('PgSessionLookup', () => {
     ];
     expect(values).toEqual([HASH]);
     expect(strings.join('?')).toContain('auth.sessions');
+    // L'expiration est filtree par la base : une session expiree n'est pas renvoyee.
+    expect(strings.join('?')).toContain('expires_at > now()');
   });
 
   it('lets a database error propagate instead of treating it as no session', async () => {
-    const failing = new PgSessionLookup(
-      { $queryRaw: jest.fn().mockRejectedValue(new Error('db down')) },
-      () => NOW,
-    );
+    const failing = new PgSessionLookup({
+      $queryRaw: jest.fn().mockRejectedValue(new Error('db down')),
+    });
 
     await expect(failing.find(HASH)).rejects.toThrow('db down');
   });

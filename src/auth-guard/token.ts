@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 
 // Extrait le token de « Authorization: Bearer <token> ». Un token valide est du base64url
-// (43 caractères) ; toute autre forme est refusée avant d'interroger la base.
+// (43 caractères, 32 octets aléatoires ; format confirmé par
+// pokeledger-auth/docs/architecture.md, section « Format du token »). Toute autre forme est refusée avant d'interroger la base.
 const BEARER = /^Bearer ([A-Za-z0-9_-]{16,128})$/i;
 
 export function bearerToken(header: string | undefined): string | undefined {

@@ -191,7 +191,7 @@ describe('ItemsService.add', () => {
         quantity: 1,
         scanned: false,
       }),
-    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    ).rejects.toThrow(/local catalog is not up to date yet/);
   });
 });
 
@@ -504,6 +504,34 @@ describe('ItemsService.update', () => {
       }),
     );
     expect(result.quantity).toBe(5);
+  });
+});
+
+describe('ItemsService.update merge keeps scanned', () => {
+  async function mergeWith(source: boolean, target: boolean) {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(
+      row({ id: 1, finish: 'normal', quantity: 1, scanned: source }),
+    );
+    prisma.item.findUnique.mockResolvedValue(
+      row({ id: 2, finish: 'holo', quantity: 1, scanned: target }),
+    );
+    prisma.binderCard.findMany.mockResolvedValue([]);
+    prisma.item.update.mockResolvedValue(row({ id: 2 }));
+    await service.update(USER_A, 1, { finish: 'holo' });
+    return prisma.item.update.mock.calls[0][0].data.scanned;
+  }
+
+  it('keeps scanned true when only the target was scanned', async () => {
+    await expect(mergeWith(false, true)).resolves.toBe(true);
+  });
+
+  it('becomes scanned when only the source was scanned', async () => {
+    await expect(mergeWith(true, false)).resolves.toBe(true);
+  });
+
+  it('stays false when neither was scanned', async () => {
+    await expect(mergeWith(false, false)).resolves.toBe(false);
   });
 });
 
