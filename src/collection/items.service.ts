@@ -294,7 +294,8 @@ export class ItemsService {
       create: { userId, ...input },
       update: {
         quantity: { increment: input.quantity },
-        scanned: input.scanned,
+        // « scanned » ne se perd jamais : un ajout non scanné ne touche pas la valeur.
+        scanned: input.scanned ? true : undefined,
       },
       include: WITH_CARD,
     });

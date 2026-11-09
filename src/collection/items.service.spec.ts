@@ -88,6 +88,23 @@ function setup(verdict: VerificationResult = { status: 'absent' }) {
 }
 
 describe('ItemsService.add', () => {
+  it('never resets scanned to false when adding a non-scanned copy', async () => {
+    const { prisma, service } = setup();
+
+    await service.add(USER_A, {
+      cardId: CARD.id,
+      finish: 'holo',
+      quantity: 1,
+      scanned: false,
+    });
+
+    expect(prisma.item.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: { quantity: { increment: 1 }, scanned: undefined },
+      }),
+    );
+  });
+
   it('adds the quantity atomically for the session user, card and finish', async () => {
     const { prisma, service } = setup();
 
