@@ -48,9 +48,9 @@ la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'e
 qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
 défaut, virtuel : il n'a aucune ligne dans `Binder`. Les autres champs
 indicatifs issus d'un exemple JSON restent ignorés par le client. Les migrations
-sont écrites mais n'ont pas été appliquées à une base partagée : ne lancez pas de
-migration, de `db push` ni d'introspection sur une base partagée avant d'avoir
-défini les responsabilités avec les autres services.
+se lancent avec `npm run migrate:deploy` (ou l'image Docker cible `migrate`), avec la
+connexion `core_svc`, **après** les migrations du catalogue (repo catalog-sync). Ne lancez
+pas de `db push` ni d'introspection sur une base partagée.
 
 ## Démarrage local
 
@@ -95,8 +95,13 @@ garantit donc pas que la base est accessible.
 
 ## Docker
 
-Docker ne démarre que l'API : PostgreSQL doit déjà être accessible. Aucun
-schéma ni migration n'est appliqué automatiquement.
+L'image par défaut ne démarre que l'API : PostgreSQL doit déjà être accessible et aucune
+migration n'est appliquée au démarrage. Pour migrer, construire la cible `migrate`
+(`docker build --target migrate .`) et la lancer avec `DATABASE_URL` en `core_svc`, une
+fois, avant l'API. Elle crée d'abord le journal des migrations dans le schéma `collection`
+(`prisma/init-migration-journal.sql`) : sans lui, Prisma refuse de migrer (erreur P3005) car
+le schéma `catalog` contient déjà des tables d'un autre historique. Elle est sans effet si
+tout est déjà appliqué.
 
 ### Développement
 

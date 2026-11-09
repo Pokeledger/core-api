@@ -11,6 +11,7 @@
     "pretest": "prisma generate",
     "pretest:e2e": "prisma generate",
     "prisma:generate": "prisma generate",
+    "migrate:deploy": "prisma db execute --file prisma/init-migration-journal.sql && prisma migrate deploy",
     "deploy": "nest deploy",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

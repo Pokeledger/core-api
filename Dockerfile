@@ -18,6 +18,11 @@ CMD ["sh", "-c", "npm run prisma:generate && npm run start:dev"]
 FROM development AS build
 RUN npm run build
 
+# Image de migration, à exécuter avant core-api avec la connexion core_svc
+# (propriétaire des schémas : les droits par défaut des workers en dépendent).
+FROM build AS migrate
+CMD ["npm", "run", "migrate:deploy"]
+
 FROM dependencies AS production-dependencies
 RUN npm prune --omit=dev
 

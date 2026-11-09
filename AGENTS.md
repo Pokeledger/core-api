@@ -71,9 +71,11 @@ Do not treat planned features as already implemented.
   maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder` and
   `BinderCard`. `collection.items` holds the single quantity, one row per (user, card, finish)
   (RM-INV-01, RM-BND-10); `binder_cards` is only a link plus a `position`. The inventory is the
-  virtual default binder (RM-BND-09): it has no row in `Binder`. Migrations are written but have
-  not been applied to a shared database: do not migrate, push a schema or introspect a shared
-  database until database responsibilities with the other services are agreed. Auth owns `auth.*`.
+  virtual default binder (RM-BND-09): it has no row in `Binder`. Migrations run with
+  `npm run migrate:deploy` (Docker target `migrate`) as `core_svc`, after catalog-sync's. The journal
+  lives in schema `collection` and is created first by `prisma/init-migration-journal.sql`
+  (Prisma otherwise fails with P3005 because `catalog` holds another history). Do not push a schema
+  or introspect a shared database. Auth owns `auth.*`.
 - Core must authenticate requests with the bearer token: SHA-256 hash it, then
   `SELECT user_id, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
   (no row => 401). `user_id` is the business user ID. Never add a cross-service SQL foreign key to
