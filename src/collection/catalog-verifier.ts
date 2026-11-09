@@ -23,8 +23,8 @@ export abstract class CatalogVerifier {
   ): Promise<VerificationResult>;
 }
 
-// Doublure en attendant Redis : conclut toujours `absent`, donc 404.
-// A remplacer dans collection.module.ts par l'adaptateur BullMQ.
+// Doublure de développement quand REDIS_URL n'est pas défini : conclut toujours `absent`, donc 404.
+// Refusée en production (voir createCatalogVerifier) ; sinon c'est le client BullMQ qui est utilisé.
 @Injectable()
 export class StubCatalogVerifier extends CatalogVerifier {
   verifyCard(): Promise<VerificationResult> {

@@ -118,15 +118,18 @@ export class BindersService {
     position: number,
   ) {
     await this.assertOwnsBinder(this.prisma, userId, binderId);
-    const link = await this.prisma.binderCard.findFirst({
+    // Une seule requête atomique : si le lien disparaît entre-temps (retrait, suppression du
+    // classeur, fusion), count vaut 0 et on répond 404. Un update par id lèverait P2025, donc un 500.
+    const result = await this.prisma.binderCard.updateMany({
       where: { binderId, itemId },
-      select: { id: true },
-    });
-    if (!link) throw new NotFoundException('Item not found in binder');
-    return this.prisma.binderCard.update({
-      where: { id: link.id },
       data: { position },
     });
+    if (result.count === 0) throw new NotFoundException('Item not found in binder');
+    const link = await this.prisma.binderCard.findFirst({
+      where: { binderId, itemId },
+    });
+    if (!link) throw new NotFoundException('Item not found in binder');
+    return link;
   }
 
   async unlinkItem(userId: string, binderId: number, itemId: number) {

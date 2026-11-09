@@ -20,6 +20,7 @@ function setup() {
       aggregate: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
       deleteMany: jest.fn(),
     },
     $transaction: jest.fn(),
@@ -207,13 +208,23 @@ describe('BindersService items in a binder', () => {
   it('moves a link to a new position after checking the owner', async () => {
     const { prisma, service } = setup();
     prisma.binder.findFirst.mockResolvedValue({ id: 7 });
-    prisma.binderCard.findFirst.mockResolvedValue({ id: 9 });
-    prisma.binderCard.update.mockResolvedValue({ id: 9, position: 2 });
+    prisma.binderCard.updateMany.mockResolvedValue({ count: 1 });
+    prisma.binderCard.findFirst.mockResolvedValue({
+      id: 9,
+      binderId: 7,
+      itemId: 3,
+      position: 2,
+    });
 
-    await service.moveItem(USER_A, 7, 3, 2);
+    await expect(service.moveItem(USER_A, 7, 3, 2)).resolves.toEqual({
+      id: 9,
+      binderId: 7,
+      itemId: 3,
+      position: 2,
+    });
 
-    expect(prisma.binderCard.update).toHaveBeenCalledWith({
-      where: { id: 9 },
+    expect(prisma.binderCard.updateMany).toHaveBeenCalledWith({
+      where: { binderId: 7, itemId: 3 },
       data: { position: 2 },
     });
   });
@@ -221,11 +232,32 @@ describe('BindersService items in a binder', () => {
   it('answers 404 when moving an item that is not in the binder', async () => {
     const { prisma, service } = setup();
     prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+    prisma.binderCard.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.moveItem(USER_A, 7, 3, 2)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('answers 404, not 500, when the link disappears right after the move', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+    prisma.binderCard.updateMany.mockResolvedValue({ count: 1 });
     prisma.binderCard.findFirst.mockResolvedValue(null);
 
     await expect(service.moveItem(USER_A, 7, 3, 2)).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('never calls update by id, which throws P2025 when the link is gone', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+    prisma.binderCard.updateMany.mockResolvedValue({ count: 0 });
+
+    await service.moveItem(USER_A, 7, 3, 2).catch(() => undefined);
+
+    expect(prisma.binderCard.update).not.toHaveBeenCalled();
   });
 
   it('unlinks an item from an owned binder and never touches the quantity', async () => {

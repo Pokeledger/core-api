@@ -15,8 +15,8 @@ const MOCK_SESSIONS: ReadonlyMap<string, AuthenticatedSession> = new Map([
   [hashToken(MOCK_TOKEN_USER_B), { userId: MOCK_USER_B_ID, role: 'user' }],
 ]);
 
-// À remplacer par le vrai fournisseur (lecture de auth.sessions) dans
-// auth-guard.module.ts : c'est la seule ligne à changer pour brancher Auth.
+// Fournisseur de sessions réservé au développement et aux tests. En production,
+// auth-guard.module.ts utilise PgSessionLookup (lecture de auth.sessions).
 @Injectable()
 export class MockSessionLookup extends SessionLookup {
   constructor() {
