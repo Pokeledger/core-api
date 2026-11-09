@@ -146,6 +146,7 @@ model Binder {
   cards    BinderCard[]
 
   @@index([userId])
+  @@map("binders")
   @@schema("collection")
 }
 

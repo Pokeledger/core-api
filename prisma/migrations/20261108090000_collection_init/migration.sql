@@ -41,16 +41,16 @@ ALTER TABLE "collection"."items"
     ADD CONSTRAINT "items_cardId_fkey" FOREIGN KEY ("cardId")
     REFERENCES "catalog"."cards"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
-CREATE TABLE "collection"."Binder" (
+CREATE TABLE "collection"."binders" (
     "id" SERIAL NOT NULL,
     "userId" UUID NOT NULL,
     "name" TEXT NOT NULL,
     "complete" BOOLEAN NOT NULL,
 
-    CONSTRAINT "Binder_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "binders_pkey" PRIMARY KEY ("id")
 );
 
-CREATE INDEX "Binder_userId_idx" ON "collection"."Binder"("userId");
+CREATE INDEX "binders_userId_idx" ON "collection"."binders"("userId");
 
 CREATE TABLE "collection"."binder_cards" (
     "id" SERIAL NOT NULL,
@@ -69,7 +69,7 @@ CREATE UNIQUE INDEX "binder_cards_binderId_itemId_key"
 -- les associations, jamais l'inverse.
 ALTER TABLE "collection"."binder_cards"
     ADD CONSTRAINT "binder_cards_binderId_fkey" FOREIGN KEY ("binderId")
-    REFERENCES "collection"."Binder"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    REFERENCES "collection"."binders"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "collection"."binder_cards"
     ADD CONSTRAINT "binder_cards_itemId_fkey" FOREIGN KEY ("itemId")
     REFERENCES "collection"."items"("id") ON DELETE CASCADE ON UPDATE CASCADE;
