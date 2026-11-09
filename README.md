@@ -177,10 +177,12 @@ existante.
 Ces routes exigent `Authorization: Bearer <jeton>`. Sans jeton valide, la réponse
 est `401 UNAUTHORIZED`. L'identifiant de l'utilisateur vient toujours de la session
 et jamais de l'adresse ni du corps de la requête ; la ressource d'un autre
-utilisateur répond `404`. Le fournisseur de sessions est pour l'instant un faux
-(`MockSessionLookup`, refusé en production) : le jeton `mock-token-user-a` donne
-l'utilisateur A et `mock-token-user-b` l'utilisateur B. Brancher le vrai Auth se
-fait en remplaçant ce seul fournisseur dans `src/auth-guard/auth-guard.module.ts`.
+utilisateur répond `404`. En production (`NODE_ENV=production`), les sessions sont
+lues en lecture seule dans `auth.sessions` (`PgSessionLookup`) : la table doit
+exister, donc Auth (migration des sessions) doit avoir tourné avant. Hors production,
+un faux fournisseur (`MockSessionLookup`) reste utilisé : le jeton `mock-token-user-a`
+donne l'utilisateur A et `mock-token-user-b` l'utilisateur B. Le choix se fait dans
+`src/auth-guard/auth-guard.module.ts`.
 Par défaut, aucune route `/auth/*` n'est disponible.
 
 Finitions : `normal`, `holo` et `reverse` seulement. Quantité : entier supérieur

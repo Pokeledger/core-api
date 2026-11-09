@@ -77,9 +77,9 @@ Do not treat planned features as already implemented.
 - Core must authenticate requests with the bearer token: SHA-256 hash it, then
   `SELECT user_id, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
   (no row => 401). `user_id` is the business user ID. Never add a cross-service SQL foreign key to
-  `auth.users`. Contract: infra docs 03 §6. No `JWT_SECRET` anymore. The guard lives in `src/auth-guard/` and currently uses `MockSessionLookup` (tokens
-  `mock-token-user-a` / `mock-token-user-b`, refused in production). Plugging the real Auth means replacing the
-  one `SessionLookup` provider in `auth-guard.module.ts`. Never take a user id from the URL or body. The `SELECT` grant on `auth.sessions` comes
+  `auth.users`. Contract: infra docs 03 §6. No `JWT_SECRET` anymore. The guard lives in `src/auth-guard/`: in production `PgSessionLookup` reads `auth.sessions`
+  (read-only); otherwise `MockSessionLookup` is used (tokens `mock-token-user-a` / `mock-token-user-b`,
+  refused in production). The choice is made in `auth-guard.module.ts`. Never take a user id from the URL or body. The `SELECT` grant on `auth.sessions` comes
   from Auth's migration.
 
 ## MVP domain constraints
@@ -111,7 +111,8 @@ Do not treat planned features as already implemented.
   (`REDIS_URL`, required in production). Without it, outside production, a stub answers `absent`.
   Local cards (RM-CAT-12) are created only when catalog-sync answers `absent`.
 - `GET /health/live` checks only process liveness, not database readiness.
-  Real session lookup (auth.sessions) is not wired yet: the mock lookup is used.
+  Session lookup reads `auth.sessions` in production (`PgSessionLookup`, needs Auth's sessions migration);
+  the mock lookup is used outside production.
 
 ## Production data: NestJS Observe
 
