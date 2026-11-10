@@ -1,0 +1,276 @@
+// Test contre un VRAI PostgreSQL (le vrai client Prisma, les vraies requetes).
+// Ignore tant que TEST_DATABASE_URL n'est pas defini.
+//
+// Preparer une base jetable, dans cet ordre :
+//   1. catalog-sync : prisma/migrations/0_init_catalog/migration.sql
+//   2. test/db/catalog-seed.sql
+//   3. prisma/migrations/*/migration.sql de ce depot
+// puis : TEST_DATABASE_URL=postgresql://... npm run test:db
+// Chaque test utilise ses propres utilisateurs : aucune remise a zero necessaire.
+import { randomUUID } from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
+import { BindersService } from '../src/binders/binders.service';
+import { StubCatalogVerifier } from '../src/collection/catalog-verifier';
+import type { ItemFilters } from '../src/collection/item-input.pipes';
+import { ItemsService } from '../src/collection/items.service';
+import { PrismaService } from '../src/prisma/prisma.service';
+
+const describeDb = process.env.TEST_DATABASE_URL ? describe : describe.skip;
+const filters: ItemFilters = {
+  sort: 'set',
+  order: 'asc',
+  page: 1,
+  pageSize: 20,
+};
+
+describeDb('Inventory against a real PostgreSQL', () => {
+  let prisma: PrismaService;
+  let items: ItemsService;
+  let binders: BindersService;
+
+  const originalDatabaseUrl = process.env.DATABASE_URL;
+
+  beforeAll(() => {
+    process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+    prisma = new PrismaService();
+    items = new ItemsService(prisma, new StubCatalogVerifier());
+    binders = new BindersService(prisma);
+  });
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabaseUrl;
+  });
+
+  const add = (
+    user: string,
+    cardId: string,
+    finish: 'normal' | 'holo' | 'reverse',
+    quantity = 1,
+  ) => items.add(user, { cardId, finish, quantity, scanned: false });
+
+  it('accumulates additions in one row and counts doubles per finish (S1, S3)', async () => {
+    const user = randomUUID();
+
+    await add(user, 'swsh3-136', 'holo', 2);
+    const holo = await add(user, 'swsh3-136', 'holo', 3);
+    const normal = await add(user, 'swsh3-136', 'normal', 1);
+
+    expect(holo).toMatchObject({ quantity: 5, doubles: 4 });
+    expect(normal).toMatchObject({ quantity: 1, doubles: 0 });
+    expect((await items.list(user, filters)).total).toBe(2);
+  });
+
+  it('loses no addition under concurrency (RM-ACC-13)', async () => {
+    const user = randomUUID();
+
+    await Promise.all(
+      Array.from({ length: 10 }, () => add(user, 'sv1-1', 'normal')),
+    );
+
+    expect((await items.list(user, filters)).data[0].quantity).toBe(10);
+  });
+
+  it('applies the catalog rules: unknown card, retired card, missing finish', async () => {
+    const user = randomUUID();
+
+    await expect(add(user, 'nope-1', 'normal')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(add(user, 'old-1', 'normal')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    await expect(add(user, 'swsh3-201', 'reverse')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    await expect(add(user, 'swsh3-201', 'holo')).resolves.toMatchObject({
+      quantity: 1,
+    });
+    expect((await items.list(user, filters)).total).toBe(1);
+  });
+
+  it('filters, sorts and paginates with a stable order', async () => {
+    const user = randomUUID();
+    await add(user, 'swsh3-136', 'holo', 2);
+    await add(user, 'swsh3-201', 'holo', 1);
+    await add(user, 'sv1-1', 'normal', 1);
+    await add(user, 'sv1-190', 'normal', 4);
+    await add(user, 'sv1-170', 'reverse', 1);
+
+    const names = async (extra: Partial<ItemFilters>) =>
+      (await items.list(user, { ...filters, ...extra })).data.map(
+        (i) => i.cardId,
+      );
+
+    expect(await names({ pokedex: 133 })).toEqual(['swsh3-136', 'swsh3-201']);
+    expect(await names({ number: '136' })).toEqual(['swsh3-136']);
+    expect(await names({ secret: true })).toEqual(['swsh3-201']);
+    expect(await names({ supertype: 'energy' })).toEqual(['sv1-190']);
+    expect(await names({ setId: 'sv1', doublesOnly: true })).toEqual([
+      'sv1-190',
+    ]);
+    expect(await names({ setId: 'sv1' })).toEqual([
+      'sv1-1',
+      'sv1-170',
+      'sv1-190',
+    ]);
+
+    const pages = [1, 2, 3].map((page) => names({ page, pageSize: 2 }));
+    const all = (await Promise.all(pages)).flat();
+    expect(new Set(all).size).toBe(5);
+  });
+
+  it('isolates accounts and refuses a local card of another account (S9, RM-SEC-02)', async () => {
+    const owner = randomUUID();
+    const other = randomUUID();
+    const mine = await add(owner, 'sv1-1', 'normal', 2);
+
+    expect((await items.list(other, filters)).total).toBe(0);
+    await expect(items.remove(other, mine.id)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(
+      items.update(other, mine.id, { quantity: 9 }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect((await items.list(owner, filters)).data[0].quantity).toBe(2);
+
+    const local = await items.addLocal(owner, {
+      name: `Carte ${owner}`,
+      number: '7',
+      setId: 'swsh3',
+      finish: 'normal',
+      quantity: 1,
+      scanned: false,
+    });
+    await expect(add(other, local.cardId, 'normal')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('creates one local card per user, name and number, without a set (RM-CAT-12)', async () => {
+    const user = randomUUID();
+    const input = {
+      name: `Carte ${user}`,
+      number: '7',
+      setId: 'swsh3',
+      finish: 'normal' as const,
+      quantity: 1,
+      scanned: false,
+    };
+
+    const first = await items.addLocal(user, input);
+    const second = await items.addLocal(user, { ...input, quantity: 2 });
+    const stored = await prisma.card.findUnique({
+      where: { id: first.cardId },
+    });
+
+    expect(second.id).toBe(first.id);
+    expect(second.quantity).toBe(3);
+    expect(stored).toMatchObject({
+      ownerId: user,
+      setId: null,
+      providerId: null,
+    });
+  });
+
+  it('creates a single local card when two identical requests run together', async () => {
+    const user = randomUUID();
+    const input = {
+      name: `Course ${user}`,
+      number: '9',
+      setId: 'swsh3',
+      finish: 'normal' as const,
+      quantity: 1,
+      scanned: false,
+    };
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => items.addLocal(user, input)),
+    );
+
+    const cards = await prisma.card.count({ where: { ownerId: user } });
+    expect(cards).toBe(1);
+    expect(new Set(results.map((r) => r.cardId)).size).toBe(1);
+    expect((await items.list(user, filters)).data[0].quantity).toBe(5);
+  });
+
+  it('refuses finish + quantity when the target exists and keeps every card', async () => {
+    const user = randomUUID();
+    const normal = await add(user, 'swsh3-136', 'normal', 5);
+    await add(user, 'swsh3-136', 'holo', 2);
+
+    await expect(
+      items.update(user, normal.id, { finish: 'holo', quantity: 3 }),
+    ).rejects.toThrow(/Change the finish alone/);
+
+    const list = await items.list(user, filters);
+    expect(list.data.map((i) => i.quantity).sort((a, b) => a - b)).toEqual([
+      2, 5,
+    ]);
+  });
+
+  it('merges a finish change into the existing finish without losing quantity (S8)', async () => {
+    const user = randomUUID();
+    const normal = await add(user, 'swsh3-136', 'normal', 1);
+    await add(user, 'swsh3-136', 'holo', 5);
+
+    const merged = await items.update(user, normal.id, { finish: 'holo' });
+
+    expect(merged).toMatchObject({ finish: 'holo', quantity: 6 });
+    expect((await items.list(user, filters)).total).toBe(1);
+  });
+
+  it('keeps one quantity whatever the binders, and cleans links on removal (S4, S5)', async () => {
+    const user = randomUUID();
+    const item = await add(user, 'swsh3-136', 'holo', 6);
+    const other = await add(user, 'sv1-1', 'normal', 1);
+    const a = await binders.create(user, { name: 'A', complete: false });
+    const b = await binders.create(user, { name: 'B', complete: false });
+
+    await binders.linkItem(user, a.id, item.id);
+    await binders.linkItem(user, b.id, item.id);
+    await binders.linkItem(user, a.id, item.id);
+    await binders.linkItem(user, a.id, other.id);
+
+    expect(
+      (await binders.listItems(user, a.id)).map((l) => l.position),
+    ).toEqual([0, 1]);
+    expect(
+      (await items.list(user, { ...filters, name: 'eevee' })).data[0].quantity,
+    ).toBe(6);
+
+    await binders.remove(user, b.id);
+    expect((await items.list(user, { ...filters, name: 'eevee' })).total).toBe(
+      1,
+    );
+
+    await items.remove(user, item.id);
+    expect(await prisma.binderCard.count({ where: { itemId: item.id } })).toBe(
+      0,
+    );
+    expect((await items.list(user, filters)).total).toBe(1);
+  });
+
+  it('refuses to link into the binder or with the item of another user (RM-BND-03)', async () => {
+    const owner = randomUUID();
+    const other = randomUUID();
+    const item = await add(owner, 'sv1-1', 'normal');
+    const binder = await binders.create(other, { name: 'B', complete: false });
+    const ownerBinder = await binders.create(owner, {
+      name: 'A',
+      complete: false,
+    });
+
+    await expect(
+      binders.linkItem(other, binder.id, item.id),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      binders.listItems(other, ownerBinder.id),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
