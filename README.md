@@ -75,10 +75,8 @@ Modifiez `.env` avec les paramètres de votre base :
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
 | `PORT` | Port HTTP ; `3000` par défaut |
 
-Le port PostgreSQL est configuré dans `DATABASE_URL`. La recherche interne
-par identifiant suppose une table existante `catalog.cards` avec une colonne
-`id` ; aucune table n'est créée par cette API et aucune route métier n'est
-encore exposée.
+Le port PostgreSQL est configuré dans `DATABASE_URL`. Les routes du catalogue
+supposent que les migrations de catalog-sync ont créé la table `catalog.cards`.
 
 Adaptez ou remplacez l'URL si votre `.env` existant pointe encore vers SQLite.
 N'utilisez pas d'identifiants de production en développement et ne commitez
@@ -231,15 +229,20 @@ Les paramètres `id`, `binderId` et `itemId` doivent être des entiers. Le filtr
 cherche dans le nom de la carte du catalogue. La recherche de nom est partielle
 et insensible à la casse.
 
-Pour expérimenter localement, une route temporaire non protégée peut être
-activée avec `NODE_ENV=development` et `ENABLE_UNPROTECTED_CARDS_ROUTE=true`.
-Elle suppose que `catalog.cards` existe déjà et ne doit pas être exposée en
-production. Sans paramètre, la réponse contient tous les identifiants `id`
-déclarés dans le modèle Prisma, sans pagination :
+Les routes `GET /cards` et `GET /cards/:id` exigent une session valide.
+Elles donnent accès aux cartes officielles et aux cartes locales appartenant
+à l'utilisateur. Une carte absente ou appartenant à un autre compte donne
+`404`. La liste contient uniquement les identifiants, triés par `id` ;
+le détail contient toutes les colonnes de la carte :
 
 ```sh
-curl 'http://localhost:3000/cards'
+curl 'http://localhost:3000/cards' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/cards?page=2&pageSize=50' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/cards/swsh3-136' -H "Authorization: Bearer $TOKEN"
 ```
+
+La liste utilise `page` (entier à partir de 1, défaut 1) et `pageSize` (entier
+de 1 à 100, défaut 20). Les pages au-delà des résultats retournent `[]`.
 
 Les paramètres de requête `name`, `setId`, `rarity`, `supertype` et `type`
 filtrent par correspondance exacte, sans distinction de casse. Plusieurs
@@ -248,7 +251,11 @@ filtres sont combinés avec « et » ; `type` correspond à un élément du tabl
 supposent que les colonnes correspondantes existent dans `catalog.cards`.
 Le filtre `type` est appliqué en mémoire après les autres filtres en base.
 
-Sans ces deux variables, `GET /cards` renvoie une réponse 404.
+Exemple de réponse pour la liste : `[{"id":"swsh3-136"}]`.
+Le détail retourne les champs `id`, `providerId`, `ownerId`, `setId`, `name`,
+`collectionNumber`, `pokedexNumbers`, `rarity`, `supertype`, `types`, `subtypes`,
+`evolvesFrom`, `imageSmall`, `imageLarge`, `isSecret`, `hasNormal`, `hasHolo`,
+`hasReverse`, `status` et `updatedAt`. Les données inconnues restent `null`.
 
 ## Commandes de développement
 

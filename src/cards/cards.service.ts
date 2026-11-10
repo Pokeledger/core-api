@@ -12,14 +12,23 @@ export interface CardFilters {
   rarity?: string;
   supertype?: string;
   type?: string;
+  page?: number;
+  pageSize?: number;
 }
 
 @Injectable()
 export class CardsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(filters: CardFilters = {}): Promise<{ id: string }[]> {
-    const where: Prisma.CardWhereInput = {};
+  async findAll(
+    userId: string,
+    filters: CardFilters = {},
+  ): Promise<{ id: string }[]> {
+    const where: Prisma.CardWhereInput = {
+      OR: [{ ownerId: null }, { ownerId: userId }],
+    };
+    const pageSize = filters.pageSize ?? 20;
+    const skip = ((filters.page ?? 1) - 1) * pageSize;
     for (const field of ['name', 'setId', 'rarity', 'supertype'] as const) {
       const value = filters[field];
       if (value !== undefined) {
@@ -35,6 +44,8 @@ export class CardsService {
         where,
         select: { id: true },
         orderBy: { id: 'asc' },
+        skip,
+        take: pageSize,
       });
     }
 
@@ -48,17 +59,17 @@ export class CardsService {
       .filter((card) =>
         card.types.some((cardType) => cardType.toLowerCase() === type),
       )
+      .slice(skip, skip + pageSize)
       .map(({ id }) => ({ id }));
   }
 
-  async findById(id: string): Promise<{ id: string }> {
+  async findById(userId: string, id: string) {
     if (!id.trim() || id === '.' || id === '..') {
       throw new BadRequestException('Invalid card ID');
     }
 
     const card = await this.prisma.card.findUnique({
-      where: { id },
-      select: { id: true },
+      where: { id, OR: [{ ownerId: null }, { ownerId: userId }] },
     });
     if (!card) {
       throw new NotFoundException('Card not found');

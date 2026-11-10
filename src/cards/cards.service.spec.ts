@@ -5,6 +5,9 @@ import { PrismaClient } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CardsService } from './cards.service';
 
+const USER = 'user-a';
+const visibility = [{ ownerId: null }, { ownerId: USER }];
+
 describe('CardsService', () => {
   let service: CardsService;
   const findMany = jest.fn();
@@ -25,23 +28,25 @@ describe('CardsService', () => {
     service = module.get(CardsService);
   });
 
-  it('fetches all cards ordered by ID', async () => {
-    const cards = Array.from({ length: 25 }, (_, index) => ({
+  it('fetches the first 20 cards ordered by ID by default', async () => {
+    const cards = Array.from({ length: 20 }, (_, index) => ({
       id: `card-${index}`,
     }));
     findMany.mockResolvedValue(cards);
 
-    await expect(service.findAll()).resolves.toEqual(cards);
+    await expect(service.findAll(USER)).resolves.toEqual(cards);
     expect(findMany).toHaveBeenCalledWith({
-      where: {},
+      where: { OR: visibility },
       select: { id: true },
       orderBy: { id: 'asc' },
+      skip: 0,
+      take: 20,
     });
   });
 
   it('returns an empty list when there are no cards', async () => {
     findMany.mockResolvedValue([]);
-    await expect(service.findAll()).resolves.toEqual([]);
+    await expect(service.findAll(USER)).resolves.toEqual([]);
   });
 
   it.each(['name', 'setId', 'rarity', 'supertype'])(
@@ -50,13 +55,18 @@ describe('CardsService', () => {
       const cards = [{ id: 'card-1' }];
       findMany.mockResolvedValue(cards);
 
-      await expect(service.findAll({ [filter]: 'Example' })).resolves.toEqual(
-        cards,
-      );
+      await expect(
+        service.findAll(USER, { [filter]: 'Example' }),
+      ).resolves.toEqual(cards);
       expect(findMany).toHaveBeenCalledWith({
-        where: { [filter]: { equals: 'Example', mode: 'insensitive' } },
+        where: {
+          OR: visibility,
+          [filter]: { equals: 'Example', mode: 'insensitive' },
+        },
         select: { id: true },
         orderBy: { id: 'asc' },
+        skip: 0,
+        take: 20,
       });
     },
   );
@@ -69,10 +79,11 @@ describe('CardsService', () => {
     ]);
 
     await expect(
-      service.findAll({ name: 'Pikachu', type: 'LIGHTNING', rarity: '' }),
+      service.findAll(USER, { name: 'Pikachu', type: 'LIGHTNING', rarity: '' }),
     ).resolves.toEqual([{ id: 'card-1' }]);
     expect(findMany).toHaveBeenCalledWith({
       where: {
+        OR: visibility,
         name: { equals: 'Pikachu', mode: 'insensitive' },
         rarity: { equals: '', mode: 'insensitive' },
       },
@@ -87,21 +98,53 @@ describe('CardsService', () => {
       { id: 'card-2', types: ['Fire'] },
     ]);
 
-    await expect(service.findAll({ type: 'water' })).resolves.toEqual([
+    await expect(service.findAll(USER, { type: 'water' })).resolves.toEqual([
       { id: 'card-1' },
     ]);
     expect(findMany).toHaveBeenCalledWith({
-      where: {},
+      where: { OR: visibility },
       select: { id: true, types: true },
       orderBy: { id: 'asc' },
     });
   });
 
+  it('paginates type matches after filtering, not before', async () => {
+    findMany.mockResolvedValue([
+      { id: '1', types: ['Water'] },
+      { id: '2', types: ['Fire'] },
+      { id: '3', types: ['WATER'] },
+      { id: '4', types: ['Water'] },
+      { id: '5', types: ['Fire'] },
+    ]);
+
+    await expect(
+      service.findAll(USER, { type: 'water', page: 2, pageSize: 1 }),
+    ).resolves.toEqual([{ id: '3' }]);
+    await expect(
+      service.findAll(USER, { type: 'water', page: 4, pageSize: 1 }),
+    ).resolves.toEqual([]);
+  });
+
+  it('uses the default page size for type matches', async () => {
+    const cards = Array.from({ length: 25 }, (_, index) => ({
+      id: `card-${index}`,
+      types: ['Water'],
+    }));
+    findMany.mockResolvedValue(cards);
+
+    await expect(service.findAll(USER, { type: 'water' })).resolves.toEqual(
+      cards.slice(0, 20).map(({ id }) => ({ id })),
+    );
+    await expect(
+      service.findAll(USER, { type: 'water', page: 2 }),
+    ).resolves.toEqual(cards.slice(20).map(({ id }) => ({ id })));
+  });
+
   it('propagates database failures when filtering cards', async () => {
     const error = new Error('Database unavailable');
     findMany.mockRejectedValue(error);
-    await expect(service.findAll({ type: 'Fire' })).rejects.toBe(error);
-    await expect(service.findAll({ name: 'Fire' })).rejects.toBe(error);
+    await expect(service.findAll(USER, { type: 'Fire' })).rejects.toBe(error);
+    await expect(service.findAll(USER, { name: 'Fire' })).rejects.toBe(error);
   });
 
   describe('CardsService Prisma filters', () => {
@@ -135,24 +178,27 @@ describe('CardsService', () => {
           type: 'fire',
         };
         await expect(
-          module.get(CardsService).findAll(filters),
+          module.get(CardsService).findAll(USER, filters),
         ).resolves.toEqual([]);
         expect(queryRaw).toHaveBeenCalledTimes(1);
         const query = queryRaw.mock.calls[0][0];
         expect(query.sql.match(/\bILIKE\b/g)).toHaveLength(4);
         expect(query.sql).not.toContain(filters.supertype);
-        expect(query.args.slice(0, 4)).toEqual([
-          String.raw`Pokémon\%`,
-          String.raw`set\_1`,
-          String.raw`a\\\\b`,
-          filters.supertype,
-        ]);
+        expect(query.args).toEqual(
+          expect.arrayContaining([
+            String.raw`Pokémon\%`,
+            String.raw`set\_1`,
+            String.raw`a\\\\b`,
+            filters.supertype,
+            USER,
+          ]),
+        );
 
         queryRaw.mockClear();
-        await module.get(CardsService).findAll({ name: '' });
+        await module.get(CardsService).findAll(USER, { name: '' });
         expect(queryRaw).toHaveBeenCalledTimes(1);
         expect(queryRaw.mock.calls[0][0].sql).toMatch(/\bILIKE\b/);
-        expect(queryRaw.mock.calls[0][0].args[0]).toBe('');
+        expect(queryRaw.mock.calls[0][0].args).toContain('');
       } finally {
         await prisma.$disconnect();
         await module.close();
@@ -163,23 +209,22 @@ describe('CardsService', () => {
   it('propagates database failures when fetching cards', async () => {
     const error = new Error('Database unavailable');
     findMany.mockRejectedValue(error);
-    await expect(service.findAll()).rejects.toBe(error);
+    await expect(service.findAll(USER)).rejects.toBe(error);
   });
 
   it('fetches a card using its ID', async () => {
     const id = "swsh3-136' OR true --";
-    const card = { id };
+    const card = { id, name: 'Eevee', collectionNumber: '136', rarity: null };
     findUnique.mockResolvedValue(card);
 
-    await expect(service.findById(id)).resolves.toEqual(card);
+    await expect(service.findById(USER, id)).resolves.toEqual(card);
     expect(findUnique).toHaveBeenCalledWith({
-      where: { id },
-      select: { id: true },
+      where: { id, OR: visibility },
     });
   });
 
   it('rejects invalid IDs without querying', async () => {
-    await expect(service.findById('..')).rejects.toBeInstanceOf(
+    await expect(service.findById(USER, '..')).rejects.toBeInstanceOf(
       BadRequestException,
     );
     expect(findUnique).not.toHaveBeenCalled();
@@ -187,7 +232,7 @@ describe('CardsService', () => {
 
   it('reports a missing card', async () => {
     findUnique.mockResolvedValue(null);
-    await expect(service.findById('missing')).rejects.toBeInstanceOf(
+    await expect(service.findById(USER, 'missing')).rejects.toBeInstanceOf(
       NotFoundException,
     );
   });
@@ -195,6 +240,6 @@ describe('CardsService', () => {
   it('propagates database failures', async () => {
     const error = new Error('Database unavailable');
     findUnique.mockRejectedValue(error);
-    await expect(service.findById('card')).rejects.toBe(error);
+    await expect(service.findById(USER, 'card')).rejects.toBe(error);
   });
 });

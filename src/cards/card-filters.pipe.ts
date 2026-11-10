@@ -9,7 +9,9 @@ const cardFilterNames: ReadonlySet<string> = new Set([
   'type',
 ]);
 
-function isCardFilterName(name: string): name is keyof CardFilters {
+function isCardFilterName(
+  name: string,
+): name is 'name' | 'setId' | 'rarity' | 'supertype' | 'type' {
   return cardFilterNames.has(name);
 }
 
@@ -19,8 +21,21 @@ export class CardFiltersPipe implements PipeTransform<
   CardFilters
 > {
   transform(query: Record<string, unknown>): CardFilters {
-    const filters: CardFilters = {};
+    const filters: CardFilters = { page: 1, pageSize: 20 };
     for (const [name, value] of Object.entries(query)) {
+      if (name === 'page' || name === 'pageSize') {
+        if (
+          typeof value !== 'string' ||
+          !/^\d+$/.test(value) ||
+          !Number.isSafeInteger(Number(value)) ||
+          Number(value) < 1 ||
+          (name === 'pageSize' && Number(value) > 100)
+        ) {
+          throw new BadRequestException(`Invalid query parameter: ${name}`);
+        }
+        filters[name] = Number(value);
+        continue;
+      }
       if (!isCardFilterName(name)) {
         throw new BadRequestException(`Unknown query parameter: ${name}`);
       }
@@ -30,6 +45,9 @@ export class CardFiltersPipe implements PipeTransform<
         );
       }
       filters[name] = value;
+    }
+    if (((filters.page ?? 1) - 1) * (filters.pageSize ?? 20) > 2147483647) {
+      throw new BadRequestException('Page offset is too large');
     }
     return filters;
   }
