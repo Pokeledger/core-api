@@ -23,7 +23,7 @@ import {
 import { CardsService } from './cards.service';
 import type { CardFilters } from './cards.service';
 
-@Controller('catalogue/cards')
+@Controller(['catalog/cards', 'catalogue/cards'])
 @UseGuards(SessionGuard)
 export class CardsController {
   constructor(private readonly cardsService: CardsService) {}

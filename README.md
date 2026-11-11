@@ -162,9 +162,9 @@ existante.
 | --- | --- | --- |
 | `GET /` | `Hello World!` | Route initiale du squelette |
 | `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
-| `GET /catalogue/cards` | Liste paginée d'identifiants de cartes | Session |
-| `GET /catalogue/cards/:id` | Détail d'une carte | Session |
-| `POST /catalogue/cards/match` | Correspondance paginée à partir du texte d'un scan | Session |
+| `GET /catalog/cards` | Liste paginée de cartes | Session |
+| `GET /catalog/cards/:id` | Détail d'une carte | Session |
+| `POST /catalog/cards/match` | Correspondance paginée à partir du texte d'un scan | Session |
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
 | `POST /collection/items/local` | Crée une carte locale (hors catalogue) et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) ; refusée si catalog-sync la trouve | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
@@ -213,17 +213,18 @@ complétion d'un set. Recréer la même carte (nom et numéro) réutilise la car
 existante du compte.
 
 Filtres de `GET /collection/items`, tous combinables : `name`, `setId`,
-`supertype`, `rarity`, `number` (numéro de collection), `pokedex` (numéro national),
-`secret` (`true`/`false`), `finish`, `minQuantity`, `doublesOnly`. Tri : `sort`
-(`set`, `name`, `quantity`) et `order` (`asc`, `desc`). Le tri par défaut est le set
-puis le numéro de collection ; le numéro étant un texte, l'ordre est alphabétique
-(`1`, `170`, `2`). Pagination : `page` (1 par défaut) et `pageSize` (20 par défaut,
+`supertype`, `rarity`, `number` (numéro de collection), `nationalPokedexNumber` (numéro national),
+`secret` (`true`/`false`), `cardId`, `finish`, `quantity`, `minQuantity`, `doublesOnly`. Tri : `sort`
+(`name`, `set`, `rarity`, `quantity`, `quantity_asc`, sens fixe pour chaque valeur). Le tri par défaut est
+`name` ; avec `set`, le numéro de collection se trie par ses premiers chiffres (`25` avant `133`). Les
+possessions d'une même carte restent ensemble. Pagination : `page` (1 par défaut) et `pageSize` (20 par défaut,
 100 au maximum). Une carte dont `is_secret` est vide n'est pas comptée comme secrète.
 
 Toutes les erreurs ont le même format que les autres services :
 `{ "statusCode": 404, "code": "NOT_FOUND", "message": "..." }`. Les codes sont
-`VALIDATION_FAILED` (400), `UNAUTHORIZED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404),
-`CONFLICT` (409), `SERVICE_UNAVAILABLE` (503) et `INTERNAL_ERROR` (500, sans détail).
+`VALIDATION_FAILED` (400, avec `errors` : un `{ field, code }` par champ), `UNAUTHORIZED` (401),
+`FORBIDDEN` (403), `NOT_FOUND` (404), `CARD_NOT_FOUND` et `ITEM_NOT_FOUND` (404, lus par Android),
+`CONFLICT` (409), `QUANTITY_OVERFLOW` (409), `SERVICE_UNAVAILABLE` (503) et `INTERNAL_ERROR` (500, sans détail).
 Le contrat complet, avec des exemples, est dans
 [docs/api-inventaire.md](docs/api-inventaire.md).
 
@@ -232,39 +233,38 @@ Les paramètres `id`, `binderId` et `itemId` doivent être des entiers. Le filtr
 cherche dans le nom de la carte du catalogue. La recherche de nom est partielle
 et insensible à la casse.
 
-Les routes `GET /catalogue/cards` et `GET /catalogue/cards/:id` exigent une session valide.
-Elles remplacent respectivement `GET /cards` et `GET /cards/:id` : les clients
-doivent mettre leurs URL à jour.
+Les routes `GET /catalog/cards` et `GET /catalog/cards/:id` exigent une session valide.
+L'ancien chemin `GET /cards` n'existe plus. La liste répond `{ "items", "page", "pageSize", "total" }` ;
+chaque carte a la forme lue par Android (voir `docs/api-inventaire.md`) ; une carte inconnue donne
+`404 CARD_NOT_FOUND`.
 Elles donnent accès aux cartes officielles et aux cartes locales appartenant
-à l'utilisateur. Une carte absente ou appartenant à un autre compte donne
-`404`. La liste contient uniquement les identifiants, triés par `id` ;
-le détail contient toutes les colonnes de la carte :
+à l'utilisateur. Les chemins `/catalogue/cards` restent disponibles comme alias.
 
 ```sh
-curl 'http://localhost:3000/catalogue/cards' -H "Authorization: Bearer $TOKEN"
-curl 'http://localhost:3000/catalogue/cards?page=2&pageSize=50' -H "Authorization: Bearer $TOKEN"
-curl 'http://localhost:3000/catalogue/cards/swsh3-136' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalog/cards' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalog/cards?page=2&pageSize=50' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalog/cards/swsh3-136' -H "Authorization: Bearer $TOKEN"
 ```
 
 La liste utilise `page` (entier à partir de 1, défaut 1) et `pageSize` (entier
-de 1 à 100, défaut 20). Les pages au-delà des résultats retournent `[]`.
+de 1 à 100, défaut 20). Les pages au-delà des résultats contiennent `items: []`.
 
-Les paramètres de requête `name`, `setId`, `rarity`, `supertype` et `type`
-filtrent par correspondance exacte, sans distinction de casse. Plusieurs
-filtres sont combinés avec « et » ; `type` correspond à un élément du tableau
-`types`. Les autres paramètres de requête sont refusés. Les requêtes filtrées
+Les critères de carte de `GET /catalog/cards` sont **les mêmes** que ceux de `GET /collection/items`
+(code commun : `src/cards/card-criteria.ts`) : `name` (contient, sans casse),
+`setId`, `rarity`, `supertype` et `number` (numéro de collection) en
+correspondance exacte sans casse, `nationalPokedexNumber` (numéro national, entier ≥ 1) et
+`secret` (`true` ou `false` ; une valeur inconnue n'est pas « secrète »).
+S'ajoute `type`, propre au catalogue : un élément du tableau `types`, appliqué
+en mémoire après les autres filtres en base. Plusieurs filtres sont combinés
+avec « et ». Les `%`, `_` et `\` saisis sont des caractères ordinaires, pas des
+jokers. Un paramètre vide (`name=`) ou répété est refusé (`400`), comme les
+paramètres inconnus ; les filtres de possession (`finish`, `minQuantity`,
+`doublesOnly`) n'existent que pour l'inventaire. Les requêtes filtrées
 supposent que les colonnes correspondantes existent dans `catalog.cards`.
-Le filtre `type` est appliqué en mémoire après les autres filtres en base.
-
-Exemple de réponse pour la liste : `[{"id":"swsh3-136"}]`.
-Le détail retourne les champs `id`, `providerId`, `ownerId`, `setId`, `name`,
-`collectionNumber`, `pokedexNumbers`, `rarity`, `supertype`, `types`, `subtypes`,
-`evolvesFrom`, `imageSmall`, `imageLarge`, `isSecret`, `hasNormal`, `hasHolo`,
-`hasReverse`, `status` et `updatedAt`. Les données inconnues restent `null`.
 
 ### Correspondance après un scan
 
-`POST /catalogue/cards/match?page=1&pageSize=10` exige une session et reçoit
+`POST /catalog/cards/match?page=1&pageSize=10` exige une session et reçoit
 uniquement le texte reconnu :
 
 ```json
@@ -307,6 +307,11 @@ npm run format                   # Formater les fichiers TypeScript
 `npm run build`, `npm test` et `npm run test:e2e` génèrent automatiquement le
 client Prisma dans `src/generated/prisma/`, un répertoire non versionné. Ces
 tests simulent Prisma et ne nécessitent pas de serveur PostgreSQL.
+
+La fusion conserve la colonne texte `imageScanned` de `develop` et les photos
+binaires dans `user_image`. La migration de renommage de la branche a été modifiée :
+une base qui l'a déjà appliquée garde son ancien checksum. Utiliser
+`npm run migrate:deploy`, pas `migrate dev` ni une remise à zéro de cette base.
 
 `npm run test:db` exécute `test/inventory-db.e2e-spec.ts` contre un vrai
 PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.

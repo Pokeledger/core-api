@@ -9,6 +9,12 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import {
+  cardNotFound,
+  itemNotFound,
+  quantityOverflow,
+  validationFailed,
+} from './api-errors';
 import { ApiExceptionFilter } from './http-exception.filter';
 
 function run(exception: unknown) {
@@ -114,5 +120,40 @@ describe('ApiExceptionFilter', () => {
 
     expect(status).toBe(418);
     expect(body).toMatchObject({ code: 'HTTP_ERROR' });
+  });
+
+  it('passes the field errors of a validation failure through', () => {
+    const exception = validationFailed('quantity is invalid', [
+      { field: 'quantity', code: 'NOT_POSITIVE' },
+    ]);
+    expect(run(exception)).toEqual({
+      status: 400,
+      body: {
+        statusCode: 400,
+        code: 'VALIDATION_FAILED',
+        message: 'quantity is invalid',
+        errors: [{ field: 'quantity', code: 'NOT_POSITIVE' }],
+      },
+    });
+  });
+
+  it('keeps only well formed field errors and omits an empty list', () => {
+    const withJunk = new BadRequestException({
+      message: 'x',
+      errors: [{ field: 'a', code: 'B', extra: 1 }, { field: 1 }, null],
+    });
+    expect(run(withJunk).body).toMatchObject({
+      errors: [{ field: 'a', code: 'B' }],
+    });
+    const onlyJunk = new BadRequestException({ message: 'x', errors: [null] });
+    expect(run(onlyJunk).body).not.toHaveProperty('errors');
+  });
+
+  it.each([
+    [cardNotFound(), 404, 'CARD_NOT_FOUND'],
+    [itemNotFound(), 404, 'ITEM_NOT_FOUND'],
+    [quantityOverflow(), 409, 'QUANTITY_OVERFLOW'],
+  ])('answers the specific code %#', (exception, status, code) => {
+    expect(run(exception)).toMatchObject({ status, body: { code } });
   });
 });

@@ -18,17 +18,32 @@ Prose en français, champs en anglais.
 ## Erreurs
 
 ```json
-{ "statusCode": 404, "code": "NOT_FOUND", "message": "Item not found" }
+{ "statusCode": 404, "code": "ITEM_NOT_FOUND", "message": "Item not found" }
 ```
 
-`message` est destiné au développeur, en anglais : l'application traduit `code`.
+`message` est destiné au développeur, en anglais : l'application traduit `code`. Un `400` ajoute `errors`,
+un `{ "field", "code" }` par champ invalide (contrat Android, `docs/api/inventory.md` du frontend) :
+
+```json
+{ "statusCode": 400, "code": "VALIDATION_FAILED", "message": "quantity must be ...",
+  "errors": [{ "field": "quantity", "code": "NOT_POSITIVE" }] }
+```
+
+| Champ | Codes d'erreur de champ |
+| --- | --- |
+| `quantity` | `REQUIRED`, `NOT_INTEGER`, `NOT_POSITIVE`, `TOO_LARGE` (au plus 2 147 483 647) |
+| `finish` | `INVALID` (ni `normal`, ni `holo`, ni `reverse`), `NOT_AVAILABLE` (la carte n'a pas cette finition) |
+| `cardId` | `REQUIRED`, `INVALID` |
 
 | Statut | `code` | Quand |
 | --- | --- | --- |
 | `400` | `VALIDATION_FAILED` | champ invalide ou inconnu, corps vide, finition inexistante pour la carte |
 | `401` | `UNAUTHORIZED` | jeton absent, mal formé, inconnu ou expiré (même réponse dans tous les cas) |
 | `403` | `FORBIDDEN` | rôle insuffisant |
-| `404` | `NOT_FOUND` | ressource absente ou d'un autre compte ; carte inconnue du catalogue |
+| `404` | `CARD_NOT_FOUND` | carte inconnue du catalogue, ou carte locale d'un autre compte (même réponse) |
+| `404` | `ITEM_NOT_FOUND` | possession absente ou d'un autre compte |
+| `404` | `NOT_FOUND` | autre ressource absente (classeur, route inconnue) |
+| `409` | `QUANTITY_OVERFLOW` | le total d'une possession dépasserait 2 147 483 647 |
 | `409` | `CONFLICT` | carte retirée du catalogue ; carte locale qui existe déjà au catalogue |
 | `413` | `PAYLOAD_TOO_LARGE` | photo supérieure à 5 Mio |
 | `503` | `SERVICE_UNAVAILABLE` | vérification du catalogue impossible (panne, quota, délai de 3 s dépassé) |
@@ -38,43 +53,45 @@ Un `503` n'est jamais un « absent » : l'application propose de réessayer.
 
 ## Une possession (`item`)
 
+Forme lue par l'application Android (`PossessionDto`) :
+
 ```json
 {
-  "id": 12,
-  "userId": "11111111-1111-4111-8111-111111111111",
-  "cardId": "swsh3-136",
-  "finish": "holo",
-  "quantity": 5,
-  "doubles": 4,
-  "scanned": false,
+  "id": "12",
   "card": {
     "id": "swsh3-136",
-    "providerId": "swsh3-136",
-    "ownerId": null,
-    "setId": "swsh3",
     "name": "Eevee",
-    "collectionNumber": "136",
-    "pokedexNumbers": [133],
+    "setId": "swsh3",
+    "setName": "Darkness Ablaze",
+    "number": "136",
+    "printedTotal": 189,
     "rarity": "Rare",
     "supertype": "Pokémon",
     "types": ["Colorless"],
-    "subtypes": [],
-    "evolvesFrom": null,
+    "nationalPokedexNumbers": [133],
     "imageSmall": null,
-    "imageLarge": null,
-    "isSecret": false,
-    "hasNormal": true,
-    "hasHolo": true,
-    "hasReverse": null,
-    "status": "active",
-    "updatedAt": "2026-11-04T10:00:00.000Z"
-  }
+    "evolvesFrom": null,
+    "availableFinishes": ["normal", "holo", "reverse"],
+    "isLocal": false
+  },
+  "finish": "holo",
+  "quantity": 5,
+  "duplicates": 4,
+  "scanned": false
 }
 ```
 
-`doubles = max(quantity − 1, 0)`, par carte **et** finition (RM-INV-07).
-`hasNormal`, `hasHolo`, `hasReverse` : `null` signifie « inconnu », les trois finitions sont acceptées.
-`ownerId` n'est pas `null` pour une carte locale.
+- `id` est un **texte** opaque (Android le lit comme tel), même s'il s'écrit avec des chiffres ; les
+  routes l'acceptent dans le chemin sans changement.
+- `duplicates = max(quantity − 1, 0)`, par carte **et** finition (RM-INV-07).
+- La carte porte les noms d'Android : `number` (colonne `collection_number`), `nationalPokedexNumbers`
+  (colonne `pokedex_numbers`), `setName` et `printedTotal` (table `catalog.sets`, `name` et `total`),
+  `isLocal` (`ownerId` non nul : carte personnelle, sans extension). Les colonnes que l'application ne
+  lit pas (`providerId`, `ownerId`, `imageLarge`, `isSecret`, `status`…) ne sont pas envoyées.
+- `availableFinishes` : les finitions dont le fournisseur n'a pas dit `false`. Quand il ne dit rien
+  (`null`), les trois sont proposées (RM-INV-03).
+- `photoUrl` et `cover` ne sont pas inclus dans cette réponse ; la photo personnelle
+  est accessible par les routes de photo ci-dessous, mais la couverture n'est pas encore dans Core.
 
 ## Inventaire
 
@@ -85,13 +102,15 @@ Un `503` n'est jamais un « absent » : l'application propose de réessayer.
 ```
 
 `scanned` est facultatif (`false` par défaut). Si la carte et la finition existent déjà, la quantité
-**s'additionne** de façon atomique (aucun ajout perdu). `201` avec la possession.
+**s'additionne** de façon atomique (aucun ajout perdu). `201` pour une nouvelle possession, `200` pour
+un cumul sur une possession existante ; le corps est le même (le **total** après ajout). `409
+QUANTITY_OVERFLOW` si le total dépasserait 2 147 483 647.
 
 Une carte absente de la base locale déclenche une vérification auprès de catalog-sync :
-`absent` → `404`, `unavailable` → `503`.
+`absent` → `404 CARD_NOT_FOUND`, `unavailable` → `503`.
 
-Autres refus : `409` si la carte est retirée, `400` si la finition n'existe pas pour la carte
-(`hasHolo: false`, par exemple), `404` pour la carte locale d'un autre compte.
+Autres refus : `409` si la carte est retirée, `400` (`finish` : `NOT_AVAILABLE`) si la finition n'existe pas
+pour la carte (`hasHolo: false`, par exemple), `404 CARD_NOT_FOUND` pour la carte locale d'un autre compte.
 
 ### `POST /collection/items/local`
 
@@ -112,29 +131,44 @@ Filtres, tous facultatifs et combinables :
 
 | Paramètre | Valeur |
 | --- | --- |
-| `name` | contient (sans casse) |
-| `setId` | égal (sans casse) |
+| `name` | contient (sans casse), 100 caractères au plus |
+| `setId` | égal (sans casse) ; `personal` : les cartes personnelles, sans extension |
 | `supertype` | `Pokémon`, `Trainer`, `Energy` (sans casse) |
 | `rarity` | égal (sans casse) |
 | `number` | numéro de collection, égal |
-| `pokedex` | numéro national, entier ≥ 1 |
+| `nationalPokedexNumber` | numéro national, entier de 1 à 2 147 483 647 |
+| `cardId` | les possessions d'une carte, toutes finitions |
 | `secret` | `true` ou `false` (une carte dont la valeur est inconnue n'est pas secrète) |
 | `finish` | `normal`, `holo`, `reverse` |
-| `minQuantity` | entier ≥ 1 |
+| `quantity` | entier ≥ 1 : quantité **exacte d'une possession** (une carte, une finition) |
+| `minQuantity` | entier ≥ 1 : quantité **minimale d'une possession** (se combine avec `quantity`) |
 | `doublesOnly` | `true` : seulement les possessions avec au moins un double |
-| `sort` | `set` (défaut : set puis numéro), `name`, `quantity` |
-| `order` | `asc` (défaut), `desc` |
+| `sort` | `name` (défaut), `set`, `rarity`, `quantity`, `quantity_asc` (voir ci-dessous) |
 | `page` | entier ≥ 1 (défaut 1) |
 | `pageSize` | 1 à 100 (défaut 20) |
 
-Un paramètre inconnu ou invalide donne `400`.
+Un paramètre inconnu ou invalide donne `400`. Les critères de carte (`name`, `setId`, `supertype`,
+`rarity`, `number`, `nationalPokedexNumber`, `secret`) et la pagination sont **partagés avec `GET /catalog/cards`**
+(`src/cards/card-criteria.ts`) : même lecture, mêmes messages d'erreur, même condition en base. Les `%`,
+`_` et `\` saisis sont des caractères ordinaires, pas des jokers : `name=%` ne trouve aucune carte.
 
 ```json
-{ "data": [ { "id": 12, "...": "..." } ], "page": 1, "pageSize": 20, "total": 45 }
+{ "items": [ { "id": "12", "...": "..." } ], "page": 1, "pageSize": 20, "total": 45 }
 ```
 
-L'ordre est déterministe : une possession ne change pas de page entre deux appels. Le numéro de
-collection est un texte, donc l'ordre est alphabétique (`1`, `170`, `2`).
+**Ordre (`sort`)** : les possessions d'une même carte restent ensemble et l'ordre est identique d'une page
+à l'autre. Le sens est fixe pour chaque valeur (il n'y a plus de paramètre `order`).
+
+- `name` : nom de la carte (sans casse), puis identifiant de la carte, puis finition `normal`, `holo`, `reverse`.
+- `set` : nom de l'extension (sans casse, les cartes personnelles à la fin), puis valeur numérique des
+  premiers chiffres du numéro de collection (`25` avant `133` ; sans chiffres à la fin), puis les clés de `name`.
+- `rarity` : les plus rares d'abord, puis les clés de `name`. **Le classement est une liste fixe**
+  (`src/cards/rarity-rank.ts`, à valider avec le client) ; une rareté absente, `None` ou inconnue passe à la fin.
+- `quantity` / `quantity_asc` : le plus (ou le moins) d'exemplaires d'abord, toutes les finitions de la carte
+  additionnées parmi les possessions retenues, puis les clés de `name`.
+
+Ces ordres se calculent sur les possessions retenues du compte, en mémoire, puis la page est chargée : adapté
+à un inventaire personnel, à revoir pour de très gros volumes. `pageSize` va de 1 à 100 (défaut 20).
 
 ### `PATCH /collection/items/:id`
 
@@ -142,26 +176,31 @@ collection est un texte, donc l'ordre est alphabétique (`1`, `170`, `2`).
 { "quantity": 3, "finish": "reverse", "scanned": true }
 ```
 
-Au moins un champ. Changer la `finish` vers une finition déjà présente **fusionne** les deux lignes sans
-perdre de quantité (RM-INV-08) ; les classeurs déjà liés à la cible gardent un seul lien.
-`400` si la finition n'existe pas pour la carte. `200` avec la possession.
+Au moins un champ. `quantity`, si fournie, est le **total souhaité**, pas un incrément. Changer la `finish`
+vers une finition déjà présente **fusionne** les deux lignes (RM-INV-08) ; les classeurs déjà liés à la cible
+gardent un seul lien. `400` (`finish` : `NOT_AVAILABLE`) si la finition n'existe pas pour la carte.
+`200` avec la possession résultante ; après une fusion, son `id` est celui de la possession conservée.
 
-**Finition et quantité ensemble** : si la finition cible existe déjà, la demande est refusée (`400`).
-Fusionner et fixer une quantité dans le même appel ferait disparaître des cartes sans prévenir.
-Il faut deux appels : d'abord la `finish` (fusion), puis la `quantity`. Si la finition cible n'existe
-pas encore, les deux champs sont acceptés ensemble.
+**Finition et quantité ensemble** (l'écran d'édition d'Android envoie toujours les deux) : la quantité
+saisie **remplace** celle de la source *avant* la fusion, puis les quantités s'additionnent. Exemple : 2 holo
+et 4 reverse, on passe le holo en reverse avec la quantité 3 → 7 reverse. Sans `quantity`, la source garde
+toute sa quantité. `409 QUANTITY_OVERFLOW` si le total fusionné dépasse 2 147 483 647.
+
+> ⚠️ Cette règle remplace l'ancien refus (`400`) de « finition + quantité » quand la cible existe : c'est la
+> règle proposée par le frontend (RM-INV-08 « à écrire côté backend »). À valider en revue.
 
 ### `DELETE /collection/items/:id`
 
 Retire la possession et ses liens aux classeurs ; la carte du catalogue est conservée (RM-INV-09).
-`200` : `{ "deleted": true }`.
+`200` : `{ "id": "12" }` (l'identifiant retiré, que l'application exige comme acquittement) ; `404 ITEM_NOT_FOUND`
+si la possession est déjà retirée, inconnue ou d'un autre compte.
 
 ### Photo d'une possession
 
 `PUT /collection/items/:id/photo` remplace la photo personnelle avec un fichier
 `photo` en `multipart/form-data`. Formats JPEG et PNG uniquement, signature et
 type déclarés concordants, taille maximale 5 Mio. Réponse : `200 { "updated": true }`.
-La photo est enregistrée dans `collection.items."imageScanned"` (`BYTEA`), qui vaut `NULL` par défaut.
+La photo est enregistrée dans `collection.items.user_image` (`BYTEA`), qui vaut `NULL` par défaut.
 
 `GET /collection/items/:id/photo` retourne les octets et leur type d'image, ou `404`
 si la possession ou la photo est absente. `DELETE /collection/items/:id/photo`

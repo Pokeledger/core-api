@@ -12,10 +12,12 @@ import {
   Query,
   StreamableFile,
   UploadedFile,
+  Res,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import {
   CurrentSession,
   SessionGuard,
@@ -42,12 +44,19 @@ import { MAX_ITEM_PHOTO_BYTES, validateItemPhoto } from './item-photo';
 export class ItemsController {
   constructor(private readonly itemsService: ItemsService) {}
 
+  // 201 pour une nouvelle possession, 200 pour un cumul : meme corps (contrat Android).
   @Post()
-  add(
+  async add(
     @CurrentSession() session: AuthenticatedSession,
     @Body(CreateItemPipe) input: CreateItemInput,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.itemsService.add(session.userId, input);
+    const { item, created } = await this.itemsService.add(
+      session.userId,
+      input,
+    );
+    response.status(created ? 201 : 200);
+    return item;
   }
 
   // Carte hors catalogue (RM-CAT-12) : creee seulement si catalog-sync confirme

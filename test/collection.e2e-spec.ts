@@ -15,7 +15,29 @@ import {
 } from '../src/auth-guard/mock-session.lookup';
 import { PrismaService } from '../src/prisma/prisma.service';
 
-const CARD = { id: 'swsh3-136', name: 'Eevee', setId: 'swsh3' };
+const CARD = {
+  id: 'swsh3-136',
+  providerId: 'swsh3-136',
+  ownerId: null,
+  setId: 'swsh3',
+  set: { name: 'Darkness Ablaze', total: 189 },
+  name: 'Eevee',
+  collectionNumber: '136',
+  pokedexNumbers: [133],
+  rarity: 'Rare',
+  supertype: 'Pokémon',
+  types: ['Colorless'],
+  subtypes: [],
+  evolvesFrom: null,
+  imageSmall: null,
+  imageLarge: null,
+  isSecret: false,
+  hasNormal: null,
+  hasHolo: null,
+  hasReverse: null,
+  status: 'active',
+  updatedAt: new Date('2026-11-04T10:00:00.000Z'),
+};
 // Ce que la base rend pour une carte officielle active, disponibilite inconnue.
 const CATALOG_CARD = {
   id: CARD.id,
@@ -37,6 +59,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       findMany: jest.fn(),
       findFirst: jest.fn(),
       updateMany: jest.fn(),
+      findUnique: jest.fn(),
       count: jest.fn(),
       deleteMany: jest.fn(),
     },
@@ -172,12 +195,12 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           .expect(200, { updated: true });
         expect(prisma.item.updateMany).toHaveBeenCalledWith({
           where: { id: 5, userId: MOCK_USER_A_ID },
-          data: { imageScanned: new Uint8Array(png) },
+          data: { userImage: new Uint8Array(png) },
         });
       });
 
       it('returns the original image with private headers', async () => {
-        prisma.item.findFirst.mockResolvedValue({ imageScanned: png });
+        prisma.item.findFirst.mockResolvedValue({ userImage: png });
         const response = await request(app.getHttpServer())
           .get('/collection/items/5/photo')
           .set(asA)
@@ -187,7 +210,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         expect(response.body).toEqual(png);
         expect(prisma.item.findFirst).toHaveBeenCalledWith({
           where: { id: 5, userId: MOCK_USER_A_ID },
-          select: { imageScanned: true },
+          select: { userImage: true },
         });
       });
 
@@ -263,7 +286,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
 
       it('clears a photo and returns 404 when no photo exists', async () => {
         prisma.item.updateMany.mockResolvedValue({ count: 1 });
-        prisma.item.findFirst.mockResolvedValue({ imageScanned: null });
+        prisma.item.findFirst.mockResolvedValue({ userImage: null });
         await request(app.getHttpServer())
           .delete('/collection/items/5/photo')
           .set(asA)
@@ -274,7 +297,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           .expect(404);
         expect(prisma.item.updateMany).toHaveBeenCalledWith({
           where: { id: 5, userId: MOCK_USER_A_ID },
-          data: { imageScanned: null },
+          data: { userImage: null },
         });
       });
     });
@@ -334,7 +357,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
   });
 
   describe('adding to the inventory', () => {
-    it('adds a card and returns the quantity with its doubles', async () => {
+    it('adds a card and answers 201 with the possession the Android app reads', async () => {
       prisma.item.upsert.mockResolvedValue({
         id: 1,
         userId: MOCK_USER_A_ID,
@@ -351,14 +374,55 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         .send({ cardId: CARD.id, finish: 'holo', quantity: 2 })
         .expect(201);
 
-      expect(response.body).toMatchObject({
+      expect(response.body).toEqual({
+        id: '1',
+        card: expect.objectContaining({
+          id: 'swsh3-136',
+          setName: 'Darkness Ablaze',
+          number: '136',
+          nationalPokedexNumbers: [133],
+        }),
         finish: 'holo',
         quantity: 2,
-        doubles: 1,
+        duplicates: 1,
+        scanned: false,
       });
       expect(prisma.item.upsert.mock.calls[0][0].create.userId).toBe(
         MOCK_USER_A_ID,
       );
+    });
+
+    it('answers 200, not 201, when the quantity is added to an existing possession', async () => {
+      prisma.item.upsert.mockResolvedValue({
+        id: 1,
+        userId: MOCK_USER_A_ID,
+        cardId: CARD.id,
+        finish: 'holo',
+        quantity: 5,
+        scanned: false,
+        card: CARD,
+      });
+
+      const response = await request(app.getHttpServer())
+        .post('/collection/items')
+        .set(asA)
+        .send({ cardId: CARD.id, finish: 'holo', quantity: 3 })
+        .expect(200);
+
+      expect(response.body).toMatchObject({ quantity: 5, duplicates: 4 });
+    });
+
+    it('answers 409 QUANTITY_OVERFLOW when the total would exceed a 32 bit integer', async () => {
+      prisma.item.upsert.mockRejectedValue(
+        Object.assign(new Error('out of range'), { code: 'P2020' }),
+      );
+
+      await request(app.getHttpServer())
+        .post('/collection/items')
+        .set(asA)
+        .send({ cardId: CARD.id, finish: 'holo', quantity: 2147483647 })
+        .expect(409)
+        .expect(({ body }) => expect(body.code).toBe('QUANTITY_OVERFLOW'));
     });
 
     it.each([
@@ -383,8 +447,69 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         .post('/collection/items')
         .set(asA)
         .send({ cardId: 'nope-1', finish: 'normal', quantity: 1 })
-        .expect(404);
+        .expect(404)
+        .expect(({ body }) => expect(body.code).toBe('CARD_NOT_FOUND'));
 
+      expect(prisma.item.upsert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('field errors, as the Android app reads them', () => {
+    it.each([
+      [{ finish: 'holo' }, 'quantity', 'REQUIRED'],
+      [{ finish: 'holo', quantity: 'x' }, 'quantity', 'NOT_INTEGER'],
+      [{ finish: 'holo', quantity: 1.5 }, 'quantity', 'NOT_INTEGER'],
+      [{ finish: 'holo', quantity: 0 }, 'quantity', 'NOT_POSITIVE'],
+      [{ finish: 'holo', quantity: 2147483648 }, 'quantity', 'TOO_LARGE'],
+      [{ finish: 'promo', quantity: 1 }, 'finish', 'INVALID'],
+    ])('POST %j : %s %s', async (fields, field, code) => {
+      await request(app.getHttpServer())
+        .post('/collection/items')
+        .set(asA)
+        .send({ cardId: CARD.id, ...fields })
+        .expect(400)
+        .expect(({ body }) => {
+          expect(body.code).toBe('VALIDATION_FAILED');
+          expect(body.errors).toEqual([{ field, code }]);
+        });
+    });
+
+    it('answers cardId REQUIRED or INVALID', async () => {
+      const http = request(app.getHttpServer());
+      await http
+        .post('/collection/items')
+        .set(asA)
+        .send({ finish: 'holo', quantity: 1 })
+        .expect(400)
+        .expect(({ body }) =>
+          expect(body.errors).toEqual([{ field: 'cardId', code: 'REQUIRED' }]),
+        );
+      await http
+        .post('/collection/items')
+        .set(asA)
+        .send({ cardId: '  ', finish: 'holo', quantity: 1 })
+        .expect(400)
+        .expect(({ body }) =>
+          expect(body.errors).toEqual([{ field: 'cardId', code: 'INVALID' }]),
+        );
+    });
+
+    it('answers finish NOT_AVAILABLE when the card has no such finish', async () => {
+      prisma.card.findUnique.mockResolvedValue({
+        ...CATALOG_CARD,
+        hasReverse: false,
+      });
+
+      await request(app.getHttpServer())
+        .post('/collection/items')
+        .set(asA)
+        .send({ cardId: CARD.id, finish: 'reverse', quantity: 1 })
+        .expect(400)
+        .expect(({ body }) =>
+          expect(body.errors).toEqual([
+            { field: 'finish', code: 'NOT_AVAILABLE' },
+          ]),
+        );
       expect(prisma.item.upsert).not.toHaveBeenCalled();
     });
   });
@@ -402,18 +527,16 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     });
 
     it('answers the page envelope', async () => {
-      prisma.item.count.mockResolvedValue(45);
-
       const response = await request(app.getHttpServer())
         .get('/collection/items?page=2&pageSize=10&doublesOnly=true')
         .set(asA)
         .expect(200);
 
-      expect(response.body).toMatchObject({
+      expect(response.body).toEqual({
+        items: [],
         page: 2,
         pageSize: 10,
-        total: 45,
-        data: [],
+        total: 0,
       });
     });
   });
@@ -466,10 +589,11 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         statusCode: 400,
         code: 'VALIDATION_FAILED',
         message: expect.stringContaining('finish must be one of'),
+        errors: [{ field: 'finish', code: 'INVALID' }],
       });
     });
 
-    it('answers NOT_FOUND for a missing resource and for an unknown route', async () => {
+    it('answers ITEM_NOT_FOUND for a missing item and NOT_FOUND for an unknown route', async () => {
       prisma.item.deleteMany.mockResolvedValue({ count: 0 });
       const http = request(app.getHttpServer());
 
@@ -481,7 +605,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
 
       expect(missing.body).toMatchObject({
         statusCode: 404,
-        code: 'NOT_FOUND',
+        code: 'ITEM_NOT_FOUND',
       });
       expect(route.body).toMatchObject({ statusCode: 404, code: 'NOT_FOUND' });
     });
@@ -537,7 +661,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         .send(body)
         .expect(201);
 
-      expect(response.body).toMatchObject({ quantity: 2, doubles: 1 });
+      expect(response.body).toMatchObject({ quantity: 2, duplicates: 1 });
       expect(prisma.card.create.mock.calls[0][0].data.ownerId).toBe(
         MOCK_USER_A_ID,
       );

@@ -53,15 +53,15 @@ enum CatalogSyncStatus {
 }
 
 model CatalogSet {
-  id              String   @id
+  id              String    @id
   name            String
   series          String?
   total           Int
-  lastSyncedTotal Int?     @map("last_synced_total")
+  lastSyncedTotal Int?      @map("last_synced_total")
   releaseDate     DateTime? @map("release_date") @db.Date
-  logoUrl         String?  @map("logo_url")
-  symbolUrl       String?  @map("symbol_url")
-  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  logoUrl         String?   @map("logo_url")
+  symbolUrl       String?   @map("symbol_url")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   cards           Card[]
 
   @@map("sets")
@@ -69,27 +69,27 @@ model CatalogSet {
 }
 
 model Card {
-  id               String     @id
-  providerId       String?    @unique(map: "cards_provider_id_key") @map("provider_id")
-  ownerId          String?    @map("owner_id")
+  id               String      @id
+  providerId       String?     @unique(map: "cards_provider_id_key") @map("provider_id")
+  ownerId          String?     @map("owner_id")
   setId            String?
   set              CatalogSet? @relation(fields: [setId], references: [id], onDelete: Restrict, onUpdate: Cascade, map: "cards_set_id_fkey")
   name             String
-  collectionNumber String?    @map("collection_number")
-  pokedexNumbers   Int[]      @default([]) @map("pokedex_numbers")
+  collectionNumber String?     @map("collection_number")
+  pokedexNumbers   Int[]       @default([]) @map("pokedex_numbers")
   rarity           String?
   supertype        String?
-  types            String[]   @default([])
-  subtypes         String[]   @default([])
-  evolvesFrom      String?    @map("evolves_from")
-  imageSmall       String?    @map("image_small")
-  imageLarge       String?    @map("image_large")
-  isSecret         Boolean?   @map("is_secret")
-  hasNormal        Boolean?   @map("has_normal")
-  hasHolo          Boolean?   @map("has_holo")
-  hasReverse       Boolean?   @map("has_reverse")
-  status           CardStatus @default(active)
-  updatedAt        DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  types            String[]    @default([])
+  subtypes         String[]    @default([])
+  evolvesFrom      String?     @map("evolves_from")
+  imageSmall       String?     @map("image_small")
+  imageLarge       String?     @map("image_large")
+  isSecret         Boolean?    @map("is_secret")
+  hasNormal        Boolean?    @map("has_normal")
+  hasHolo          Boolean?    @map("has_holo")
+  hasReverse       Boolean?    @map("has_reverse")
+  status           CardStatus  @default(active)
+  updatedAt        DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Cote Core : les possessions qui pointent vers cette carte.
   items Item[]
@@ -102,15 +102,15 @@ model Card {
 }
 
 model CatalogSyncRun {
-  id             String            @id
-  mode           CatalogSyncMode
-  status         CatalogSyncStatus @default(queued)
-  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  startedAt      DateTime?         @map("started_at") @db.Timestamptz(3)
-  finishedAt     DateTime?         @map("finished_at") @db.Timestamptz(3)
-  counters       Json              @default("{}")
-  error          Json?
-  checkpoint     Json?
+  id         String            @id
+  mode       CatalogSyncMode
+  status     CatalogSyncStatus @default(queued)
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt  DateTime?         @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime?         @map("finished_at") @db.Timestamptz(3)
+  counters   Json              @default("{}")
+  error      Json?
+  checkpoint Json?
 
   @@index([createdAt, id], map: "sync_runs_created_id_idx")
   @@map("sync_runs")
@@ -122,13 +122,14 @@ model CatalogSyncRun {
 // sans cle etrangere vers auth.users. La contrainte quantity >= 1 (RM-INV-02)
 // est dans la migration car Prisma ne sait pas la decrire.
 model Item {
-  id       Int    @id @default(autoincrement())
-  userId   String @db.Uuid
-  cardId   String
-  finish   Finish
-  quantity Int
-  scanned  Boolean @default(false)
-  imageScanned Bytes?
+  id           Int     @id @default(autoincrement())
+  userId       String  @db.Uuid
+  cardId       String
+  finish       Finish
+  quantity     Int
+  scanned      Boolean @default(false)
+  imageScanned String?
+  userImage    Bytes?  @map("user_image")
 
   card        Card         @relation(fields: [cardId], references: [id])
   binderCards BinderCard[]

@@ -6,10 +6,12 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import type { FieldError } from './api-errors';
 
 // Format d'erreur commun a tous les services PokeLedger (voir docs/api d'Auth) :
-//   { statusCode, code, message }
+//   { statusCode, code, message, errors? }
 // `message` est destine au developpeur ; l'application traduit `code`.
+// `errors` (400 seulement) donne un `{ field, code }` par champ invalide.
 const CODES: Readonly<Record<number, string>> = {
   400: 'VALIDATION_FAILED',
   401: 'UNAUTHORIZED',
@@ -25,6 +27,28 @@ interface ErrorBody {
   statusCode: number;
   code: string;
   message: string;
+  errors?: FieldError[];
+}
+
+function isFieldError(value: unknown): value is FieldError {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    typeof (value as FieldError).field === 'string' &&
+    typeof (value as FieldError).code === 'string'
+  );
+}
+
+function fieldErrorsOf(payload: unknown): FieldError[] | undefined {
+  const errors =
+    payload && typeof payload === 'object'
+      ? (payload as { errors?: unknown }).errors
+      : undefined;
+  if (!Array.isArray(errors)) return undefined;
+  const valid = errors.filter(isFieldError);
+  return valid.length > 0
+    ? valid.map(({ field, code }) => ({ field, code }))
+    : undefined;
 }
 
 function messageOf(payload: unknown, fallback: string): string {
@@ -44,6 +68,7 @@ function bodyOf(exception: HttpException): ErrorBody {
     payload && typeof payload === 'object'
       ? (payload as { code?: unknown }).code
       : undefined;
+  const errors = fieldErrorsOf(payload);
   return {
     statusCode: status,
     code:
@@ -51,6 +76,7 @@ function bodyOf(exception: HttpException): ErrorBody {
         ? existingCode
         : (CODES[status] ?? 'HTTP_ERROR'),
     message: messageOf(payload, exception.message),
+    ...(errors ? { errors } : {}),
   };
 }
 
