@@ -41,12 +41,11 @@ describe('Cards routes (e2e)', () => {
   let app: INestApplication<App>;
   const findMany = jest.fn();
   const findUnique = jest.fn();
-  const queryRaw = jest.fn();
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
-      .useValue({ card: { findMany, findUnique }, $queryRaw: queryRaw })
+      .useValue({ card: { findMany, findUnique } })
       .compile();
     app = module.createNestApplication();
     await app.init();
@@ -59,7 +58,6 @@ describe('Cards routes (e2e)', () => {
   beforeEach(() => {
     findMany.mockReset().mockResolvedValue([{ id: 'swsh3-136' }]);
     findUnique.mockReset().mockResolvedValue(card);
-    queryRaw.mockReset().mockResolvedValue([{ ids: [card.id], total: 1n }]);
   });
 
   it.each(['/catalogue/cards', '/catalogue/cards/swsh3-136'])(
@@ -201,13 +199,15 @@ describe('Cards routes (e2e)', () => {
       .post('/catalogue/cards/match')
       .send({ name: 'Eevee' })
       .expect(401);
-    expect(queryRaw).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it('matches scanned text and returns a page of complete cards', async () => {
-    findMany.mockResolvedValue([card]);
+    findMany
+      .mockResolvedValueOnce([{ ...card, set: { total: 201 } }])
+      .mockResolvedValueOnce([card]);
     await request(app.getHttpServer())
-      .post('/catalogue/cards/match?page=2&pageSize=10')
+      .post('/catalogue/cards/match?page=1&pageSize=10')
       .set(asA)
       .send({
         name: ' Eevee ',
@@ -215,8 +215,30 @@ describe('Cards routes (e2e)', () => {
         pokedexNumber: 133,
       })
       .expect(200)
-      .expect({ data: [card], page: 2, pageSize: 10, total: 1 });
-    expect(findMany).toHaveBeenCalledWith({
+      .expect({ data: [card], page: 1, pageSize: 10, total: 1 });
+    expect(findMany).toHaveBeenNthCalledWith(1, {
+      where: {
+        status: 'active',
+        AND: [
+          { OR: visibility(MOCK_USER_A_ID) },
+          {
+            OR: [
+              { name: { contains: 'Eevee', mode: 'insensitive' } },
+              { pokedexNumbers: { has: 133 } },
+              { collectionNumber: { contains: '136' } },
+            ],
+          },
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        pokedexNumbers: true,
+        collectionNumber: true,
+        set: { select: { total: true } },
+      },
+    });
+    expect(findMany).toHaveBeenNthCalledWith(2, {
       where: {
         id: { in: [card.id] },
         status: 'active',
@@ -232,7 +254,7 @@ describe('Cards routes (e2e)', () => {
       .send({ collectorNumber: '136/201' })
       .expect(200)
       .expect({ data: [], page: 1, pageSize: 10, total: 0 });
-    expect(queryRaw).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -249,6 +271,6 @@ describe('Cards routes (e2e)', () => {
       .set(asA)
       .send(body)
       .expect(400);
-    expect(queryRaw).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
   });
 });

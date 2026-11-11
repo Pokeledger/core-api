@@ -28,6 +28,96 @@ describe('CardsService', () => {
     service = module.get(CardsService);
   });
 
+  it('ranks scan candidates before paginating and excludes partial number matches', async () => {
+    const candidate = (
+      id: string,
+      name: string,
+      collectionNumber: string | null,
+      pokedexNumbers: number[] = [],
+      total?: number,
+    ) => ({
+      id,
+      name,
+      collectionNumber,
+      pokedexNumbers,
+      set: total === undefined ? null : { total },
+    });
+    const candidates = [
+      candidate('name', 'Eevee', null),
+      candidate('partial', 'Other', '1360'),
+      candidate('invalid', 'Other', '136/201x'),
+      candidate('number', 'Other', '00136/200'),
+      candidate('set', 'Other', '00136', [], 201),
+      candidate('fraction', 'Other', '00136/0201'),
+      candidate('dex', 'Other', null, [133]),
+    ];
+    findMany
+      .mockResolvedValueOnce(candidates)
+      .mockResolvedValueOnce([{ id: 'fraction' }]);
+
+    await expect(
+      service.match(
+        USER,
+        { name: 'Eevee', pokedexNumber: 133, collectorNumber: '0136/0201' },
+        { page: 2, pageSize: 1 },
+      ),
+    ).resolves.toEqual({
+      data: [{ id: 'fraction' }],
+      page: 2,
+      pageSize: 1,
+      total: 5,
+    });
+    expect(findMany.mock.calls[1][0].where.id.in).toEqual(['fraction']);
+  });
+
+  it('matches zero-padded zero and uses bytewise ID order for ties', async () => {
+    findMany
+      .mockResolvedValueOnce([
+        {
+          id: 'b',
+          name: 'Other',
+          collectionNumber: '000/00',
+          pokedexNumbers: [],
+          set: null,
+        },
+        {
+          id: 'A',
+          name: 'Other',
+          collectionNumber: '0/0',
+          pokedexNumbers: [],
+          set: null,
+        },
+      ])
+      .mockResolvedValueOnce([{ id: 'b' }, { id: 'A' }]);
+    await expect(
+      service.match(
+        USER,
+        { name: 'absent', collectorNumber: '00/000' },
+        { page: 1, pageSize: 10 },
+      ),
+    ).resolves.toEqual({
+      data: [{ id: 'A' }, { id: 'b' }],
+      page: 1,
+      pageSize: 10,
+      total: 2,
+    });
+  });
+
+  it('escapes wildcard characters in scan names and skips empty pages', async () => {
+    findMany.mockResolvedValue([]);
+    await expect(
+      service.match(
+        USER,
+        { name: String.raw`a%_\b` },
+        { page: 1, pageSize: 10 },
+      ),
+    ).resolves.toEqual({ data: [], page: 1, pageSize: 10, total: 0 });
+    expect(findMany.mock.calls[0][0].where.AND[1].OR).toEqual([
+      { name: { contains: String.raw`a\%\_\\b`, mode: 'insensitive' } },
+    ]);
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+
   it('fetches the first 20 cards ordered by ID by default', async () => {
     const cards = Array.from({ length: 20 }, (_, index) => ({
       id: `card-${index}`,
@@ -199,6 +289,14 @@ describe('CardsService', () => {
         expect(queryRaw).toHaveBeenCalledTimes(1);
         expect(queryRaw.mock.calls[0][0].sql).toMatch(/\bILIKE\b/);
         expect(queryRaw.mock.calls[0][0].args).toContain('');
+
+        queryRaw.mockClear();
+        await module
+          .get(CardsService)
+          .match(USER, { name: String.raw`a%_\b` }, { page: 1, pageSize: 10 });
+        expect(queryRaw.mock.calls.flatMap(([query]) => query.args)).toContain(
+          String.raw`a\%\_\\b`,
+        );
       } finally {
         await prisma.$disconnect();
         await module.close();
