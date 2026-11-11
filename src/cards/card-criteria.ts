@@ -33,8 +33,9 @@ export interface Pagination {
 export const PAGINATION_NAMES = ['page', 'pageSize'] as const;
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
-// Limite de `skip` cote PostgreSQL (entier 32 bits) : au-dela, la requete echoue.
-const MAX_OFFSET = 2_147_483_647;
+// Plus grand entier 32 bits (int4 PostgreSQL) : `skip` et `pokedexNumbers`
+// ne peuvent pas aller au-dela, sinon la requete echoue (500 au lieu de 400).
+const MAX_INT4 = 2_147_483_647;
 
 export function readCardCriteria(query: Record<string, unknown>): CardCriteria {
   const has = (name: string) => query[name] !== undefined;
@@ -47,7 +48,7 @@ export function readCardCriteria(query: Record<string, unknown>): CardCriteria {
     ...(has('rarity') ? { rarity: textOf(query.rarity, 'rarity') } : {}),
     ...(has('number') ? { number: textOf(query.number, 'number') } : {}),
     ...(has('pokedex')
-      ? { pokedex: integerOf(query.pokedex, 'pokedex', 1) }
+      ? { pokedex: integerOf(query.pokedex, 'pokedex', 1, MAX_INT4) }
       : {}),
     ...(has('secret')
       ? { secret: oneOf(query.secret, 'secret', ['true', 'false']) === 'true' }
@@ -61,7 +62,7 @@ export function readPagination(query: Record<string, unknown>): Pagination {
   const pageSize = has('pageSize')
     ? integerOf(query.pageSize, 'pageSize', 1, MAX_PAGE_SIZE)
     : DEFAULT_PAGE_SIZE;
-  if ((page - 1) * pageSize > MAX_OFFSET) {
+  if ((page - 1) * pageSize > MAX_INT4) {
     throw badRequest('Page offset is too large');
   }
   return { page, pageSize };

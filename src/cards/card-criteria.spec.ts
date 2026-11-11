@@ -50,15 +50,19 @@ describe('readCardCriteria', () => {
     [{ number: null }, 'Query parameter number must be a single string'],
     [
       { pokedex: '0' },
-      'Query parameter pokedex must be an integer between 1 and infinity',
+      'Query parameter pokedex must be an integer between 1 and 2147483647',
     ],
     [
       { pokedex: '1.5' },
-      'Query parameter pokedex must be an integer between 1 and infinity',
+      'Query parameter pokedex must be an integer between 1 and 2147483647',
+    ],
+    [
+      { pokedex: '2147483648' },
+      'Query parameter pokedex must be an integer between 1 and 2147483647',
     ],
     [
       { pokedex: '9999999999999999999' },
-      'Query parameter pokedex must be an integer between 1 and infinity',
+      'Query parameter pokedex must be an integer between 1 and 2147483647',
     ],
     [{ secret: 'yes' }, 'Query parameter secret must be one of: true, false'],
   ])('rejects the invalid criterion %j', (query, message) => {
