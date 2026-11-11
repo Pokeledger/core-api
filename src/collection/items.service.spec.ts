@@ -450,7 +450,7 @@ describe('ItemsService.list', () => {
       include: {
         card: { include: { set: { select: { name: true, total: true } } } },
       },
-      omit: { userImage: true },
+      omit: { imageScanned: true },
     });
   });
 
@@ -779,8 +779,8 @@ describe('ItemsService.update merge keeps photos', () => {
   it('moves the source photo to a target without one', async () => {
     const { prisma, service } = setup();
     const image = new Uint8Array([1, 2, 3]);
-    prisma.item.findFirst.mockResolvedValue(row({ userImage: image }));
-    prisma.item.findUnique.mockResolvedValue(row({ id: 2, userImage: null }));
+    prisma.item.findFirst.mockResolvedValue(row({ imageScanned: image }));
+    prisma.item.findUnique.mockResolvedValue(row({ id: 2, imageScanned: null }));
     prisma.binderCard.findMany.mockResolvedValue([]);
     prisma.item.update.mockResolvedValue(row({ id: 2 }));
 
@@ -788,7 +788,7 @@ describe('ItemsService.update merge keeps photos', () => {
 
     expect(prisma.item.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ userImage: image }),
+        data: expect.objectContaining({ imageScanned: image }),
       }),
     );
   });
@@ -796,8 +796,8 @@ describe('ItemsService.update merge keeps photos', () => {
   it('keeps the photo when a finish change also replaces the source quantity', async () => {
     const { prisma, service } = setup();
     const image = new Uint8Array([1, 2, 3]);
-    prisma.item.findFirst.mockResolvedValue(row({ userImage: image }));
-    prisma.item.findUnique.mockResolvedValue(row({ id: 2, userImage: null }));
+    prisma.item.findFirst.mockResolvedValue(row({ imageScanned: image }));
+    prisma.item.findUnique.mockResolvedValue(row({ id: 2, imageScanned: null }));
     prisma.binderCard.findMany.mockResolvedValue([]);
     prisma.item.update.mockResolvedValue(row({ id: 2 }));
 
@@ -806,7 +806,7 @@ describe('ItemsService.update merge keeps photos', () => {
     expect(prisma.item.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          userImage: image,
+          imageScanned: image,
           quantity: { increment: 5 },
         }),
       }),
@@ -815,9 +815,9 @@ describe('ItemsService.update merge keeps photos', () => {
 
   it('leaves the target photo untouched when the source has none', async () => {
     const { prisma, service } = setup();
-    prisma.item.findFirst.mockResolvedValue(row({ userImage: null }));
+    prisma.item.findFirst.mockResolvedValue(row({ imageScanned: null }));
     prisma.item.findUnique.mockResolvedValue(
-      row({ id: 2, userImage: new Uint8Array([3]) }),
+      row({ id: 2, imageScanned: new Uint8Array([3]) }),
     );
     prisma.binderCard.findMany.mockResolvedValue([]);
     prisma.item.update.mockResolvedValue(row({ id: 2 }));
@@ -825,17 +825,17 @@ describe('ItemsService.update merge keeps photos', () => {
     await service.update(USER_A, 1, { finish: 'normal' });
 
     expect(prisma.item.update.mock.calls[0][0].data).not.toHaveProperty(
-      'userImage',
+      'imageScanned',
     );
   });
 
   it('refuses to merge two photos without changing either item', async () => {
     const { prisma, service } = setup();
     prisma.item.findFirst.mockResolvedValue(
-      row({ userImage: new Uint8Array([1]) }),
+      row({ imageScanned: new Uint8Array([1]) }),
     );
     prisma.item.findUnique.mockResolvedValue(
-      row({ id: 2, userImage: new Uint8Array([2]) }),
+      row({ id: 2, imageScanned: new Uint8Array([2]) }),
     );
 
     await expect(

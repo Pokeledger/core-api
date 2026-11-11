@@ -74,7 +74,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
         image,
       );
       expect((await items.list(user, filters)).items[0]).not.toHaveProperty(
-        'userImage',
+        'imageScanned',
       );
       await items.update(user, Number(source.id), { finish: 'holo' });
       expect((await items.getPhoto(user, Number(target.id))).bytes).toEqual(

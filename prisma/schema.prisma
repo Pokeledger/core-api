@@ -128,8 +128,7 @@ model Item {
   finish       Finish
   quantity     Int
   scanned      Boolean @default(false)
-  imageScanned String?
-  userImage    Bytes?  @map("user_image")
+  imageScanned Bytes?
 
   card        Card         @relation(fields: [cardId], references: [id])
   binderCards BinderCard[]

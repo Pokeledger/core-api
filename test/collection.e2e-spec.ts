@@ -195,12 +195,12 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           .expect(200, { updated: true });
         expect(prisma.item.updateMany).toHaveBeenCalledWith({
           where: { id: 5, userId: MOCK_USER_A_ID },
-          data: { userImage: new Uint8Array(png) },
+          data: { imageScanned: new Uint8Array(png) },
         });
       });
 
       it('returns the original image with private headers', async () => {
-        prisma.item.findFirst.mockResolvedValue({ userImage: png });
+        prisma.item.findFirst.mockResolvedValue({ imageScanned: png });
         const response = await request(app.getHttpServer())
           .get('/collection/items/5/photo')
           .set(asA)
@@ -210,7 +210,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         expect(response.body).toEqual(png);
         expect(prisma.item.findFirst).toHaveBeenCalledWith({
           where: { id: 5, userId: MOCK_USER_A_ID },
-          select: { userImage: true },
+          select: { imageScanned: true },
         });
       });
 
@@ -286,7 +286,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
 
       it('clears a photo and returns 404 when no photo exists', async () => {
         prisma.item.updateMany.mockResolvedValue({ count: 1 });
-        prisma.item.findFirst.mockResolvedValue({ userImage: null });
+        prisma.item.findFirst.mockResolvedValue({ imageScanned: null });
         await request(app.getHttpServer())
           .delete('/collection/items/5/photo')
           .set(asA)
@@ -297,7 +297,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           .expect(404);
         expect(prisma.item.updateMany).toHaveBeenCalledWith({
           where: { id: 5, userId: MOCK_USER_A_ID },
-          data: { userImage: null },
+          data: { imageScanned: null },
         });
       });
     });

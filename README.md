@@ -308,10 +308,10 @@ npm run format                   # Formater les fichiers TypeScript
 client Prisma dans `src/generated/prisma/`, un répertoire non versionné. Ces
 tests simulent Prisma et ne nécessitent pas de serveur PostgreSQL.
 
-La fusion conserve la colonne texte `imageScanned` de `develop` et les photos
-binaires dans `user_image`. La migration de renommage de la branche a été modifiée :
-une base qui l'a déjà appliquée garde son ancien checksum. Utiliser
-`npm run migrate:deploy`, pas `migrate dev` ni une remise à zéro de cette base.
+Les photos binaires sont stockées dans `imageScanned`. La migration de réconciliation
+refuse de remplacer des valeurs texte ou des photos contradictoires : elles doivent
+alors être réconciliées manuellement sans perte de données. Utiliser `npm run
+migrate:deploy`, pas `migrate dev` ni une remise à zéro de cette base.
 
 `npm run test:db` exécute `test/inventory-db.e2e-spec.ts` contre un vrai
 PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.

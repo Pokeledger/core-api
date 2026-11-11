@@ -200,7 +200,7 @@ si la possession est déjà retirée, inconnue ou d'un autre compte.
 `PUT /collection/items/:id/photo` remplace la photo personnelle avec un fichier
 `photo` en `multipart/form-data`. Formats JPEG et PNG uniquement, signature et
 type déclarés concordants, taille maximale 5 Mio. Réponse : `200 { "updated": true }`.
-La photo est enregistrée dans `collection.items.user_image` (`BYTEA`), qui vaut `NULL` par défaut.
+La photo est enregistrée dans `collection.items."imageScanned"` (`BYTEA`), qui vaut `NULL` par défaut.
 
 `GET /collection/items/:id/photo` retourne les octets et leur type d'image, ou `404`
 si la possession ou la photo est absente. `DELETE /collection/items/:id/photo`

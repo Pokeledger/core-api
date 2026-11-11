@@ -29,7 +29,7 @@ import type {
 } from './item-input.pipes';
 
 const WITH_CARD = { card: { include: CARD_WITH_SET } } as const;
-const WITHOUT_IMAGE = { userImage: true } as const;
+const WITHOUT_IMAGE = { imageScanned: true } as const;
 const MIN_QUANTITY_FOR_A_DOUBLE = 2;
 
 type ItemRow = Prisma.ItemGetPayload<{
@@ -256,7 +256,7 @@ export class ItemsService {
   async updatePhoto(userId: string, id: number, image: Uint8Array) {
     const result = await this.prisma.item.updateMany({
       where: { id, userId },
-      data: { userImage: new Uint8Array(image) },
+      data: { imageScanned: new Uint8Array(image) },
     });
     if (result.count === 0) throw new NotFoundException('Item not found');
     return { updated: true };
@@ -265,18 +265,18 @@ export class ItemsService {
   async getPhoto(userId: string, id: number) {
     const item = await this.prisma.item.findFirst({
       where: { id, userId },
-      select: { userImage: true },
+      select: { imageScanned: true },
     });
-    if (!item?.userImage) throw new NotFoundException('Photo not found');
-    const contentType = itemPhotoContentType(item.userImage);
+    if (!item?.imageScanned) throw new NotFoundException('Photo not found');
+    const contentType = itemPhotoContentType(item.imageScanned);
     if (!contentType) throw new NotFoundException('Photo not found');
-    return { bytes: Buffer.from(item.userImage), contentType };
+    return { bytes: Buffer.from(item.imageScanned), contentType };
   }
 
   async removePhoto(userId: string, id: number) {
     const result = await this.prisma.item.updateMany({
       where: { id, userId },
-      data: { userImage: null },
+      data: { imageScanned: null },
     });
     if (result.count === 0) throw new NotFoundException('Item not found');
     return { deleted: true };
@@ -329,7 +329,7 @@ export class ItemsService {
         omit: WITHOUT_IMAGE,
       });
     }
-    if (item.userImage && target.userImage) {
+    if (item.imageScanned && target.imageScanned) {
       throw new ConflictException(
         'Both items have a photo: remove one before merging',
       );
@@ -345,7 +345,7 @@ export class ItemsService {
       target.id,
       quantity,
       scanned || target.scanned,
-      item.userImage,
+      item.imageScanned,
     );
   }
 
@@ -357,7 +357,7 @@ export class ItemsService {
     targetId: number,
     quantity: number,
     scanned: boolean,
-    userImage: Uint8Array<ArrayBuffer> | null,
+    imageScanned: Uint8Array<ArrayBuffer> | null,
   ): Promise<ItemRow> {
     const sourceLinks = await tx.binderCard.findMany({
       where: { itemId: sourceId },
@@ -383,7 +383,7 @@ export class ItemsService {
       data: {
         quantity: { increment: quantity },
         scanned,
-        ...(userImage ? { userImage } : {}),
+        ...(imageScanned ? { imageScanned } : {}),
       },
       include: WITH_CARD,
       omit: WITHOUT_IMAGE,
