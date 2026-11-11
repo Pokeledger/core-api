@@ -57,6 +57,32 @@ describeDb('Inventory against a real PostgreSQL', () => {
     quantity = 1,
   ) => items.add(user, { cardId, finish, quantity, scanned: false });
 
+  it('stores photos privately, excludes them from lists and preserves them on merge', async () => {
+    const user = randomUUID();
+    const other = randomUUID();
+    const source = await add(user, 'swsh3-136', 'normal');
+    const target = await add(user, 'swsh3-136', 'holo');
+    const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+    try {
+      await items.updatePhoto(user, source.id, image);
+      await expect(items.getPhoto(other, source.id)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect((await items.getPhoto(user, source.id)).bytes).toEqual(image);
+      expect((await items.list(user, filters)).data[0]).not.toHaveProperty(
+        'imageScanned',
+      );
+      await items.update(user, source.id, { finish: 'holo' });
+      expect((await items.getPhoto(user, target.id)).bytes).toEqual(image);
+      await items.removePhoto(user, target.id);
+      await expect(items.getPhoto(user, target.id)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    } finally {
+      await prisma.item.deleteMany({ where: { userId: user } });
+    }
+  });
+
   it('ranks scan candidates by Pokédex and collection number, and paginates', async () => {
     const user = randomUUID();
     const criteria = {

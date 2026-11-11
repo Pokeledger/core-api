@@ -72,7 +72,7 @@ export class BindersService {
     await this.assertOwnsBinder(this.prisma, userId, binderId);
     return this.prisma.binderCard.findMany({
       where: { binderId },
-      include: { item: { include: { card: true } } },
+      include: { item: { include: { card: true }, omit: { imageScanned: true } } },
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
     });
   }

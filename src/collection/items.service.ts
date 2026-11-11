@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
 import { CatalogVerifier } from './catalog-verifier';
 import type { FinishName } from './finish';
+import { itemPhotoContentType } from './item-photo';
 import type {
   CreateItemInput,
   CreateLocalCardInput,
@@ -19,9 +20,13 @@ import type {
 } from './item-input.pipes';
 
 const WITH_CARD = { card: true } as const;
+const WITHOUT_IMAGE = { imageScanned: true } as const;
 const MIN_QUANTITY_FOR_A_DOUBLE = 2;
 
-type ItemRow = Prisma.ItemGetPayload<{ include: typeof WITH_CARD }>;
+type ItemRow = Prisma.ItemGetPayload<{
+  include: typeof WITH_CARD;
+  omit: typeof WITHOUT_IMAGE;
+}>;
 
 // RM-INV-07 : double = max(quantite - 1, 0), par carte ET finition.
 function toView(row: ItemRow) {
@@ -148,6 +153,7 @@ export class ItemsService {
       this.prisma.item.findMany({
         where,
         include: WITH_CARD,
+        omit: WITHOUT_IMAGE,
         orderBy: this.buildOrderBy(filters),
         skip: (filters.page - 1) * filters.pageSize,
         take: filters.pageSize,
@@ -169,6 +175,35 @@ export class ItemsService {
       ),
     );
     return toView(row);
+  }
+
+  async updatePhoto(userId: string, id: number, image: Uint8Array) {
+    const result = await this.prisma.item.updateMany({
+      where: { id, userId },
+      data: { imageScanned: new Uint8Array(image) },
+    });
+    if (result.count === 0) throw new NotFoundException('Item not found');
+    return { updated: true };
+  }
+
+  async getPhoto(userId: string, id: number) {
+    const item = await this.prisma.item.findFirst({
+      where: { id, userId },
+      select: { imageScanned: true },
+    });
+    if (!item?.imageScanned) throw new NotFoundException('Photo not found');
+    const contentType = itemPhotoContentType(item.imageScanned);
+    if (!contentType) throw new NotFoundException('Photo not found');
+    return { bytes: Buffer.from(item.imageScanned), contentType };
+  }
+
+  async removePhoto(userId: string, id: number) {
+    const result = await this.prisma.item.updateMany({
+      where: { id, userId },
+      data: { imageScanned: null },
+    });
+    if (result.count === 0) throw new NotFoundException('Item not found');
+    return { deleted: true };
   }
 
   // RM-INV-09 : les associations aux classeurs partent avec la possession
@@ -197,6 +232,7 @@ export class ItemsService {
         where: { id },
         data: { quantity, scanned },
         include: WITH_CARD,
+        omit: WITHOUT_IMAGE,
       });
     }
     const card = await tx.card.findUnique({
@@ -214,6 +250,7 @@ export class ItemsService {
         where: { id },
         data: { finish, quantity, scanned },
         include: WITH_CARD,
+        omit: WITHOUT_IMAGE,
       });
     }
     // Fusionner ET fixer une quantite est ambigu : une partie du stock
@@ -223,6 +260,11 @@ export class ItemsService {
         'Change the finish alone when the target finish already exists: the rows are merged. Then update the quantity in a second request',
       );
     }
+    if (item.imageScanned && target.imageScanned) {
+      throw new ConflictException(
+        'Both items have a photo: remove one before merging',
+      );
+    }
     // La cible garde scanned: true si elle l'avait deja (jamais ecrasee).
     return this.mergeInto(
       tx,
@@ -230,6 +272,7 @@ export class ItemsService {
       target.id,
       item.quantity,
       scanned || target.scanned,
+      item.imageScanned,
     );
   }
 
@@ -241,6 +284,7 @@ export class ItemsService {
     targetId: number,
     quantity: number,
     scanned: boolean,
+    imageScanned: Uint8Array<ArrayBuffer> | null,
   ): Promise<ItemRow> {
     const sourceLinks = await tx.binderCard.findMany({
       where: { itemId: sourceId },
@@ -263,8 +307,13 @@ export class ItemsService {
     await tx.item.delete({ where: { id: sourceId } });
     return tx.item.update({
       where: { id: targetId },
-      data: { quantity: { increment: quantity }, scanned },
+      data: {
+        quantity: { increment: quantity },
+        scanned,
+        ...(imageScanned ? { imageScanned } : {}),
+      },
       include: WITH_CARD,
+      omit: WITHOUT_IMAGE,
     });
   }
 
@@ -298,6 +347,7 @@ export class ItemsService {
         scanned: input.scanned ? true : undefined,
       },
       include: WITH_CARD,
+      omit: WITHOUT_IMAGE,
     });
   }
 

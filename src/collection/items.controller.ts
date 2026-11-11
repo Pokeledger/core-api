@@ -3,13 +3,19 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Query,
+  StreamableFile,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   CurrentSession,
   SessionGuard,
@@ -26,6 +32,7 @@ import {
   type UpdateItemInput,
 } from './item-input.pipes';
 import { ItemsService } from './items.service';
+import { MAX_ITEM_PHOTO_BYTES, validateItemPhoto } from './item-photo';
 
 // « Mon inventaire » : le classeur par defaut, virtuel (RM-BND-09). Chaque
 // requete est filtree par l'utilisateur de la session, jamais par un id client
@@ -68,6 +75,43 @@ export class ItemsController {
     @Body(UpdateItemPipe) input: UpdateItemInput,
   ) {
     return this.itemsService.update(session.userId, id, input);
+  }
+
+  @Put(':id/photo')
+  @UseInterceptors(
+    FileInterceptor('photo', {
+      limits: { fileSize: MAX_ITEM_PHOTO_BYTES + 1, fields: 0 },
+    }),
+  )
+  updatePhoto(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFile() file: { buffer: Buffer; mimetype: string } | undefined,
+  ) {
+    return this.itemsService.updatePhoto(
+      session.userId,
+      id,
+      validateItemPhoto(file),
+    );
+  }
+
+  @Get(':id/photo')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async getPhoto(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    const image = await this.itemsService.getPhoto(session.userId, id);
+    return new StreamableFile(image.bytes, { type: image.contentType });
+  }
+
+  @Delete(':id/photo')
+  removePhoto(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.itemsService.removePhoto(session.userId, id);
   }
 
   @Delete(':id')

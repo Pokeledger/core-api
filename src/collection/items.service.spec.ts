@@ -71,6 +71,7 @@ function setup(verdict: VerificationResult = { status: 'absent' }) {
       findUnique: jest.fn(),
       count: jest.fn().mockResolvedValue(1),
       update: jest.fn(),
+      updateMany: jest.fn(),
       delete: jest.fn(),
       deleteMany: jest.fn(),
     },
@@ -303,6 +304,7 @@ describe('ItemsService.list', () => {
 
     const args = prisma.item.findMany.mock.calls[0][0];
     expect(args.where).toEqual({ userId: USER_B });
+    expect(args.omit).toEqual({ imageScanned: true });
     expect(args.skip).toBe(0);
     expect(args.take).toBe(20);
     expect(args.orderBy).toEqual([
@@ -549,6 +551,57 @@ describe('ItemsService.update merge keeps scanned', () => {
 
   it('stays false when neither was scanned', async () => {
     await expect(mergeWith(false, false)).resolves.toBe(false);
+  });
+});
+
+describe('ItemsService.update merge keeps photos', () => {
+  it('moves the source photo to a target without one', async () => {
+    const { prisma, service } = setup();
+    const image = new Uint8Array([1, 2, 3]);
+    prisma.item.findFirst.mockResolvedValue(row({ imageScanned: image }));
+    prisma.item.findUnique.mockResolvedValue(row({ id: 2, imageScanned: null }));
+    prisma.binderCard.findMany.mockResolvedValue([]);
+    prisma.item.update.mockResolvedValue(row({ id: 2 }));
+
+    await service.update(USER_A, 1, { finish: 'normal' });
+
+    expect(prisma.item.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ imageScanned: image }),
+      }),
+    );
+  });
+
+  it('leaves the target photo untouched when the source has none', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row({ imageScanned: null }));
+    prisma.item.findUnique.mockResolvedValue(
+      row({ id: 2, imageScanned: new Uint8Array([3]) }),
+    );
+    prisma.binderCard.findMany.mockResolvedValue([]);
+    prisma.item.update.mockResolvedValue(row({ id: 2 }));
+
+    await service.update(USER_A, 1, { finish: 'normal' });
+
+    expect(prisma.item.update.mock.calls[0][0].data).not.toHaveProperty(
+      'imageScanned',
+    );
+  });
+
+  it('refuses to merge two photos without changing either item', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(
+      row({ imageScanned: new Uint8Array([1]) }),
+    );
+    prisma.item.findUnique.mockResolvedValue(
+      row({ id: 2, imageScanned: new Uint8Array([2]) }),
+    );
+
+    await expect(
+      service.update(USER_A, 1, { finish: 'normal' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.item.delete).not.toHaveBeenCalled();
+    expect(prisma.item.update).not.toHaveBeenCalled();
   });
 });
 

@@ -289,6 +289,9 @@ correspond au dénominateur est favorisée. C'est une approximation : ce total
 ne garantit pas le nombre imprimé sur la carte. Les égalités sont départagées
 par identifiant et les impressions restent distinctes.
 La photo et son téléversement ne sont pas pris en charge par cette route.
+La photo personnelle d'une possession est gérée séparément par
+`PUT`, `GET` et `DELETE /collection/items/:id/photo` ; voir
+[le contrat d'inventaire](docs/api-inventaire.md#photo-dune-possession).
 
 ## Commandes de développement
 

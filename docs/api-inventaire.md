@@ -30,6 +30,7 @@ Prose en français, champs en anglais.
 | `403` | `FORBIDDEN` | rôle insuffisant |
 | `404` | `NOT_FOUND` | ressource absente ou d'un autre compte ; carte inconnue du catalogue |
 | `409` | `CONFLICT` | carte retirée du catalogue ; carte locale qui existe déjà au catalogue |
+| `413` | `PAYLOAD_TOO_LARGE` | photo supérieure à 5 Mio |
 | `503` | `SERVICE_UNAVAILABLE` | vérification du catalogue impossible (panne, quota, délai de 3 s dépassé) |
 | `500` | `INTERNAL_ERROR` | erreur inattendue, sans détail |
 
@@ -154,6 +155,23 @@ pas encore, les deux champs sont acceptés ensemble.
 
 Retire la possession et ses liens aux classeurs ; la carte du catalogue est conservée (RM-INV-09).
 `200` : `{ "deleted": true }`.
+
+### Photo d'une possession
+
+`PUT /collection/items/:id/photo` remplace la photo personnelle avec un fichier
+`photo` en `multipart/form-data`. Formats JPEG et PNG uniquement, signature et
+type déclarés concordants, taille maximale 5 Mio. Réponse : `200 { "updated": true }`.
+La photo est enregistrée dans `collection.items."imageScanned"` (`BYTEA`), qui vaut `NULL` par défaut.
+
+`GET /collection/items/:id/photo` retourne les octets et leur type d'image, ou `404`
+si la possession ou la photo est absente. `DELETE /collection/items/:id/photo`
+supprime la photo : `200 { "deleted": true }`. Ces routes nécessitent une session
+et ne donnent accès qu'aux possessions de son utilisateur. Les réponses d'inventaire
+et de classeur ne contiennent pas les octets.
+
+Lors d'une fusion de finitions, la photo unique est conservée. Si les deux
+possessions ont une photo, la fusion est refusée (`409`) : il faut d'abord supprimer
+la photo que l'on ne souhaite pas garder.
 
 ## Classeurs
 
