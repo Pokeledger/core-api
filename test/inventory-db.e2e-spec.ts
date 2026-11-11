@@ -57,6 +57,168 @@ describeDb('Inventory against a real PostgreSQL', () => {
     quantity = 1,
   ) => items.add(user, { cardId, finish, quantity, scanned: false });
 
+  it('ranks scan candidates by Pokédex and collection number, and paginates', async () => {
+    const user = randomUUID();
+    const criteria = {
+      name: 'Eevee',
+      pokedexNumber: 133,
+      collectorNumber: '0201/201',
+    };
+    const first = await cards.match(user, criteria, { page: 1, pageSize: 1 });
+    const second = await cards.match(user, criteria, { page: 2, pageSize: 1 });
+    expect(first.total).toBe(2);
+    expect(first.data.map((card) => card.id)).toEqual(['swsh3-201']);
+    expect(second.data.map((card) => card.id)).toEqual(['swsh3-136']);
+    expect(
+      await cards.match(user, criteria, { page: 3, pageSize: 1 }),
+    ).toMatchObject({ data: [], total: 2 });
+    expect(
+      (
+        await cards.match(
+          user,
+          {
+            name: 'Bulbasaur',
+            pokedexNumber: 999,
+          },
+          { page: 1, pageSize: 10 },
+        )
+      ).data.map((card) => card.id),
+    ).toEqual(['sv1-1']);
+    const dexFirst = await cards.match(
+      user,
+      { name: 'Bulbasaur', pokedexNumber: 133, collectorNumber: '1/198' },
+      { page: 1, pageSize: 10 },
+    );
+    expect(dexFirst.data.map((card) => card.id)).toEqual([
+      'swsh3-136',
+      'swsh3-201',
+      'sv1-1',
+    ]);
+  });
+
+  it('finds number matches despite a different name and ranks them before name-only matches', async () => {
+    const owner = randomUUID();
+    const prefix = randomUUID();
+    const name = `Scan ${prefix}`;
+    const fullId = `${prefix}-full`;
+    const numberId = `${prefix}-number`;
+    const nameId = `${prefix}-name`;
+    await prisma.card.createMany({
+      data: [
+        {
+          id: fullId,
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: '099991987/0165',
+        },
+        {
+          id: numberId,
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: '99991987',
+        },
+        { id: nameId, ownerId: owner, name, collectionNumber: '42' },
+      ],
+    });
+    try {
+      const input = { name, collectorNumber: '99991987/165' };
+      const first = await cards.match(owner, input, { page: 1, pageSize: 1 });
+      const second = await cards.match(owner, input, { page: 2, pageSize: 1 });
+      const third = await cards.match(owner, input, { page: 3, pageSize: 1 });
+      expect(first.total).toBe(3);
+      expect([first.data[0].id, second.data[0].id, third.data[0].id]).toEqual([
+        fullId,
+        numberId,
+        nameId,
+      ]);
+    } finally {
+      await prisma.card.deleteMany({
+        where: { id: { in: [fullId, numberId, nameId] } },
+      });
+    }
+  });
+
+  it('uses the set total to rank matching numbers, below an explicit matching fraction', async () => {
+    const user = randomUUID();
+    const suffix = randomUUID();
+    const number = BigInt(`0x${suffix.replace(/-/g, '')}`).toString();
+    const name = `Scan ${suffix}`;
+    const ids = {
+      wrongFraction: `a-${suffix}`,
+      wrongSet: `b-${suffix}`,
+      matchingSet: `y-${suffix}`,
+      full: `z-${suffix}`,
+    };
+    await prisma.card.createMany({
+      data: [
+        {
+          id: ids.wrongFraction,
+          name,
+          setId: 'sv1',
+          collectionNumber: `${number}/200`,
+        },
+        { id: ids.wrongSet, name, setId: 'swsh3', collectionNumber: number },
+        { id: ids.matchingSet, name, setId: 'sv1', collectionNumber: number },
+        { id: ids.full, name, collectionNumber: `${number}/198` },
+      ],
+    });
+    try {
+      const input = { name, collectorNumber: `${number}/198` };
+      const first = await cards.match(user, input, { page: 1, pageSize: 2 });
+      const second = await cards.match(user, input, { page: 2, pageSize: 2 });
+      expect(first.total).toBe(4);
+      expect([...first.data, ...second.data].map((card) => card.id)).toEqual([
+        ids.full,
+        ids.matchingSet,
+        ids.wrongFraction,
+        ids.wrongSet,
+      ]);
+    } finally {
+      await prisma.card.deleteMany({
+        where: { id: { in: Object.values(ids) } },
+      });
+    }
+  });
+
+  it('only matches active cards visible to the session and treats name literally', async () => {
+    const owner = randomUUID();
+    const other = randomUUID();
+    const prefix = randomUUID();
+    const ownId = `${prefix}-own`;
+    const otherId = `${prefix}-other`;
+    const retiredId = `${prefix}-retired`;
+    const name = `Scan ${prefix}`;
+    await prisma.card.createMany({
+      data: [
+        { id: ownId, ownerId: owner, name },
+        { id: otherId, ownerId: other, name },
+        { id: retiredId, ownerId: owner, name, status: 'retired' },
+      ],
+    });
+    try {
+      const page = await cards.match(
+        owner,
+        { name },
+        { page: 1, pageSize: 10 },
+      );
+      expect(page.data.map((card) => card.id)).toEqual([ownId]);
+      expect(page.total).toBe(1);
+      expect(
+        (
+          await cards.match(
+            owner,
+            { name: `${name}%` },
+            { page: 1, pageSize: 10 },
+          )
+        ).data,
+      ).toEqual([]);
+    } finally {
+      await prisma.card.deleteMany({
+        where: { id: { in: [ownId, otherId, retiredId] } },
+      });
+    }
+  });
+
   it('accumulates additions in one row and counts doubles per finish (S1, S3)', async () => {
     const user = randomUUID();
 

@@ -41,11 +41,12 @@ describe('Cards routes (e2e)', () => {
   let app: INestApplication<App>;
   const findMany = jest.fn();
   const findUnique = jest.fn();
+  const queryRaw = jest.fn();
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
-      .useValue({ card: { findMany, findUnique } })
+      .useValue({ card: { findMany, findUnique }, $queryRaw: queryRaw })
       .compile();
     app = module.createNestApplication();
     await app.init();
@@ -58,9 +59,10 @@ describe('Cards routes (e2e)', () => {
   beforeEach(() => {
     findMany.mockReset().mockResolvedValue([{ id: 'swsh3-136' }]);
     findUnique.mockReset().mockResolvedValue(card);
+    queryRaw.mockReset().mockResolvedValue([{ ids: [card.id], total: 1n }]);
   });
 
-  it.each(['/cards', '/cards/swsh3-136'])(
+  it.each(['/catalogue/cards', '/catalogue/cards/swsh3-136'])(
     'requires a valid session for %s before querying',
     async (path) => {
       for (const authorization of [
@@ -81,11 +83,14 @@ describe('Cards routes (e2e)', () => {
 
   it('lists cards using the session user, without opt-in', async () => {
     await request(app.getHttpServer())
-      .get('/cards')
+      .get('/catalogue/cards')
       .set(asA)
       .expect(200)
       .expect([{ id: 'swsh3-136' }]);
-    await request(app.getHttpServer()).get('/cards').set(asB).expect(200);
+    await request(app.getHttpServer())
+      .get('/catalogue/cards')
+      .set(asB)
+      .expect(200);
     for (const [index, userId] of [MOCK_USER_A_ID, MOCK_USER_B_ID].entries()) {
       expect(findMany.mock.calls[index][0]).toEqual({
         where: { OR: visibility(userId) },
@@ -103,7 +108,7 @@ describe('Cards routes (e2e)', () => {
       { id: 'other', types: ['Fire'] },
     ]);
     await request(app.getHttpServer())
-      .get('/cards')
+      .get('/catalogue/cards')
       .set(asA)
       .query({ name: 'PIKACHU', type: 'lightning' })
       .expect(200)
@@ -122,7 +127,7 @@ describe('Cards routes (e2e)', () => {
     'rejects unsupported query parameter %s',
     async (parameter) => {
       await request(app.getHttpServer())
-        .get('/cards')
+        .get('/catalogue/cards')
         .set(asA)
         .query({ [parameter]: '1' })
         .expect(400);
@@ -136,7 +141,7 @@ describe('Cards routes (e2e)', () => {
     [{ page: '3', pageSize: '10' }, 20, 10],
   ])('passes pagination %j to the database', async (query, skip, take) => {
     await request(app.getHttpServer())
-      .get('/cards')
+      .get('/catalogue/cards')
       .set(asA)
       .query(query)
       .expect(200);
@@ -153,7 +158,7 @@ describe('Cards routes (e2e)', () => {
     'rejects invalid pagination %s',
     async (query) => {
       await request(app.getHttpServer())
-        .get(`/cards?${query}`)
+        .get(`/catalogue/cards?${query}`)
         .set(asA)
         .expect(400);
       expect(findMany).not.toHaveBeenCalled();
@@ -162,7 +167,7 @@ describe('Cards routes (e2e)', () => {
 
   it('rejects repeated filter parameters', async () => {
     await request(app.getHttpServer())
-      .get('/cards?name=one&name=two')
+      .get('/catalogue/cards?name=one&name=two')
       .set(asA)
       .expect(400);
     expect(findMany).not.toHaveBeenCalled();
@@ -170,7 +175,7 @@ describe('Cards routes (e2e)', () => {
 
   it('looks up an opaque card ID with session visibility', async () => {
     await request(app.getHttpServer())
-      .get('/cards/swsh3-136')
+      .get('/catalogue/cards/swsh3-136')
       .set(asA)
       .expect(200)
       .expect(card);
@@ -182,12 +187,68 @@ describe('Cards routes (e2e)', () => {
   it('returns 404 for absent cards or cards belonging to another user', async () => {
     findUnique.mockResolvedValue(null);
     await request(app.getHttpServer())
-      .get('/cards/local-card')
+      .get('/catalogue/cards/local-card')
       .set(asB)
       .expect(404)
       .expect(({ body }) => expect(body.code).toBe('NOT_FOUND'));
     expect(findUnique).toHaveBeenCalledWith({
       where: { id: 'local-card', OR: visibility(MOCK_USER_B_ID) },
     });
+  });
+
+  it('requires a session for matching', async () => {
+    await request(app.getHttpServer())
+      .post('/catalogue/cards/match')
+      .send({ name: 'Eevee' })
+      .expect(401);
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('matches scanned text and returns a page of complete cards', async () => {
+    findMany.mockResolvedValue([card]);
+    await request(app.getHttpServer())
+      .post('/catalogue/cards/match?page=2&pageSize=10')
+      .set(asA)
+      .send({
+        name: ' Eevee ',
+        collectorNumber: '136/201',
+        pokedexNumber: 133,
+      })
+      .expect(200)
+      .expect({ data: [card], page: 2, pageSize: 10, total: 1 });
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: [card.id] },
+        status: 'active',
+        OR: visibility(MOCK_USER_A_ID),
+      },
+    });
+  });
+
+  it('returns an empty page without querying for collector number alone', async () => {
+    await request(app.getHttpServer())
+      .post('/catalogue/cards/match')
+      .set(asA)
+      .send({ collectorNumber: '136/201' })
+      .expect(200)
+      .expect({ data: [], page: 1, pageSize: 10, total: 0 });
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ pokedexNumber: 0 }, ''],
+    [{ pokedexNumber: 1501 }, ''],
+    [{ name: 123 }, ''],
+    [{ collectorNumber: '133' }, ''],
+    [{ name: 'Eevee', userId: 'other' }, ''],
+    [{ name: 'Eevee' }, '?pageSize=101'],
+    [{ name: 'Eevee' }, '?name=Eevee'],
+  ])('rejects invalid match request %j %s', async (body, query) => {
+    await request(app.getHttpServer())
+      .post(`/catalogue/cards/match${query}`)
+      .set(asA)
+      .send(body)
+      .expect(400);
+    expect(queryRaw).not.toHaveBeenCalled();
   });
 });

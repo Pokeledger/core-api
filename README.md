@@ -162,6 +162,9 @@ existante.
 | --- | --- | --- |
 | `GET /` | `Hello World!` | Route initiale du squelette |
 | `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
+| `GET /catalogue/cards` | Liste paginée d'identifiants de cartes | Session |
+| `GET /catalogue/cards/:id` | Détail d'une carte | Session |
+| `POST /catalogue/cards/match` | Correspondance paginée à partir du texte d'un scan | Session |
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
 | `POST /collection/items/local` | Crée une carte locale (hors catalogue) et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) ; refusée si catalog-sync la trouve | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
@@ -229,16 +232,18 @@ Les paramètres `id`, `binderId` et `itemId` doivent être des entiers. Le filtr
 cherche dans le nom de la carte du catalogue. La recherche de nom est partielle
 et insensible à la casse.
 
-Les routes `GET /cards` et `GET /cards/:id` exigent une session valide.
+Les routes `GET /catalogue/cards` et `GET /catalogue/cards/:id` exigent une session valide.
+Elles remplacent respectivement `GET /cards` et `GET /cards/:id` : les clients
+doivent mettre leurs URL à jour.
 Elles donnent accès aux cartes officielles et aux cartes locales appartenant
 à l'utilisateur. Une carte absente ou appartenant à un autre compte donne
 `404`. La liste contient uniquement les identifiants, triés par `id` ;
 le détail contient toutes les colonnes de la carte :
 
 ```sh
-curl 'http://localhost:3000/cards' -H "Authorization: Bearer $TOKEN"
-curl 'http://localhost:3000/cards?page=2&pageSize=50' -H "Authorization: Bearer $TOKEN"
-curl 'http://localhost:3000/cards/swsh3-136' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalogue/cards' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalogue/cards?page=2&pageSize=50' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalogue/cards/swsh3-136' -H "Authorization: Bearer $TOKEN"
 ```
 
 La liste utilise `page` (entier à partir de 1, défaut 1) et `pageSize` (entier
@@ -256,6 +261,34 @@ Le détail retourne les champs `id`, `providerId`, `ownerId`, `setId`, `name`,
 `collectionNumber`, `pokedexNumbers`, `rarity`, `supertype`, `types`, `subtypes`,
 `evolvesFrom`, `imageSmall`, `imageLarge`, `isSecret`, `hasNormal`, `hasHolo`,
 `hasReverse`, `status` et `updatedAt`. Les données inconnues restent `null`.
+
+### Correspondance après un scan
+
+`POST /catalogue/cards/match?page=1&pageSize=10` exige une session et reçoit
+uniquement le texte reconnu :
+
+```json
+{ "name": "Eevee", "collectorNumber": "136/201", "pokedexNumber": 133 }
+```
+
+Les trois champs sont facultatifs. `name` et `collectorNumber` sont élagués ;
+`pokedexNumber` est un entier de 1 à 1500, et `collectorNumber` a le format
+`numéro/total`. Sans nom ni numéro Pokédex, le résultat est vide. Un champ
+inconnu ou invalide donne `400`. Pagination : page 1 et 10 cartes par défaut,
+100 au maximum ; la réponse est `{ "data": [/* cartes complètes */], "page": 1,
+"pageSize": 10, "total": 42 }`.
+
+La recherche lit uniquement le catalogue local et ne crée aucune possession.
+Elle propose les cartes actives officielles et locales du compte : les cartes
+avec le numéro Pokédex sont prioritaires, puis celles dont le numéro de
+collection correspond, même si leur nom diffère, puis celles dont le nom est
+exact ou partiel. Une fraction complète correspondante est classée avant une
+correspondance du numérateur seul ; les zéros initiaux sont ignorés. Si le
+catalogue ne contient que le numérateur, une carte dont le total du set
+correspond au dénominateur est favorisée. C'est une approximation : ce total
+ne garantit pas le nombre imprimé sur la carte. Les égalités sont départagées
+par identifiant et les impressions restent distinctes.
+La photo et son téléversement ne sont pas pris en charge par cette route.
 
 ## Commandes de développement
 
