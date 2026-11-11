@@ -52,11 +52,9 @@ export interface ItemFilters extends CardCriteria, Pagination {
   order: ItemOrder;
 }
 
-const bad = badRequest;
-
 function asObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw bad('Body must be a JSON object');
+    throw badRequest('Body must be a JSON object');
   }
   return value as Record<string, unknown>;
 }
@@ -67,7 +65,7 @@ function rejectUnknown(
 ) {
   const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
   if (unknown.length > 0) {
-    throw bad(
+    throw badRequest(
       `Unknown field${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`,
     );
   }
@@ -75,19 +73,20 @@ function rejectUnknown(
 
 function quantityOf(value: unknown): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
-    throw bad('quantity must be an integer greater than or equal to 1');
+    throw badRequest('quantity must be an integer greater than or equal to 1');
   }
   return value;
 }
 
 function finishOf(value: unknown): FinishName {
   if (!isFinish(value))
-    throw bad(`finish must be one of: ${FINISHES.join(', ')}`);
+    throw badRequest(`finish must be one of: ${FINISHES.join(', ')}`);
   return value;
 }
 
 function booleanOf(value: unknown, field: string): boolean {
-  if (typeof value !== 'boolean') throw bad(`${field} must be a boolean`);
+  if (typeof value !== 'boolean')
+    throw badRequest(`${field} must be a boolean`);
   return value;
 }
 
@@ -97,7 +96,7 @@ export class CreateItemPipe implements PipeTransform<unknown, CreateItemInput> {
     const body = asObject(value);
     rejectUnknown(body, ['cardId', 'finish', 'quantity', 'scanned']);
     if (typeof body.cardId !== 'string' || !body.cardId.trim()) {
-      throw bad('cardId must be a non-empty string');
+      throw badRequest('cardId must be a non-empty string');
     }
     return {
       cardId: body.cardId.trim(),
@@ -115,11 +114,13 @@ const MAX_CRITERIA_LENGTH = 200;
 
 function criteriaTextOf(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim()) {
-    throw bad(`${field} must be a non-empty string`);
+    throw badRequest(`${field} must be a non-empty string`);
   }
   const text = value.trim();
   if (text.length > MAX_CRITERIA_LENGTH) {
-    throw bad(`${field} must be at most ${MAX_CRITERIA_LENGTH} characters`);
+    throw badRequest(
+      `${field} must be at most ${MAX_CRITERIA_LENGTH} characters`,
+    );
   }
   return text;
 }
@@ -140,7 +141,8 @@ export class CreateLocalCardPipe implements PipeTransform<
       'scanned',
     ]);
     const setId = criteriaTextOf(body.setId, 'setId');
-    if (setId === '.' || setId === '..') throw bad('setId is not a valid id');
+    if (setId === '.' || setId === '..')
+      throw badRequest('setId is not a valid id');
     return {
       name: criteriaTextOf(body.name, 'name'),
       number: criteriaTextOf(body.number, 'number'),
@@ -168,7 +170,7 @@ export class UpdateItemPipe implements PipeTransform<unknown, UpdateItemInput> {
         : { scanned: booleanOf(body.scanned, 'scanned') }),
     };
     if (Object.keys(input).length === 0)
-      throw bad('At least one field must be provided');
+      throw badRequest('At least one field must be provided');
     return input;
   }
 }

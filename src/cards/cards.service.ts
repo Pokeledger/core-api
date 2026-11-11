@@ -9,12 +9,11 @@ import {
   buildCardWhere,
   DEFAULT_PAGE_SIZE,
   type CardCriteria,
+  type Pagination,
 } from './card-criteria';
 
-export interface CardFilters extends CardCriteria {
+export interface CardFilters extends CardCriteria, Partial<Pagination> {
   type?: string;
-  page?: number;
-  pageSize?: number;
 }
 
 @Injectable()
