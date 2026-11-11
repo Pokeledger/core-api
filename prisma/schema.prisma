@@ -122,12 +122,13 @@ model CatalogSyncRun {
 // sans cle etrangere vers auth.users. La contrainte quantity >= 1 (RM-INV-02)
 // est dans la migration car Prisma ne sait pas la decrire.
 model Item {
-  id       Int    @id @default(autoincrement())
-  userId   String @db.Uuid
-  cardId   String
-  finish   Finish
-  quantity Int
-  scanned  Boolean @default(false)
+  id           Int     @id @default(autoincrement())
+  userId       String  @db.Uuid
+  cardId       String
+  finish       Finish
+  quantity     Int
+  scanned      Boolean @default(false)
+  imageScanned String?
 
   card        Card         @relation(fields: [cardId], references: [id])
   binderCards BinderCard[]
