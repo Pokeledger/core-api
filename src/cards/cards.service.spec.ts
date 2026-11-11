@@ -49,7 +49,7 @@ describe('CardsService', () => {
     await expect(service.findAll(USER)).resolves.toEqual([]);
   });
 
-  it.each(['name', 'setId', 'rarity', 'supertype'])(
+  it.each(['setId', 'rarity', 'supertype'])(
     'filters by %s without case sensitivity',
     async (filter) => {
       const cards = [{ id: 'card-1' }];
@@ -60,8 +60,10 @@ describe('CardsService', () => {
       ).resolves.toEqual(cards);
       expect(findMany).toHaveBeenCalledWith({
         where: {
-          OR: visibility,
-          [filter]: { equals: 'Example', mode: 'insensitive' },
+          AND: [
+            { OR: visibility },
+            { [filter]: { equals: 'Example', mode: 'insensitive' } },
+          ],
         },
         select: { id: true },
         orderBy: { id: 'asc' },
@@ -71,6 +73,64 @@ describe('CardsService', () => {
     },
   );
 
+  it('searches the name by content, like the inventory', async () => {
+    findMany.mockResolvedValue([{ id: 'card-1' }]);
+
+    await service.findAll(USER, { name: 'pika' });
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          { OR: visibility },
+          { name: { contains: 'pika', mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      skip: 0,
+      take: 20,
+    });
+  });
+
+  it('filters by collection number, Pokédex number and secret', async () => {
+    findMany.mockResolvedValue([]);
+
+    await service.findAll(USER, { number: '136', pokedex: 133, secret: true });
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          { OR: visibility },
+          {
+            collectionNumber: { equals: '136', mode: 'insensitive' },
+            pokedexNumbers: { has: 133 },
+            isSecret: true,
+          },
+        ],
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      skip: 0,
+      take: 20,
+    });
+  });
+
+  it('keeps the visibility rule when secret=false adds its own OR', async () => {
+    findMany.mockResolvedValue([]);
+
+    await service.findAll(USER, { secret: false });
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          { OR: visibility },
+          { OR: [{ isSecret: false }, { isSecret: null }] },
+        ],
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      skip: 0,
+      take: 20,
+    });
+  });
+
   it('combines scalar filters and matches types case insensitively', async () => {
     findMany.mockResolvedValue([
       { id: 'card-1', types: ['Water', 'Lightning'] },
@@ -79,13 +139,21 @@ describe('CardsService', () => {
     ]);
 
     await expect(
-      service.findAll(USER, { name: 'Pikachu', type: 'LIGHTNING', rarity: '' }),
+      service.findAll(USER, {
+        name: 'Pikachu',
+        type: 'LIGHTNING',
+        rarity: 'Rare',
+      }),
     ).resolves.toEqual([{ id: 'card-1' }]);
     expect(findMany).toHaveBeenCalledWith({
       where: {
-        OR: visibility,
-        name: { equals: 'Pikachu', mode: 'insensitive' },
-        rarity: { equals: '', mode: 'insensitive' },
+        AND: [
+          { OR: visibility },
+          {
+            name: { contains: 'Pikachu', mode: 'insensitive' },
+            rarity: { equals: 'Rare', mode: 'insensitive' },
+          },
+        ],
       },
       select: { id: true, types: true },
       orderBy: { id: 'asc' },

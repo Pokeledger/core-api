@@ -6,6 +6,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { buildCardWhere } from '../cards/card-criteria';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
@@ -370,35 +371,7 @@ export class ItemsService {
     userId: string,
     filters: ItemFilters,
   ): Prisma.ItemWhereInput {
-    const insensitive = (value: string) => ({
-      equals: value,
-      mode: 'insensitive' as const,
-    });
-    const card: Prisma.CardWhereInput = {
-      ...(filters.name === undefined
-        ? {}
-        : { name: { contains: filters.name, mode: 'insensitive' } }),
-      ...(filters.setId === undefined
-        ? {}
-        : { setId: insensitive(filters.setId) }),
-      ...(filters.supertype === undefined
-        ? {}
-        : { supertype: insensitive(filters.supertype) }),
-      ...(filters.rarity === undefined
-        ? {}
-        : { rarity: insensitive(filters.rarity) }),
-      ...(filters.number === undefined
-        ? {}
-        : { collectionNumber: insensitive(filters.number) }),
-      ...(filters.pokedex === undefined
-        ? {}
-        : { pokedexNumbers: { has: filters.pokedex } }),
-      // RM-CAT-05 : une carte `null` (inconnue) n'est pas comptee comme secrete.
-      ...(filters.secret === true ? { isSecret: true } : {}),
-      ...(filters.secret === false
-        ? { OR: [{ isSecret: false }, { isSecret: null }] }
-        : {}),
-    };
+    const card = buildCardWhere(filters);
     const minQuantity = filters.doublesOnly
       ? Math.max(filters.minQuantity ?? 0, MIN_QUANTITY_FOR_A_DOUBLE)
       : filters.minQuantity;
