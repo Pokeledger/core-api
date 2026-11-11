@@ -219,7 +219,6 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
 
   describe('adding to the inventory', () => {
     it('adds a card and answers 201 with the possession the Android app reads', async () => {
-      prisma.item.findUnique.mockResolvedValue(null);
       prisma.item.upsert.mockResolvedValue({
         id: 1,
         userId: MOCK_USER_A_ID,
@@ -255,7 +254,6 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     });
 
     it('answers 200, not 201, when the quantity is added to an existing possession', async () => {
-      prisma.item.findUnique.mockResolvedValue({ id: 1 });
       prisma.item.upsert.mockResolvedValue({
         id: 1,
         userId: MOCK_USER_A_ID,
@@ -276,7 +274,6 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     });
 
     it('answers 409 QUANTITY_OVERFLOW when the total would exceed a 32 bit integer', async () => {
-      prisma.item.findUnique.mockResolvedValue({ id: 1 });
       prisma.item.upsert.mockRejectedValue(
         Object.assign(new Error('out of range'), { code: 'P2020' }),
       );

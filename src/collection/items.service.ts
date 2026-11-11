@@ -45,10 +45,22 @@ function toView(row: ItemRow) {
   };
 }
 
-// PostgreSQL refuse un entier 32 bits trop grand (SQLSTATE 22003, `P2020` pour Prisma).
+// PostgreSQL refuse un entier 32 bits trop grand : Prisma rend `P2020`, et l'erreur d'origine du
+// pilote porte le SQLSTATE `22003` (`meta.driverAdapterError.cause.originalCode`). On lit ces champs,
+// jamais le texte du message : une autre erreur ne doit pas devenir un faux `QUANTITY_OVERFLOW`.
+const INT4_OUT_OF_RANGE_PRISMA_CODE = 'P2020';
+const INT4_OUT_OF_RANGE_SQLSTATE = '22003';
+
 function isInt4Overflow(error: unknown): boolean {
-  const text = JSON.stringify(error, Object.getOwnPropertyNames(error ?? {}));
-  return /P2020|22003|out of range|integer out of range/i.test(text);
+  if (!error || typeof error !== 'object') return false;
+  const { code, meta } = error as {
+    code?: unknown;
+    meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } };
+  };
+  return (
+    code === INT4_OUT_OF_RANGE_PRISMA_CODE ||
+    meta?.driverAdapterError?.cause?.originalCode === INT4_OUT_OF_RANGE_SQLSTATE
+  );
 }
 
 const CARD_RULE_FIELDS = {
@@ -97,25 +109,18 @@ export class ItemsService {
   ) {}
 
   // RM-INV-06 : cumul atomique ; RM-CAT-14 : carte inconnue -> verification.
-  // `created` : 201 pour une nouvelle possession, 200 pour un cumul (contrat Android).
+  // `created` : 201 pour une nouvelle possession, 200 pour un cumul (contrat Android). Il se lit
+  // dans le resultat de l'upsert, qui est atomique : une ligne creee rend exactement la quantite
+  // demandee, un cumul rend toujours plus (la ligne existante a au moins 1). Aucune lecture
+  // separee, donc aucune course entre deux premiers ajouts simultanes.
   async add(userId: string, input: CreateItemInput) {
     await this.ensureCardUsable(userId, input.cardId, input.finish);
-    const existing = await this.prisma.item.findUnique({
-      where: {
-        userId_cardId_finish: {
-          userId,
-          cardId: input.cardId,
-          finish: input.finish,
-        },
-      },
-      select: { id: true },
-    });
     const row = await this.guardOverflow(() =>
       withSerializableRetry(() => this.upsertItem(this.prisma, userId, input), {
         retryUniqueConflict: true,
       }),
     );
-    return { item: toView(row), created: existing === null };
+    return { item: toView(row), created: row.quantity === input.quantity };
   }
 
   // Le total d'une possession tient dans un entier 32 bits : au-dela, 409 et non 500.

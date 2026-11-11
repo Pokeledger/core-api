@@ -81,6 +81,24 @@ describeDb('Inventory against a real PostgreSQL', () => {
     expect((await items.list(user, filters)).items[0].quantity).toBe(10);
   });
 
+  it('reports exactly one creation when the same first add runs five times together', async () => {
+    const user = randomUUID();
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        items.add(user, {
+          cardId: 'sv1-1',
+          finish: 'normal',
+          quantity: 1,
+          scanned: false,
+        }),
+      ),
+    );
+
+    expect(results.filter((result) => result.created)).toHaveLength(1);
+    expect(Math.max(...results.map((r) => r.item.quantity))).toBe(5);
+  });
+
   it('applies the catalog rules: unknown card, retired card, missing finish', async () => {
     const user = randomUUID();
 

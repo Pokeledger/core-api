@@ -165,23 +165,36 @@ describe('ItemsService.add', () => {
     expect(result.item.card).toMatchObject({ id: CARD.id, name: 'Eevee' });
   });
 
-  it('answers created for a new possession and not created for a cumulation', async () => {
+  it('answers created when the row holds exactly the quantity asked, and not created for a cumulation', async () => {
     const { prisma, service } = setup();
     const input = {
       cardId: CARD.id,
       finish: 'holo' as const,
-      quantity: 1,
+      quantity: 2,
       scanned: false,
     };
 
-    prisma.item.findUnique.mockResolvedValueOnce(null);
+    prisma.item.upsert.mockResolvedValueOnce(row({ quantity: 2 }));
     await expect(service.add(USER_A, input)).resolves.toMatchObject({
       created: true,
     });
-    prisma.item.findUnique.mockResolvedValueOnce({ id: 1 });
+    prisma.item.upsert.mockResolvedValueOnce(row({ quantity: 5 }));
     await expect(service.add(USER_A, input)).resolves.toMatchObject({
       created: false,
     });
+  });
+
+  it('does not read the row before the upsert, so two first adds cannot both look new', async () => {
+    const { prisma, service } = setup();
+
+    await service.add(USER_A, {
+      cardId: CARD.id,
+      finish: 'holo',
+      quantity: 1,
+      scanned: false,
+    });
+
+    expect(prisma.item.findUnique).not.toHaveBeenCalled();
   });
 
   it('answers 409 QUANTITY_OVERFLOW when the total exceeds a 32 bit integer', async () => {
@@ -203,6 +216,49 @@ describe('ItemsService.add', () => {
 
     expect(failure).toBeInstanceOf(ConflictException);
     expect(failure.getResponse()).toMatchObject({ code: 'QUANTITY_OVERFLOW' });
+  });
+
+  it('recognises the driver SQLSTATE 22003 even without the Prisma code', async () => {
+    const { prisma, service } = setup();
+    prisma.item.upsert.mockRejectedValue({
+      meta: { driverAdapterError: { cause: { originalCode: '22003' } } },
+    });
+
+    const failure = await service
+      .add(USER_A, {
+        cardId: CARD.id,
+        finish: 'holo',
+        quantity: 1,
+        scanned: false,
+      })
+      .catch((error) => error);
+
+    expect(failure).toBeInstanceOf(ConflictException);
+  });
+
+  it.each([
+    [
+      'a message that only says out of range',
+      new Error('array index out of range'),
+    ],
+    ['a message that mentions 22003', new Error('see ticket 22003')],
+    ['another Prisma code', Object.assign(new Error('x'), { code: 'P2002' })],
+    [
+      'another SQLSTATE',
+      { meta: { driverAdapterError: { cause: { originalCode: '23505' } } } },
+    ],
+  ])('does not turn %s into QUANTITY_OVERFLOW', async (_label, error) => {
+    const { prisma, service } = setup();
+    prisma.item.upsert.mockRejectedValue(error);
+
+    await expect(
+      service.add(USER_A, {
+        cardId: CARD.id,
+        finish: 'holo',
+        quantity: 1,
+        scanned: false,
+      }),
+    ).rejects.toBe(error);
   });
 
   it('lets any other database failure through', async () => {
