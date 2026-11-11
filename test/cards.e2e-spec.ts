@@ -60,6 +60,45 @@ describe('Cards routes (e2e)', () => {
     findUnique.mockReset().mockResolvedValue(card);
   });
 
+  it.each(['/catalog/cards', '/catalog/cards/swsh3-136'])(
+    'serves %s, the official path, like the legacy /cards alias',
+    async (path) => {
+      await request(app.getHttpServer()).get(path).set(asA).expect(200);
+      await request(app.getHttpServer()).get(path).expect(401);
+      await request(app.getHttpServer())
+        .get(`${path.replace('/catalog', '')}`)
+        .set(asA)
+        .expect(200);
+    },
+  );
+
+  it('applies the same filters on /catalog/cards', async () => {
+    await request(app.getHttpServer())
+      .get('/catalog/cards')
+      .set(asA)
+      .query({ name: 'pika', pokedex: '25' })
+      .expect(200);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          { OR: visibility(MOCK_USER_A_ID) },
+          {
+            name: { contains: 'pika', mode: 'insensitive' },
+            pokedexNumbers: { has: 25 },
+          },
+        ],
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      skip: 0,
+      take: 20,
+    });
+    await request(app.getHttpServer())
+      .get('/catalog/cards?name=')
+      .set(asA)
+      .expect(400);
+  });
+
   it.each(['/cards', '/cards/swsh3-136'])(
     'requires a valid session for %s before querying',
     async (path) => {

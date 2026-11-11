@@ -229,22 +229,24 @@ Les paramètres `id`, `binderId` et `itemId` doivent être des entiers. Le filtr
 cherche dans le nom de la carte du catalogue. La recherche de nom est partielle
 et insensible à la casse.
 
-Les routes `GET /cards` et `GET /cards/:id` exigent une session valide.
+Les routes `GET /catalog/cards` et `GET /catalog/cards/:id` exigent une session valide.
+`GET /cards` et `GET /cards/:id` restent des alias temporaires (Android les appelle encore) : à retirer
+quand l'application utilisera `catalog/cards`.
 Elles donnent accès aux cartes officielles et aux cartes locales appartenant
 à l'utilisateur. Une carte absente ou appartenant à un autre compte donne
 `404`. La liste contient uniquement les identifiants, triés par `id` ;
 le détail contient toutes les colonnes de la carte :
 
 ```sh
-curl 'http://localhost:3000/cards' -H "Authorization: Bearer $TOKEN"
-curl 'http://localhost:3000/cards?page=2&pageSize=50' -H "Authorization: Bearer $TOKEN"
-curl 'http://localhost:3000/cards/swsh3-136' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalog/cards' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalog/cards?page=2&pageSize=50' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalog/cards/swsh3-136' -H "Authorization: Bearer $TOKEN"
 ```
 
 La liste utilise `page` (entier à partir de 1, défaut 1) et `pageSize` (entier
 de 1 à 100, défaut 20). Les pages au-delà des résultats retournent `[]`.
 
-Les critères de carte sont **les mêmes** que ceux de `GET /collection/items`
+Les critères de carte de `GET /catalog/cards` sont **les mêmes** que ceux de `GET /collection/items`
 (code commun : `src/cards/card-criteria.ts`) : `name` (contient, sans casse),
 `setId`, `rarity`, `supertype` et `number` (numéro de collection) en
 correspondance exacte sans casse, `pokedex` (numéro national, entier ≥ 1) et

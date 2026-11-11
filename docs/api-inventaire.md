@@ -127,7 +127,7 @@ Filtres, tous facultatifs et combinables :
 | `pageSize` | 1 à 100 (défaut 20) |
 
 Un paramètre inconnu ou invalide donne `400`. Les critères de carte (`name`, `setId`, `supertype`,
-`rarity`, `number`, `pokedex`, `secret`) et la pagination sont **partagés avec `GET /cards`**
+`rarity`, `number`, `pokedex`, `secret`) et la pagination sont **partagés avec `GET /catalog/cards`**
 (`src/cards/card-criteria.ts`) : même lecture, mêmes messages d'erreur, même condition en base. Les `%`,
 `_` et `\` saisis sont des caractères ordinaires, pas des jokers : `name=%` ne trouve aucune carte.
 
