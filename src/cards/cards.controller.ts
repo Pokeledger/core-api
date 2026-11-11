@@ -8,9 +8,8 @@ import { CardFiltersPipe } from './card-filters.pipe';
 import { CardsService } from './cards.service';
 import type { CardFilters } from './cards.service';
 
-// `catalog/cards` est le chemin officiel (comme `catalog/verify`). `cards` reste
-// un alias le temps qu'Android change de chemin : a retirer ensuite.
-@Controller(['catalog/cards', 'cards'])
+// `catalog/cards` : meme famille de chemins que `catalog/verify` et `catalog/match`.
+@Controller('catalog/cards')
 @UseGuards(SessionGuard)
 export class CardsController {
   constructor(private readonly cardsService: CardsService) {}

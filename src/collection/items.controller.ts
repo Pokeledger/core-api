@@ -8,8 +8,10 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   CurrentSession,
   SessionGuard,
@@ -35,12 +37,19 @@ import { ItemsService } from './items.service';
 export class ItemsController {
   constructor(private readonly itemsService: ItemsService) {}
 
+  // 201 pour une nouvelle possession, 200 pour un cumul : meme corps (contrat Android).
   @Post()
-  add(
+  async add(
     @CurrentSession() session: AuthenticatedSession,
     @Body(CreateItemPipe) input: CreateItemInput,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.itemsService.add(session.userId, input);
+    const { item, created } = await this.itemsService.add(
+      session.userId,
+      input,
+    );
+    response.status(created ? 201 : 200);
+    return item;
   }
 
   // Carte hors catalogue (RM-CAT-12) : creee seulement si catalog-sync confirme

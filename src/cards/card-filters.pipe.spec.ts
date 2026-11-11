@@ -16,7 +16,7 @@ describe('CardFiltersPipe', () => {
         rarity: 'rare',
         supertype: 'pokemon',
         number: '136',
-        pokedex: '133',
+        nationalPokedexNumber: '133',
         secret: 'true',
         type: 'fire',
         page: '2',
@@ -28,7 +28,7 @@ describe('CardFiltersPipe', () => {
       rarity: 'rare',
       supertype: 'pokemon',
       number: '136',
-      pokedex: 133,
+      nationalPokedexNumber: 133,
       secret: true,
       type: 'fire',
       page: 2,
@@ -90,10 +90,11 @@ describe('CardFiltersPipe', () => {
     },
   );
 
-  it.each([{ pokedex: '0' }, { pokedex: 'abc' }, { secret: 'maybe' }])(
-    'rejects the invalid criterion %j',
-    (query) => {
-      expect(() => pipe.transform(query)).toThrow(BadRequestException);
-    },
-  );
+  it.each([
+    { nationalPokedexNumber: '0' },
+    { nationalPokedexNumber: 'abc' },
+    { secret: 'maybe' },
+  ])('rejects the invalid criterion %j', (query) => {
+    expect(() => pipe.transform(query)).toThrow(BadRequestException);
+  });
 });

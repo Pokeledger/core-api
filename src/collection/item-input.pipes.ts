@@ -1,9 +1,11 @@
 import { Injectable, type PipeTransform } from '@nestjs/common';
+import { MAX_INT4, validationFailed } from '../common/api-errors';
 import {
   badRequest,
   integerOf,
   oneOf,
   rejectUnknownQuery,
+  textOf,
 } from '../common/query-params';
 import {
   CARD_CRITERIA_NAMES,
@@ -37,19 +39,27 @@ export interface CreateLocalCardInput {
   scanned: boolean;
 }
 
-export const SORTS = ['set', 'name', 'quantity'] as const;
-export const ORDERS = ['asc', 'desc'] as const;
+// Ordres du contrat Android (docs/api/inventory.md) ; le sens est fixe pour chaque valeur :
+// `rarity` = les plus rares d'abord, `quantity` = le plus d'exemplaires d'abord.
+export const SORTS = [
+  'name',
+  'set',
+  'rarity',
+  'quantity',
+  'quantity_asc',
+] as const;
 export type ItemSort = (typeof SORTS)[number];
-export type ItemOrder = (typeof ORDERS)[number];
+export const DEFAULT_SORT: ItemSort = 'name';
 
 // Les criteres de carte et la pagination sont communs avec `GET /cards`
 // (src/cards/card-criteria.ts) ; le reste ne concerne que les possessions.
 export interface ItemFilters extends CardCriteria, Pagination {
+  cardId?: string;
   finish?: FinishName;
+  quantity?: number;
   minQuantity?: number;
   doublesOnly?: boolean;
   sort: ItemSort;
-  order: ItemOrder;
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -71,16 +81,34 @@ function rejectUnknown(
   }
 }
 
+// Une erreur par champ (`errors`) : l'application lit `field` et `code`.
 function quantityOf(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
-    throw badRequest('quantity must be an integer greater than or equal to 1');
+  const fail = (code: string, message: string) =>
+    validationFailed(message, [{ field: 'quantity', code }]);
+  if (value === undefined || value === null) {
+    throw fail('REQUIRED', 'quantity is required');
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw fail('NOT_INTEGER', 'quantity must be an integer');
+  }
+  if (value < 1) {
+    throw fail(
+      'NOT_POSITIVE',
+      'quantity must be an integer greater than or equal to 1',
+    );
+  }
+  if (value > MAX_INT4) {
+    throw fail('TOO_LARGE', `quantity must be at most ${MAX_INT4}`);
   }
   return value;
 }
 
 function finishOf(value: unknown): FinishName {
-  if (!isFinish(value))
-    throw badRequest(`finish must be one of: ${FINISHES.join(', ')}`);
+  if (!isFinish(value)) {
+    throw validationFailed(`finish must be one of: ${FINISHES.join(', ')}`, [
+      { field: 'finish', code: 'INVALID' },
+    ]);
+  }
   return value;
 }
 
@@ -95,8 +123,15 @@ export class CreateItemPipe implements PipeTransform<unknown, CreateItemInput> {
   transform(value: unknown): CreateItemInput {
     const body = asObject(value);
     rejectUnknown(body, ['cardId', 'finish', 'quantity', 'scanned']);
+    if (body.cardId === undefined || body.cardId === null) {
+      throw validationFailed('cardId is required', [
+        { field: 'cardId', code: 'REQUIRED' },
+      ]);
+    }
     if (typeof body.cardId !== 'string' || !body.cardId.trim()) {
-      throw badRequest('cardId must be a non-empty string');
+      throw validationFailed('cardId must be a non-empty string', [
+        { field: 'cardId', code: 'INVALID' },
+      ]);
     }
     return {
       cardId: body.cardId.trim(),
@@ -178,11 +213,12 @@ export class UpdateItemPipe implements PipeTransform<unknown, UpdateItemInput> {
 const FILTER_NAMES = [
   ...CARD_CRITERIA_NAMES,
   ...PAGINATION_NAMES,
+  'cardId',
   'finish',
+  'quantity',
   'minQuantity',
   'doublesOnly',
   'sort',
-  'order',
 ] as const;
 
 @Injectable()
@@ -197,11 +233,23 @@ export class ItemFiltersPipe implements PipeTransform<
     return {
       ...readCardCriteria(query),
       ...readPagination(query),
+      ...(has('cardId') ? { cardId: textOf(query.cardId, 'cardId') } : {}),
       ...(has('finish')
         ? { finish: oneOf(query.finish, 'finish', FINISHES) }
         : {}),
+      // Quantite d'UNE possession (une carte, une finition), jamais le total de la carte.
+      ...(has('quantity')
+        ? { quantity: integerOf(query.quantity, 'quantity', 1, MAX_INT4) }
+        : {}),
       ...(has('minQuantity')
-        ? { minQuantity: integerOf(query.minQuantity, 'minQuantity', 1) }
+        ? {
+            minQuantity: integerOf(
+              query.minQuantity,
+              'minQuantity',
+              1,
+              MAX_INT4,
+            ),
+          }
         : {}),
       ...(has('doublesOnly')
         ? {
@@ -210,8 +258,7 @@ export class ItemFiltersPipe implements PipeTransform<
               'true',
           }
         : {}),
-      sort: has('sort') ? oneOf(query.sort, 'sort', SORTS) : 'set',
-      order: has('order') ? oneOf(query.order, 'order', ORDERS) : 'asc',
+      sort: has('sort') ? oneOf(query.sort, 'sort', SORTS) : DEFAULT_SORT,
     };
   }
 }

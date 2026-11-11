@@ -23,7 +23,6 @@ import { PrismaService } from '../src/prisma/prisma.service';
 const describeDb = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 const filters: ItemFilters = {
   sort: 'set',
-  order: 'asc',
   page: 1,
   pageSize: 20,
 };
@@ -55,7 +54,10 @@ describeDb('Inventory against a real PostgreSQL', () => {
     cardId: string,
     finish: 'normal' | 'holo' | 'reverse',
     quantity = 1,
-  ) => items.add(user, { cardId, finish, quantity, scanned: false });
+  ) =>
+    items
+      .add(user, { cardId, finish, quantity, scanned: false })
+      .then((result) => result.item);
 
   it('accumulates additions in one row and counts doubles per finish (S1, S3)', async () => {
     const user = randomUUID();
@@ -64,8 +66,8 @@ describeDb('Inventory against a real PostgreSQL', () => {
     const holo = await add(user, 'swsh3-136', 'holo', 3);
     const normal = await add(user, 'swsh3-136', 'normal', 1);
 
-    expect(holo).toMatchObject({ quantity: 5, doubles: 4 });
-    expect(normal).toMatchObject({ quantity: 1, doubles: 0 });
+    expect(holo).toMatchObject({ quantity: 5, duplicates: 4 });
+    expect(normal).toMatchObject({ quantity: 1, duplicates: 0 });
     expect((await items.list(user, filters)).total).toBe(2);
   });
 
@@ -76,7 +78,25 @@ describeDb('Inventory against a real PostgreSQL', () => {
       Array.from({ length: 10 }, () => add(user, 'sv1-1', 'normal')),
     );
 
-    expect((await items.list(user, filters)).data[0].quantity).toBe(10);
+    expect((await items.list(user, filters)).items[0].quantity).toBe(10);
+  });
+
+  it('reports exactly one creation when the same first add runs five times together', async () => {
+    const user = randomUUID();
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        items.add(user, {
+          cardId: 'sv1-1',
+          finish: 'normal',
+          quantity: 1,
+          scanned: false,
+        }),
+      ),
+    );
+
+    expect(results.filter((result) => result.created)).toHaveLength(1);
+    expect(Math.max(...results.map((r) => r.item.quantity))).toBe(5);
   });
 
   it('applies the catalog rules: unknown card, retired card, missing finish', async () => {
@@ -106,11 +126,14 @@ describeDb('Inventory against a real PostgreSQL', () => {
     await add(user, 'sv1-170', 'reverse', 1);
 
     const names = async (extra: Partial<ItemFilters>) =>
-      (await items.list(user, { ...filters, ...extra })).data.map(
-        (i) => i.cardId,
+      (await items.list(user, { ...filters, ...extra })).items.map(
+        (i) => i.card.id,
       );
 
-    expect(await names({ pokedex: 133 })).toEqual(['swsh3-136', 'swsh3-201']);
+    expect(await names({ nationalPokedexNumber: 133 })).toEqual([
+      'swsh3-136',
+      'swsh3-201',
+    ]);
     expect(await names({ number: '136' })).toEqual(['swsh3-136']);
     expect(await names({ secret: true })).toEqual(['swsh3-201']);
     expect(await names({ supertype: 'energy' })).toEqual(['sv1-190']);
@@ -134,13 +157,13 @@ describeDb('Inventory against a real PostgreSQL', () => {
     const mine = await add(owner, 'sv1-1', 'normal', 2);
 
     expect((await items.list(other, filters)).total).toBe(0);
-    await expect(items.remove(other, mine.id)).rejects.toBeInstanceOf(
+    await expect(items.remove(other, Number(mine.id))).rejects.toBeInstanceOf(
       NotFoundException,
     );
     await expect(
-      items.update(other, mine.id, { quantity: 9 }),
+      items.update(other, Number(mine.id), { quantity: 9 }),
     ).rejects.toBeInstanceOf(NotFoundException);
-    expect((await items.list(owner, filters)).data[0].quantity).toBe(2);
+    expect((await items.list(owner, filters)).items[0].quantity).toBe(2);
 
     const local = await items.addLocal(owner, {
       name: `Carte ${owner}`,
@@ -151,7 +174,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
       scanned: false,
     });
 
-    await expect(add(other, local.cardId, 'normal')).rejects.toBeInstanceOf(
+    await expect(add(other, local.card.id, 'normal')).rejects.toBeInstanceOf(
       NotFoundException,
     );
   });
@@ -170,20 +193,23 @@ describeDb('Inventory against a real PostgreSQL', () => {
 
     expect(await cards.findById(owner, 'swsh3-136')).toMatchObject({
       id: 'swsh3-136',
-      ownerId: null,
+      isLocal: false,
     });
-    expect(await cards.findById(owner, local.cardId)).toMatchObject({
-      id: local.cardId,
-      ownerId: owner,
+    expect(await cards.findById(owner, local.card.id)).toMatchObject({
+      id: local.card.id,
+      isLocal: true,
+      setId: null,
       name: `Carte ${owner}`,
     });
-    await expect(cards.findById(other, local.cardId)).rejects.toBeInstanceOf(
+    await expect(cards.findById(other, local.card.id)).rejects.toBeInstanceOf(
       NotFoundException,
     );
-    expect(await cards.findAll(owner, { name: `Carte ${owner}` })).toEqual([
-      { id: local.cardId },
-    ]);
-    expect(await cards.findAll(other, { name: `Carte ${owner}` })).toEqual([]);
+    const own = await cards.findAll(owner, { name: `Carte ${owner}` });
+    expect(own.items.map((card) => card.id)).toEqual([local.card.id]);
+    expect(own.total).toBe(1);
+    expect(
+      (await cards.findAll(other, { name: `Carte ${owner}` })).items,
+    ).toEqual([]);
   });
 
   it('creates one local card per user, name and number, without a set (RM-CAT-12)', async () => {
@@ -200,7 +226,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
     const first = await items.addLocal(user, input);
     const second = await items.addLocal(user, { ...input, quantity: 2 });
     const stored = await prisma.card.findUnique({
-      where: { id: first.cardId },
+      where: { id: first.card.id },
     });
 
     expect(second.id).toBe(first.id);
@@ -229,23 +255,65 @@ describeDb('Inventory against a real PostgreSQL', () => {
 
     const cards = await prisma.card.count({ where: { ownerId: user } });
     expect(cards).toBe(1);
-    expect(new Set(results.map((r) => r.cardId)).size).toBe(1);
-    expect((await items.list(user, filters)).data[0].quantity).toBe(5);
+    expect(new Set(results.map((r) => r.card.id)).size).toBe(1);
+    expect((await items.list(user, filters)).items[0].quantity).toBe(5);
   });
 
-  it('refuses finish + quantity when the target exists and keeps every card', async () => {
+  it('replaces the quantity of the source then merges: 5 normal + 2 holo, holo with 3 -> 5 holo', async () => {
     const user = randomUUID();
     const normal = await add(user, 'swsh3-136', 'normal', 5);
     await add(user, 'swsh3-136', 'holo', 2);
 
-    await expect(
-      items.update(user, normal.id, { finish: 'holo', quantity: 3 }),
-    ).rejects.toThrow(/Change the finish alone/);
+    const merged = await items.update(user, Number(normal.id), {
+      finish: 'holo',
+      quantity: 3,
+    });
 
+    expect(merged).toMatchObject({ finish: 'holo', quantity: 5 });
     const list = await items.list(user, filters);
-    expect(list.data.map((i) => i.quantity).sort((a, b) => a - b)).toEqual([
-      2, 5,
+    expect(list.items.map((i) => i.quantity)).toEqual([5]);
+  });
+
+  it('answers 409 QUANTITY_OVERFLOW instead of a 500 when a total exceeds a 32 bit integer', async () => {
+    const user = randomUUID();
+    await add(user, 'swsh3-136', 'holo', 2147483647);
+
+    await expect(add(user, 'swsh3-136', 'holo', 1)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    const normal = await add(user, 'swsh3-136', 'normal', 1);
+    await expect(
+      items.update(user, Number(normal.id), { finish: 'holo' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    const stored = (await items.list(user, filters)).items;
+    expect(stored.find((i) => i.finish === 'holo')?.quantity).toBe(2147483647);
+    expect(stored.find((i) => i.finish === 'normal')?.quantity).toBe(1);
+  });
+
+  it('sorts by rarity and by the total of each card, keeping the finishes of a card together', async () => {
+    const user = randomUUID();
+    await add(user, 'swsh3-136', 'holo', 1);
+    await add(user, 'swsh3-136', 'normal', 6);
+    await add(user, 'sv1-1', 'normal', 3);
+    await add(user, 'sv1-190', 'normal', 2);
+
+    const order = async (sort: ItemFilters['sort']) =>
+      (await items.list(user, { ...filters, sort })).items.map(
+        (i) => `${i.card.id}:${i.finish}`,
+      );
+
+    expect(await order('quantity')).toEqual([
+      'swsh3-136:normal',
+      'swsh3-136:holo',
+      'sv1-1:normal',
+      'sv1-190:normal',
     ]);
+    expect((await order('quantity_asc'))[0]).toBe('sv1-190:normal');
+    const byRarity = await order('rarity');
+    expect(byRarity).toHaveLength(4);
+    expect(byRarity.slice(0, 2).sort()).toEqual(
+      expect.arrayContaining(['swsh3-136:holo', 'swsh3-136:normal']),
+    );
   });
 
   it('merges a finish change into the existing finish without losing quantity (S8)', async () => {
@@ -253,7 +321,9 @@ describeDb('Inventory against a real PostgreSQL', () => {
     const normal = await add(user, 'swsh3-136', 'normal', 1);
     await add(user, 'swsh3-136', 'holo', 5);
 
-    const merged = await items.update(user, normal.id, { finish: 'holo' });
+    const merged = await items.update(user, Number(normal.id), {
+      finish: 'holo',
+    });
 
     expect(merged).toMatchObject({ finish: 'holo', quantity: 6 });
     expect((await items.list(user, filters)).total).toBe(1);
@@ -266,16 +336,16 @@ describeDb('Inventory against a real PostgreSQL', () => {
     const a = await binders.create(user, { name: 'A', complete: false });
     const b = await binders.create(user, { name: 'B', complete: false });
 
-    await binders.linkItem(user, a.id, item.id);
-    await binders.linkItem(user, b.id, item.id);
-    await binders.linkItem(user, a.id, item.id);
-    await binders.linkItem(user, a.id, other.id);
+    await binders.linkItem(user, a.id, Number(item.id));
+    await binders.linkItem(user, b.id, Number(item.id));
+    await binders.linkItem(user, a.id, Number(item.id));
+    await binders.linkItem(user, a.id, Number(other.id));
 
     expect(
       (await binders.listItems(user, a.id)).map((l) => l.position),
     ).toEqual([0, 1]);
     expect(
-      (await items.list(user, { ...filters, name: 'eevee' })).data[0].quantity,
+      (await items.list(user, { ...filters, name: 'eevee' })).items[0].quantity,
     ).toBe(6);
 
     await binders.remove(user, b.id);
@@ -283,10 +353,10 @@ describeDb('Inventory against a real PostgreSQL', () => {
       1,
     );
 
-    await items.remove(user, item.id);
-    expect(await prisma.binderCard.count({ where: { itemId: item.id } })).toBe(
-      0,
-    );
+    await items.remove(user, Number(item.id));
+    expect(
+      await prisma.binderCard.count({ where: { itemId: Number(item.id) } }),
+    ).toBe(0);
     expect((await items.list(user, filters)).total).toBe(1);
   });
 
@@ -301,7 +371,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
     });
 
     await expect(
-      binders.linkItem(other, binder.id, item.id),
+      binders.linkItem(other, binder.id, Number(item.id)),
     ).rejects.toBeInstanceOf(NotFoundException);
     await expect(
       binders.listItems(other, ownerBinder.id),
