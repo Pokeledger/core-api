@@ -15,14 +15,14 @@ jetons, et avec Core pour les fonctionnalités métier. Les services partagent
 une base PostgreSQL, organisée par schémas, tandis que Core et le worker
 `catalog-sync` utilisent Redis et BullMQ pour la synchronisation du catalogue.
 
-| Composant | Responsabilité prévue |
-| --- | --- |
-| Auth | Comptes, connexion, renouvellement des jetons et schéma `auth` |
-| Core API | Catalogue, collection, objectifs, historique et import/export |
+| Composant             | Responsabilité prévue                                                                               |
+| --------------------- | --------------------------------------------------------------------------------------------------- |
+| Auth                  | Comptes, connexion, renouvellement des jetons et schéma `auth`                                      |
+| Core API              | Catalogue, collection, objectifs, historique et import/export                                       |
 | Worker `catalog-sync` | Seul service à parler à Cardex : synchronisation du catalogue en anglais et vérifications unitaires |
 
 Le worker `catalog-sync` n'est pas exposé publiquement en HTTP. Les travaux
-asynchrones (synchronisation) seront suivis par interrogation de leur statut (*polling*).
+asynchrones (synchronisation) seront suivis par interrogation de leur statut (_polling_).
 Core ne parle jamais à Cardex : il lit le catalogue dans la base locale.
 Redis n'est pas utilisé par Auth.
 
@@ -42,15 +42,44 @@ La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
 gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
-Le schéma Prisma de ce dépôt décrit les cartes du catalogue et les modèles
-`Item`, `Binder` et `BinderCard` du schéma `collection`. `collection.items` porte
-la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
-qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
-défaut, virtuel : il n'a aucune ligne dans `Binder`. Les autres champs
-indicatifs issus d'un exemple JSON restent ignorés par le client. Les migrations
-se lancent avec `npm run migrate:deploy` (ou l'image Docker cible `migrate`), avec la
+Le schéma Prisma de ce dépôt décrit les cartes du catalogue, les modèles
+`Item`, `Binder` et `BinderCard` du schéma `collection`, ainsi que les modèles
+`Objective` et `ObjectiveCard` du schéma `goals`. `collection.items` porte la
+quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
+qu'un lien vers une possession avec sa position. Les objectifs sont liés à un
+classeur facultatif, à une extension, et leurs cartes au catalogue.
+L'inventaire est le classeur par défaut, virtuel : il n'a aucune ligne dans
+`Binder`. Les autres champs indicatifs issus d'un exemple JSON restent ignorés
+par le client. Les migrations se lancent avec
+`npm run migrate:deploy` (ou l'image Docker cible `migrate`), avec la
 connexion `core_svc`, **après** les migrations du catalogue (repo catalog-sync). Ne lancez
 pas de `db push` ni d'introspection sur une base partagée.
+
+### Routes objectifs et wishlist
+
+Toutes les routes exigent une session authentifiée. L'utilisateur est déterminé
+par la session, jamais par un `userId` fourni dans le corps :
+
+| Méthode  | Route            | Corps                                                                                                                                           |
+| -------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/sets`          | —                                                                                                                                               |
+| `GET`    | `/goals`         | —                                                                                                                                               |
+| `GET`    | `/goals/missing` | —                                                                                                                                               |
+| `GET`    | `/goals/:id`     | —                                                                                                                                               |
+| `POST`   | `/goals`         | `{ "name": "...", "kind": "wishlist", "defaultPriority": "medium", "targets": [{ "cardId": "...", "targetQuantity": 1, "priority": "high" }] }` |
+| `PATCH`  | `/goals/:id`     | `{ "name": "...", "targets": [...] }`                                                                                                           |
+| `DELETE` | `/goals/:id`     | —                                                                                                                                               |
+
+La wishlist du frontend est un objectif de type `wishlist`; les autres types
+acceptés sont `set` et `custom`. Pour `kind: "set"`, `setId` est obligatoire et
+les cartes de base de l'extension sont ajoutées automatiquement. Les routes
+historiques `POST /wishlist` et `DELETE /wishlist/:id` restent disponibles pour
+compatibilité, mais ne sont pas utilisées par le contrat frontend.
+
+Les cartes ciblées et les objectifs ne sont visibles que par le propriétaire.
+`owned` et la progression sont recalculés à partir de l'inventaire à chaque
+lecture. Les erreurs de validation retournent `errors` avec le champ et le code
+attendus par l'application.
 
 ## Démarrage local
 
@@ -70,10 +99,10 @@ cp .env.example .env
 
 Modifiez `.env` avec les paramètres de votre base :
 
-| Variable | Description |
-| --- | --- |
+| Variable       | Description                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------- |
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
-| `PORT` | Port HTTP ; `3000` par défaut |
+| `PORT`         | Port HTTP ; `3000` par défaut                                                                 |
 
 Le port PostgreSQL est configuré dans `DATABASE_URL`. Les routes du catalogue
 supposent que les migrations de catalog-sync ont créé la table `catalog.cards`.
@@ -158,24 +187,24 @@ existante.
 
 ## Routes disponibles
 
-| Méthode et route | Réponse | Portée |
-| --- | --- | --- |
-| `GET /` | `Hello World!` | Route initiale du squelette |
-| `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
-| `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
-| `POST /collection/items/local` | Crée une carte locale (hors catalogue) et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) ; refusée si catalog-sync la trouve | Session |
-| `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
-| `PATCH /collection/items/:id` | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte | Session |
-| `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
-| `GET /binders?name=...` | Liste les classeurs de l'utilisateur | Session |
-| `POST /binders` | Crée un classeur (`name`, `complete`) | Session |
-| `GET /binders/:binderId` | Détail d'un classeur | Session |
-| `PUT /binders/:binderId` | Modifie un classeur | Session |
-| `DELETE /binders/:binderId` | Supprime le classeur et ses liens, jamais les possessions | Session |
-| `GET /binders/:binderId/items` | Possessions du classeur, dans l'ordre manuel | Session |
-| `POST /binders/:binderId/items` | Lie une possession (`itemId`) à la fin du classeur, sans doublon | Session |
-| `PUT /binders/:binderId/items/:itemId` | Change la position (`position`) | Session |
-| `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
+| Méthode et route                          | Réponse                                                                                                                                                    | Portée                                                              |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `GET /`                                   | `Hello World!`                                                                                                                                             | Route initiale du squelette                                         |
+| `GET /health/live`                        | `{"status":"ok"}`                                                                                                                                          | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
+| `POST /collection/items`                  | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session                                                             |
+| `POST /collection/items/local`            | Crée une carte locale (hors catalogue) et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) ; refusée si catalog-sync la trouve    | Session                                                             |
+| `GET /collection/items`                   | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition)                                                                     | Session                                                             |
+| `PATCH /collection/items/:id`             | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte                                                                   | Session                                                             |
+| `DELETE /collection/items/:id`            | Retire la possession et ses liens aux classeurs                                                                                                            | Session                                                             |
+| `GET /binders?name=...`                   | Liste les classeurs de l'utilisateur                                                                                                                       | Session                                                             |
+| `POST /binders`                           | Crée un classeur (`name`, `complete`)                                                                                                                      | Session                                                             |
+| `GET /binders/:binderId`                  | Détail d'un classeur                                                                                                                                       | Session                                                             |
+| `PUT /binders/:binderId`                  | Modifie un classeur                                                                                                                                        | Session                                                             |
+| `DELETE /binders/:binderId`               | Supprime le classeur et ses liens, jamais les possessions                                                                                                  | Session                                                             |
+| `GET /binders/:binderId/items`            | Possessions du classeur, dans l'ordre manuel                                                                                                               | Session                                                             |
+| `POST /binders/:binderId/items`           | Lie une possession (`itemId`) à la fin du classeur, sans doublon                                                                                           | Session                                                             |
+| `PUT /binders/:binderId/items/:itemId`    | Change la position (`position`)                                                                                                                            | Session                                                             |
+| `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité                                                                                                                 | Session                                                             |
 
 Ces routes exigent `Authorization: Bearer <jeton>`. Sans jeton valide, la réponse
 est `401 UNAUTHORIZED`. L'identifiant de l'utilisateur vient toujours de la session

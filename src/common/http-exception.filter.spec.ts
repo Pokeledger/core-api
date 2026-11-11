@@ -78,6 +78,21 @@ describe('ApiExceptionFilter', () => {
     });
   });
 
+  it('preserves structured validation field errors for goal requests', () => {
+    const exception = new BadRequestException({
+      code: 'VALIDATION_FAILED',
+      message: 'Validation failed',
+      errors: [{ field: 'targets[0].priority', code: 'INVALID' }],
+    });
+
+    expect(run(exception).body).toEqual({
+      statusCode: 400,
+      code: 'VALIDATION_FAILED',
+      message: 'Validation failed',
+      errors: [{ field: 'targets[0].priority', code: 'INVALID' }],
+    });
+  });
+
   it('joins a list of messages into one sentence', () => {
     const exception = new BadRequestException({
       message: ['a is wrong', 'b is wrong'],

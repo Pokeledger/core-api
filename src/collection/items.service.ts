@@ -73,15 +73,103 @@ export class ItemsService {
     private readonly verifier: CatalogVerifier,
   ) {}
 
-  // RM-INV-06 : cumul atomique ; RM-CAT-14 : carte inconnue -> verification.
-  async add(userId: string, input: CreateItemInput) {
-    await this.ensureCardUsable(userId, input.cardId, input.finish);
-    const row = await withSerializableRetry(
-      () => this.upsertItem(this.prisma, userId, input),
-      { retryUniqueConflict: true },
-    );
-    return toView(row);
+
+private async updateObjectiveCompletion(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  objectiveIds?: number[],
+) {
+  const objectives = await tx.objective.findMany({
+    where: {
+      userId,
+      ...(objectiveIds
+        ? { id: { in: objectiveIds } }
+        : {}),
+    },
+    include: {
+      cards: true,
+    },
+  });
+
+  for (const objective of objectives) {
+    const total = objective.cards.length;
+
+    const obtained = objective.cards.filter(
+      (card) => card.obtained,
+    ).length;
+
+    const percentCompletion =
+      total === 0
+        ? 0
+        : Math.round((obtained / total) * 100);
+
+    await tx.objective.update({
+      where: { id: objective.id },
+      data: { percentCompletion },
+    });
   }
+}
+
+
+  // RM-INV-06 : cumul atomique ; RM-CAT-14 : carte inconnue -> verification.
+  
+async add(userId: string, input: CreateItemInput) {
+  await this.ensureCardUsable(
+    userId,
+    input.cardId,
+    input.finish,
+  );
+
+  const row = await withSerializableRetry(
+    () =>
+      this.prisma.$transaction(
+        async (tx) => {
+          // Ajouter la carte à la collection.
+          const item = await this.upsertItem(
+            tx,
+            userId,
+            input,
+          );
+
+          // Retirer la carte du wishlist.
+          await tx.wishlist.deleteMany({
+            where: {
+              userId,
+              cardId: input.cardId,
+            },
+          });
+
+          // Marquer la carte comme obtenue dans tous les Objectives.
+          await tx.objectiveCard.updateMany({
+            where: {
+              cardId: input.cardId,
+              objective: {
+                userId,
+              },
+            },
+            data: {
+              obtained: true,
+            },
+          });
+
+          // Recalculer les pourcentages des Objectives.
+          await this.updateObjectiveCompletion(
+            tx,
+            userId,
+          );
+
+          return item;
+        },
+        {
+          isolationLevel: 'Serializable',
+        },
+      ),
+    { retryUniqueConflict: true },
+  );
+
+  return toView(row);
+}
+
 
   // RM-CAT-12 : carte locale, hors API. Elle appartient au compte, n'a ni
   // identifiant fournisseur ni set officiel, et n'est creee que si catalog-sync
@@ -89,14 +177,49 @@ export class ItemsService {
   // cette verification : la carte creee n'est dans aucun set officiel.
   async addLocal(userId: string, input: CreateLocalCardInput) {
     const existing = await this.findOwnLocalCard(this.prisma, userId, input);
-    if (existing) {
-      const row = await withSerializableRetry(
-        () =>
-          this.upsertItem(this.prisma, userId, this.asItem(existing.id, input)),
-        { retryUniqueConflict: true },
-      );
-      return toView(row);
-    }
+    
+if (existing) {
+  const row = await withSerializableRetry(
+    () =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const item = await this.upsertItem(
+            tx,
+            userId,
+            this.asItem(existing.id, input),
+          );
+
+          await tx.wishlist.deleteMany({
+            where: {
+              userId,
+              cardId: existing.id,
+            },
+          });
+
+          await tx.objectiveCard.updateMany({
+            where: {
+              cardId: existing.id,
+              objective: { userId },
+            },
+            data: {
+              obtained: true,
+            },
+          });
+
+          await this.updateObjectiveCompletion(tx, userId);
+
+          return item;
+        },
+        {
+          isolationLevel: 'Serializable',
+        },
+      ),
+    { retryUniqueConflict: true },
+  );
+
+  return toView(row);
+}
+
     // La verification (reseau, 3 s au plus) reste hors transaction.
     await this.assertAbsentFromCatalog(input);
     // Le controle est refait dans la transaction serialisable : deux demandes
@@ -117,7 +240,27 @@ export class ItemsService {
               },
             });
           }
-          return this.upsertItem(tx, userId, this.asItem(cardId, input));
+          const item = await this.upsertItem(
+  tx,
+  userId,
+  this.asItem(cardId, input),
+);
+
+await tx.wishlist.deleteMany({
+  where: { userId, cardId },
+});
+
+await tx.objectiveCard.updateMany({
+  where: {
+    cardId,
+    objective: { userId },
+  },
+  data: { obtained: true },
+});
+
+await this.updateObjectiveCompletion(tx, userId);
+
+return item;
         },
         { isolationLevel: 'Serializable' },
       ),

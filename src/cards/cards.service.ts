@@ -20,6 +20,21 @@ export interface CardFilters {
 export class CardsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async findSets() {
+    const sets = await this.prisma.catalogSet.findMany({
+      select: { id: true, name: true, total: true },
+      orderBy: { name: 'asc' },
+    });
+    return {
+      items: sets.map((set) => ({
+        id: set.id,
+        name: set.name,
+        printedTotal: set.total,
+        supported: true,
+      })),
+    };
+  }
+
   async findAll(
     userId: string,
     filters: CardFilters = {},

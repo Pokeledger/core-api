@@ -24,6 +24,7 @@ interface ErrorBody {
   statusCode: number;
   code: string;
   message: string;
+  errors?: Array<{ field: string; code: string }>;
 }
 
 function messageOf(payload: unknown, fallback: string): string {
@@ -39,6 +40,19 @@ function messageOf(payload: unknown, fallback: string): string {
 function bodyOf(exception: HttpException): ErrorBody {
   const status = exception.getStatus();
   const payload = exception.getResponse();
+  const rawErrors =
+    payload && typeof payload === 'object'
+      ? (payload as { errors?: unknown }).errors
+      : undefined;
+  const errors = Array.isArray(rawErrors)
+    ? rawErrors.filter(
+        (error): error is { field: string; code: string } =>
+          error !== null &&
+          typeof error === 'object' &&
+          typeof (error as { field?: unknown }).field === 'string' &&
+          typeof (error as { code?: unknown }).code === 'string',
+      )
+    : undefined;
   const existingCode =
     payload && typeof payload === 'object'
       ? (payload as { code?: unknown }).code
@@ -50,6 +64,7 @@ function bodyOf(exception: HttpException): ErrorBody {
         ? existingCode
         : (CODES[status] ?? 'HTTP_ERROR'),
     message: messageOf(payload, exception.message),
+    ...(errors && errors.length > 0 ? { errors } : {}),
   };
 }
 

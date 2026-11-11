@@ -12,20 +12,44 @@ describe('CardsService', () => {
   let service: CardsService;
   const findMany = jest.fn();
   const findUnique = jest.fn();
+  const findSets = jest.fn();
 
   beforeEach(async () => {
     findMany.mockReset();
     findUnique.mockReset();
+    findSets.mockReset();
     const module = await Test.createTestingModule({
       providers: [
         CardsService,
         {
           provide: PrismaService,
-          useValue: { card: { findMany, findUnique } },
+          useValue: {
+            card: { findMany, findUnique },
+            catalogSet: { findMany: findSets },
+          },
         },
       ],
     }).compile();
     service = module.get(CardsService);
+  });
+
+  it('lists catalog sets in the shape used by the goals form', async () => {
+    findSets.mockResolvedValue([{ id: 'sv3pt5', name: '151', total: 165 }]);
+
+    await expect(service.findSets()).resolves.toEqual({
+      items: [
+        {
+          id: 'sv3pt5',
+          name: '151',
+          printedTotal: 165,
+          supported: true,
+        },
+      ],
+    });
+    expect(findSets).toHaveBeenCalledWith({
+      select: { id: true, name: true, total: true },
+      orderBy: { name: 'asc' },
+    });
   });
 
   it('fetches the first 20 cards ordered by ID by default', async () => {

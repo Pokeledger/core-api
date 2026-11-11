@@ -8,12 +8,12 @@ import { CardFiltersPipe } from './card-filters.pipe';
 import { CardsService } from './cards.service';
 import type { CardFilters } from './cards.service';
 
-@Controller('cards')
+@Controller()
 @UseGuards(SessionGuard)
 export class CardsController {
   constructor(private readonly cardsService: CardsService) {}
 
-  @Get()
+  @Get('cards')
   findAll(
     @CurrentSession() session: AuthenticatedSession,
     @Query(CardFiltersPipe) filters: CardFilters,
@@ -21,11 +21,16 @@ export class CardsController {
     return this.cardsService.findAll(session.userId, filters);
   }
 
-  @Get(':id')
+  @Get('cards/:id')
   findById(
     @CurrentSession() session: AuthenticatedSession,
     @Param('id') id: string,
   ) {
     return this.cardsService.findById(session.userId, id);
+  }
+
+  @Get('sets')
+  findSets() {
+    return this.cardsService.findSets();
   }
 }
