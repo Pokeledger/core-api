@@ -1,16 +1,33 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  CurrentSession,
+  SessionGuard,
+  type AuthenticatedSession,
+} from '../auth-guard';
 import { CardFiltersPipe } from './card-filters.pipe';
-import { CardsRouteEnabledGuard } from './cards-route-enabled.guard';
 import { CardsService } from './cards.service';
 import type { CardFilters } from './cards.service';
 
-@Controller('cards')
+// `catalog/cards` est le chemin officiel (comme `catalog/verify`). `cards` reste
+// un alias le temps qu'Android change de chemin : a retirer ensuite.
+@Controller(['catalog/cards', 'cards'])
+@UseGuards(SessionGuard)
 export class CardsController {
   constructor(private readonly cardsService: CardsService) {}
 
   @Get()
-  @UseGuards(CardsRouteEnabledGuard)
-  findAll(@Query(CardFiltersPipe) filters: CardFilters): Promise<unknown[]> {
-    return this.cardsService.findAll(filters);
+  findAll(
+    @CurrentSession() session: AuthenticatedSession,
+    @Query(CardFiltersPipe) filters: CardFilters,
+  ) {
+    return this.cardsService.findAll(session.userId, filters);
+  }
+
+  @Get(':id')
+  findById(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id') id: string,
+  ) {
+    return this.cardsService.findById(session.userId, id);
   }
 }

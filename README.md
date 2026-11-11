@@ -4,11 +4,9 @@ API métier de PokeLedger, une application Android de gestion de collections de
 cartes Pokémon. Ce dépôt contient le socle NestJS de l'API Core ; le service
 d'authentification et les workers sont des services distincts.
 
-> **État du projet : en développement.** Le contrat Core ↔ catalog-sync est
-> implémenté pour la vérification, le lancement/suivi de synchronisation et la
-> lecture des identifiants du catalogue. Les autres domaines métier et l'essai
-> intégré avec Auth, PostgreSQL, Redis et Cardex restent à valider; cette API
-> n'est pas prête à être exposée en production.
+> **État du projet : fondation en développement.** Les fonctionnalités
+> métier, la protection par session, Redis et les workers ne sont pas encore
+> implémentés. Cette API n'est pas prête à être exposée en production.
 
 ## Architecture cible
 
@@ -28,10 +26,10 @@ asynchrones (synchronisation) seront suivis par interrogation de leur statut (*p
 Core ne parle jamais à Cardex : il lit le catalogue dans la base locale.
 Redis n'est pas utilisé par Auth.
 
-Core ne modifie jamais le schéma `auth` et lit seulement `auth.sessions`. Les
-routes catalogue vérifient le token reçu dans cette table (hash SHA-256 du token)
-et utilisent son `user_id` comme identifiant utilisateur, sans clé étrangère SQL
-vers `auth.users`. Contrat : docs/03 §6 du repo d'infra.
+Core ne modifie jamais le schéma `auth` et lit seulement `auth.sessions`. Les futures routes métier
+vérifieront le token reçu dans cette table (hash du token) et utiliseront son `user_id` comme
+identifiant utilisateur, sans clé étrangère SQL vers `auth.users`. Contrat : docs/03 §6 du repo d'infra.
+Le guard reste à implémenter.
 
 Voir [l'architecture backend](docs/PokeLedger-Architecture-Backend.pdf) pour
 la description complète. Le [dossier de démarrage](docs/02%20-%20Dossier%20de%20d%C3%A9marrage%281%29.docx)
@@ -40,13 +38,19 @@ présente les livrables et contraintes du projet de cours.
 ## Base de données
 
 La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
-`collection`, `goals` et `history`. Core lit les tables catalogue partagées;
-le dépôt catalog-sync maintient leurs migrations, appliquées sous `core_svc`
-avant de lancer Core et son worker. Auth reste propriétaire de `auth`.
+`collection`, `goals` et `history`. Les modèles et migrations métier sont
+gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
+Core et les droits d'accès par service restent à définir.
 
-Le schéma Prisma de ce dépôt décrit le sous-ensemble des cartes utilisé par les
-filtres de lecture. Core n'applique pas les migrations catalogue et ne lance
-pas `db push` ou d'introspection sur la base partagée.
+Le schéma Prisma de ce dépôt décrit les cartes du catalogue et les modèles
+`Item`, `Binder` et `BinderCard` du schéma `collection`. `collection.items` porte
+la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
+qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
+défaut, virtuel : il n'a aucune ligne dans `Binder`. Les autres champs
+indicatifs issus d'un exemple JSON restent ignorés par le client. Les migrations
+se lancent avec `npm run migrate:deploy` (ou l'image Docker cible `migrate`), avec la
+connexion `core_svc`, **après** les migrations du catalogue (repo catalog-sync). Ne lancez
+pas de `db push` ni d'introspection sur une base partagée.
 
 ## Démarrage local
 
@@ -54,7 +58,8 @@ pas `db push` ou d'introspection sur la base partagée.
 
 - Node.js compatible avec les dépendances verrouillées : `^20.19`, `^22.12`
   ou `>=24`, ainsi que npm.
-- Une base PostgreSQL et une instance Redis provisionnées par Infra.
+- Une base PostgreSQL accessible et provisionnée séparément. Redis n'est pas
+  nécessaire pour le squelette actuel.
 
 ### Installation
 
@@ -69,12 +74,9 @@ Modifiez `.env` avec les paramètres de votre base :
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
 | `PORT` | Port HTTP ; `3000` par défaut |
-| `REDIS_URL` | Instance Redis partagée avec catalog-sync, par exemple `redis://localhost:6379` |
-| `CATALOG_SYNC_SCHEDULE_ENABLED` | Active le job `incremental` quotidien (défaut : `true`) |
 
 Le port PostgreSQL est configuré dans `DATABASE_URL`. Les routes du catalogue
-exigent une session valide dans `auth.sessions`, et les routes de synchronisation
-nécessitent également Redis ainsi qu'un worker catalog-sync en fonctionnement.
+supposent que les migrations de catalog-sync ont créé la table `catalog.cards`.
 
 Adaptez ou remplacez l'URL si votre `.env` existant pointe encore vers SQLite.
 N'utilisez pas d'identifiants de production en développement et ne commitez
@@ -91,8 +93,13 @@ garantit donc pas que la base est accessible.
 
 ## Docker
 
-Docker ne démarre que l'API : PostgreSQL doit déjà être accessible. Aucun
-schéma ni migration n'est appliqué automatiquement.
+L'image par défaut ne démarre que l'API : PostgreSQL doit déjà être accessible et aucune
+migration n'est appliquée au démarrage. Pour migrer, construire la cible `migrate`
+(`docker build --target migrate .`) et la lancer avec `DATABASE_URL` en `core_svc`, une
+fois, avant l'API. Elle crée d'abord le journal des migrations dans le schéma `collection`
+(`prisma/init-migration-journal.sql`) : sans lui, Prisma refuse de migrer (erreur P3005) car
+le schéma `catalog` contient déjà des tables d'un autre historique. Elle est sans effet si
+tout est déjà appliqué.
 
 ### Développement
 
@@ -155,33 +162,127 @@ existante.
 | --- | --- | --- |
 | `GET /` | `Hello World!` | Route initiale du squelette |
 | `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
-| `GET /cards` | Identifiants des cartes locales, filtres existants | Session Bearer requise |
-| `POST /catalog/verify` | `found`, `absent` ou `unavailable` | Session Bearer requise; publie `verify` sur Redis |
-| `POST /admin/catalog/sync` | `{ "runId": "…" }` | Session Bearer avec rôle `admin`; `mode`: `full` ou `incremental` |
-| `GET /admin/catalog/sync/:runId` | État, bilan, erreurs et point de reprise | Session Bearer avec rôle `admin` |
+| `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
+| `POST /collection/items/local` | Crée une carte locale (hors catalogue) et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) ; refusée si catalog-sync la trouve | Session |
+| `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
+| `PATCH /collection/items/:id` | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte | Session |
+| `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
+| `GET /binders?name=...` | Liste les classeurs de l'utilisateur | Session |
+| `POST /binders` | Crée un classeur (`name`, `complete`) | Session |
+| `GET /binders/:binderId` | Détail d'un classeur | Session |
+| `PUT /binders/:binderId` | Modifie un classeur | Session |
+| `DELETE /binders/:binderId` | Supprime le classeur et ses liens, jamais les possessions | Session |
+| `GET /binders/:binderId/items` | Possessions du classeur, dans l'ordre manuel | Session |
+| `POST /binders/:binderId/items` | Lie une possession (`itemId`) à la fin du classeur, sans doublon | Session |
+| `PUT /binders/:binderId/items/:itemId` | Change la position (`position`) | Session |
+| `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
 
-Les routes catalogue vérifient le token Bearer en calculant son SHA-256, puis
-en lisant uniquement `auth.sessions` (`user_id`, `role`, expiration). Core ne
-crée ni ne modifie les sessions. `/auth/*` reste la responsabilité du service
-Auth. Le déclenchement automatique incrémental est quotidien à 03:00 UTC et
-peut être désactivé avec `CATALOG_SYNC_SCHEDULE_ENABLED=false`.
+Ces routes exigent `Authorization: Bearer <jeton>`. Sans jeton valide, la réponse
+est `401 UNAUTHORIZED`. L'identifiant de l'utilisateur vient toujours de la session
+et jamais de l'adresse ni du corps de la requête ; la ressource d'un autre
+utilisateur répond `404`. En production (`NODE_ENV=production`), les sessions sont
+lues en lecture seule dans `auth.sessions` (`PgSessionLookup`) : la table doit
+exister, donc Auth (migration des sessions) doit avoir tourné avant. Hors production,
+un faux fournisseur (`MockSessionLookup`) reste utilisé : le jeton `mock-token-user-a`
+donne l'utilisateur A et `mock-token-user-b` l'utilisateur B. Le choix se fait dans
+`src/auth-guard/auth-guard.module.ts`.
+Par défaut, aucune route `/auth/*` n'est disponible.
 
-Pour lire le catalogue après une synchronisation, fournir le token de session :
+Finitions : `normal`, `holo` et `reverse` seulement. Quantité : entier supérieur
+ou égal à 1. Une finition dont la colonne `has_normal`, `has_holo` ou
+`has_reverse` vaut `false` est refusée (`400`) ; une valeur vide (inconnue)
+accepte les trois finitions. Une carte retirée du catalogue (`status = retired`)
+répond `409`. La carte locale d'un autre compte répond `404`.
+
+Une carte absente de la base locale déclenche une vérification auprès de
+catalog-sync par Redis (job `verify`, trois secondes au plus) : `absent` donne
+`404`, `unavailable` (panne, quota, délai dépassé) donne `503`. La file et les
+messages sont ceux du worker de catalog-sync. `REDIS_URL` est obligatoire en
+production ; hors production, sans `REDIS_URL`, une doublure répond toujours
+`absent` (`StubCatalogVerifier`) et un avertissement est journalisé.
+
+Carte locale (RM-CAT-12) : `POST /collection/items/local` demande à catalog-sync de
+chercher la carte par `setId`, `name` et `number`. Seul `absent` autorise la
+création : `found` répond `409` (utiliser l'identifiant de la carte), `unavailable`
+répond `503`. La carte créée appartient au compte, n'a ni identifiant fournisseur ni
+set officiel (`setId` ne sert qu'à la vérification) et ne compte jamais dans la
+complétion d'un set. Recréer la même carte (nom et numéro) réutilise la carte
+existante du compte.
+
+Filtres de `GET /collection/items`, tous combinables : `name`, `setId`,
+`supertype`, `rarity`, `number` (numéro de collection), `pokedex` (numéro national),
+`secret` (`true`/`false`), `finish`, `minQuantity`, `doublesOnly`. Tri : `sort`
+(`set`, `name`, `quantity`) et `order` (`asc`, `desc`). Le tri par défaut est le set
+puis le numéro de collection ; le numéro étant un texte, l'ordre est alphabétique
+(`1`, `170`, `2`). Pagination : `page` (1 par défaut) et `pageSize` (20 par défaut,
+100 au maximum). Une carte dont `is_secret` est vide n'est pas comptée comme secrète.
+
+Toutes les erreurs ont le même format que les autres services :
+`{ "statusCode": 404, "code": "NOT_FOUND", "message": "..." }`. Les codes sont
+`VALIDATION_FAILED` (400), `UNAUTHORIZED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404),
+`CONFLICT` (409), `SERVICE_UNAVAILABLE` (503) et `INTERNAL_ERROR` (500, sans détail).
+Le contrat complet, avec des exemples, est dans
+[docs/api-inventaire.md](docs/api-inventaire.md).
+
+Les paramètres `id`, `binderId` et `itemId` doivent être des entiers. Le filtre
+`name` de `GET /binders` cherche dans le nom du classeur ; dans l'inventaire il
+cherche dans le nom de la carte du catalogue. La recherche de nom est partielle
+et insensible à la casse.
+
+Les routes `GET /catalog/cards` et `GET /catalog/cards/:id` exigent une session valide.
+`GET /cards` et `GET /cards/:id` restent des alias temporaires (Android les appelle encore) : à retirer
+quand l'application utilisera `catalog/cards`.
+Elles donnent accès aux cartes officielles et aux cartes locales appartenant
+à l'utilisateur. Une carte absente ou appartenant à un autre compte donne
+`404`. La liste contient uniquement les identifiants, triés par `id` ;
+le détail contient toutes les colonnes de la carte :
 
 ```sh
-curl -H "Authorization: Bearer $TOKEN" 'http://localhost:3000/cards'
+curl 'http://localhost:3000/catalog/cards' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalog/cards?page=2&pageSize=50' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalog/cards/swsh3-136' -H "Authorization: Bearer $TOKEN"
 ```
 
-Les paramètres de requête `name`, `setId`, `rarity`, `supertype` et `type`
-filtrent par correspondance exacte, sans distinction de casse. Plusieurs
-filtres sont combinés avec « et » ; `type` correspond à un élément du tableau
-`types`. Les autres paramètres de requête sont refusés. Les requêtes filtrées
+La liste utilise `page` (entier à partir de 1, défaut 1) et `pageSize` (entier
+de 1 à 100, défaut 20). Les pages au-delà des résultats retournent `[]`.
+
+Les critères de carte de `GET /catalog/cards` sont **les mêmes** que ceux de `GET /collection/items`
+(code commun : `src/cards/card-criteria.ts`) : `name` (contient, sans casse),
+`setId`, `rarity`, `supertype` et `number` (numéro de collection) en
+correspondance exacte sans casse, `pokedex` (numéro national, entier ≥ 1) et
+`secret` (`true` ou `false` ; une valeur inconnue n'est pas « secrète »).
+S'ajoute `type`, propre au catalogue : un élément du tableau `types`, appliqué
+en mémoire après les autres filtres en base. Plusieurs filtres sont combinés
+avec « et ». Les `%`, `_` et `\` saisis sont des caractères ordinaires, pas des
+jokers. Un paramètre vide (`name=`) ou répété est refusé (`400`), comme les
+paramètres inconnus ; les filtres de possession (`finish`, `minQuantity`,
+`doublesOnly`) n'existent que pour l'inventaire. Les requêtes filtrées
 supposent que les colonnes correspondantes existent dans `catalog.cards`.
-Le filtre `type` est appliqué en mémoire après les autres filtres en base.
+
+Exemple de réponse pour la liste : `[{"id":"swsh3-136"}]`.
+Le détail retourne les champs `id`, `providerId`, `ownerId`, `setId`, `name`,
+`collectionNumber`, `pokedexNumbers`, `rarity`, `supertype`, `types`, `subtypes`,
+`evolvesFrom`, `imageSmall`, `imageLarge`, `isSecret`, `hasNormal`, `hasHolo`,
+`hasReverse`, `status` et `updatedAt`. Les données inconnues restent `null`.
+
+### Synchronisation du catalogue
+
+Core ne parle jamais directement à Cardex. Les routes suivantes publient des
+travaux dans Redis pour le worker `catalog-sync` et permettent de suivre le même
+`runId` dans `catalog.sync_runs` :
+
+| Méthode et route | Réponse | Portée |
+| --- | --- | --- |
+| `POST /catalog/verify` | `found`, `absent` ou `unavailable` | Session Bearer requise |
+| `POST /admin/catalog/sync` | `{ "runId": "..." }` | Session Bearer avec rôle `admin`; `mode`: `full` ou `incremental` |
+| `GET /admin/catalog/sync/:runId` | État, bilan, erreurs et point de reprise | Session Bearer avec rôle `admin` |
+
+Le déclenchement automatique lance une synchronisation `incremental` à 03:00 UTC
+chaque jour. Il est activé par défaut et peut être désactivé avec
+`CATALOG_SYNC_SCHEDULE_ENABLED=false`. Redis et le worker `catalog-sync` doivent
+être disponibles pour exécuter les travaux.
 
 Tous les services Core et catalog-sync doivent partager le même `REDIS_URL`.
-Core insère le journal `catalog.sync_runs` en état `queued` avant de publier le
-job; catalog-sync conserve le même `runId` pour la reprise et le bilan.
 
 ## Commandes de développement
 
@@ -190,20 +291,31 @@ npm run build                    # Générer le client Prisma et compiler
 npm run lint                     # Analyse statique
 npm test -- --runInBand          # Tests unitaires
 npm run test:e2e -- --runInBand  # Tests HTTP de bout en bout
+npm run test:db                  # Tests contre un vrai PostgreSQL (TEST_DATABASE_URL)
 npm run format                   # Formater les fichiers TypeScript
 ```
 
 `npm run build`, `npm test` et `npm run test:e2e` génèrent automatiquement le
-client Prisma dans `src/generated/prisma/`, un répertoire non versionné. Les tests
-unitaires mockent PostgreSQL et Redis; le parcours complet doit être validé avec
-la stack Infra et une session Auth réelle.
+client Prisma dans `src/generated/prisma/`, un répertoire non versionné. Ces
+tests simulent Prisma et ne nécessitent pas de serveur PostgreSQL.
+
+`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` contre un vrai
+PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.
+Il est ignoré tant que `TEST_DATABASE_URL` n'est pas défini. Préparer une base
+jetable dans cet ordre : (1) la migration `0_init_catalog` du dépôt catalog-sync,
+(2) `test/db/catalog-seed.sql`, (3) les `prisma/migrations/*/migration.sql` de ce
+dépôt. Les migrations du catalogue appartiennent à catalog-sync
+(`docs/migrations-catalogue.md` chez eux) et passent avant celles de Core.
+Le modèle `Card` de `prisma/schema.prisma` est une copie de celui de catalog-sync :
+`prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma`
+doit rendre une migration vide.
 
 ## Fonctionnalités prévues pour le MVP
 
 - Catalogue local synchronisé depuis Cardex (cartes anglaises) ; les identifiants
   de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
-  classeurs. Finitions prévues : `normal`, `holo` et `reverse`.
+  classeurs. Finitions : `normal`, `holo` et `reverse`.
 - Objectifs, progression, historique et statistiques.
 - Import/export (module de Core, requêtes synchrones) : prévisualisation de
   l'import, confirmation, puis application par fusion ; format de fichier à

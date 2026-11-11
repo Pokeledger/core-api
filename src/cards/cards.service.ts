@@ -5,12 +5,14 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  buildCardWhere,
+  DEFAULT_PAGE_SIZE,
+  type CardCriteria,
+  type Pagination,
+} from './card-criteria';
 
-export interface CardFilters {
-  name?: string;
-  setId?: string;
-  rarity?: string;
-  supertype?: string;
+export interface CardFilters extends CardCriteria, Partial<Pagination> {
   type?: string;
 }
 
@@ -18,23 +20,28 @@ export interface CardFilters {
 export class CardsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(filters: CardFilters = {}): Promise<{ id: string }[]> {
-    const where: Prisma.CardWhereInput = {};
-    for (const field of ['name', 'setId', 'rarity', 'supertype'] as const) {
-      const value = filters[field];
-      if (value !== undefined) {
-        where[field] = {
-          // Prisma uses ILIKE for case-insensitive equality on PostgreSQL.
-          equals: value.replace(/[\\%_]/g, '\\$&'),
-          mode: 'insensitive',
-        };
-      }
-    }
+  async findAll(
+    userId: string,
+    filters: CardFilters = {},
+  ): Promise<{ id: string }[]> {
+    const visible: Prisma.CardWhereInput = {
+      OR: [{ ownerId: null }, { ownerId: userId }],
+    };
+    const criteria = buildCardWhere(filters);
+    // `AND` : le critere `secret=false` utilise lui aussi un `OR`.
+    const where: Prisma.CardWhereInput =
+      Object.keys(criteria).length === 0
+        ? visible
+        : { AND: [visible, criteria] };
+    const pageSize = filters.pageSize ?? DEFAULT_PAGE_SIZE;
+    const skip = ((filters.page ?? 1) - 1) * pageSize;
     if (filters.type === undefined) {
       return this.prisma.card.findMany({
         where,
         select: { id: true },
         orderBy: { id: 'asc' },
+        skip,
+        take: pageSize,
       });
     }
 
@@ -48,17 +55,17 @@ export class CardsService {
       .filter((card) =>
         card.types.some((cardType) => cardType.toLowerCase() === type),
       )
+      .slice(skip, skip + pageSize)
       .map(({ id }) => ({ id }));
   }
 
-  async findById(id: string): Promise<{ id: string }> {
+  async findById(userId: string, id: string) {
     if (!id.trim() || id === '.' || id === '..') {
       throw new BadRequestException('Invalid card ID');
     }
 
     const card = await this.prisma.card.findUnique({
-      where: { id },
-      select: { id: true },
+      where: { id, OR: [{ ownerId: null }, { ownerId: userId }] },
     });
     if (!card) {
       throw new NotFoundException('Card not found');
