@@ -14,6 +14,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { BindersService } from '../src/binders/binders.service';
+import { CardsService } from '../src/cards/cards.service';
 import { StubCatalogVerifier } from '../src/collection/catalog-verifier';
 import type { ItemFilters } from '../src/collection/item-input.pipes';
 import { ItemsService } from '../src/collection/items.service';
@@ -31,6 +32,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
   let prisma: PrismaService;
   let items: ItemsService;
   let binders: BindersService;
+  let cards: CardsService;
 
   const originalDatabaseUrl = process.env.DATABASE_URL;
 
@@ -39,6 +41,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
     prisma = new PrismaService();
     items = new ItemsService(prisma, new StubCatalogVerifier());
     binders = new BindersService(prisma);
+    cards = new CardsService(prisma);
   });
 
   afterAll(async () => {
@@ -147,9 +150,40 @@ describeDb('Inventory against a real PostgreSQL', () => {
       quantity: 1,
       scanned: false,
     });
+
     await expect(add(other, local.cardId, 'normal')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('only exposes official and own local cards through the catalog', async () => {
+    const owner = randomUUID();
+    const other = randomUUID();
+    const local = await items.addLocal(owner, {
+      name: `Carte ${owner}`,
+      number: '7',
+      setId: 'swsh3',
+      finish: 'normal',
+      quantity: 1,
+      scanned: false,
+    });
+
+    expect(await cards.findById(owner, 'swsh3-136')).toMatchObject({
+      id: 'swsh3-136',
+      ownerId: null,
+    });
+    expect(await cards.findById(owner, local.cardId)).toMatchObject({
+      id: local.cardId,
+      ownerId: owner,
+      name: `Carte ${owner}`,
+    });
+    await expect(cards.findById(other, local.cardId)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(await cards.findAll(owner, { name: `Carte ${owner}` })).toEqual([
+      { id: local.cardId },
+    ]);
+    expect(await cards.findAll(other, { name: `Carte ${owner}` })).toEqual([]);
   });
 
   it('creates one local card per user, name and number, without a set (RM-CAT-12)', async () => {
