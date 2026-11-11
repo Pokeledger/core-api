@@ -4,9 +4,11 @@ API métier de PokeLedger, une application Android de gestion de collections de
 cartes Pokémon. Ce dépôt contient le socle NestJS de l'API Core ; le service
 d'authentification et les workers sont des services distincts.
 
-> **État du projet : fondation en développement.** Les fonctionnalités
-> métier, la protection par session, Redis et les workers ne sont pas encore
-> implémentés. Cette API n'est pas prête à être exposée en production.
+> **État du projet : en développement.** Le contrat Core ↔ catalog-sync est
+> implémenté pour la vérification, le lancement/suivi de synchronisation et la
+> lecture des identifiants du catalogue. Les autres domaines métier et l'essai
+> intégré avec Auth, PostgreSQL, Redis et Cardex restent à valider; cette API
+> n'est pas prête à être exposée en production.
 
 ## Architecture cible
 
@@ -26,10 +28,10 @@ asynchrones (synchronisation) seront suivis par interrogation de leur statut (*p
 Core ne parle jamais à Cardex : il lit le catalogue dans la base locale.
 Redis n'est pas utilisé par Auth.
 
-Core ne modifie jamais le schéma `auth` et lit seulement `auth.sessions`. Les futures routes métier
-vérifieront le token reçu dans cette table (hash du token) et utiliseront son `user_id` comme
-identifiant utilisateur, sans clé étrangère SQL vers `auth.users`. Contrat : docs/03 §6 du repo d'infra.
-Le guard reste à implémenter.
+Core ne modifie jamais le schéma `auth` et lit seulement `auth.sessions`. Les
+routes catalogue vérifient le token reçu dans cette table (hash SHA-256 du token)
+et utilisent son `user_id` comme identifiant utilisateur, sans clé étrangère SQL
+vers `auth.users`. Contrat : docs/03 §6 du repo d'infra.
 
 Voir [l'architecture backend](docs/PokeLedger-Architecture-Backend.pdf) pour
 la description complète. Le [dossier de démarrage](docs/02%20-%20Dossier%20de%20d%C3%A9marrage%281%29.docx)
@@ -38,16 +40,13 @@ présente les livrables et contraintes du projet de cours.
 ## Base de données
 
 La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
-`collection`, `goals` et `history`. Les modèles et migrations métier sont
-gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
-Core et les droits d'accès par service restent à définir.
+`collection`, `goals` et `history`. Core lit les tables catalogue partagées;
+le dépôt catalog-sync maintient leurs migrations, appliquées sous `core_svc`
+avant de lancer Core et son worker. Auth reste propriétaire de `auth`.
 
-Le schéma Prisma de ce dépôt décrit une carte avec son identifiant et les
-champs utilisés pour les filtres. Les autres champs indicatifs issus d'un
-exemple JSON restent ignorés par le client. Le schéma ne crée aucune table.
-Ne lancez pas de migration, de `db push`
-ou d'introspection sur une base partagée avant d'avoir défini les
-responsabilités avec les autres services.
+Le schéma Prisma de ce dépôt décrit le sous-ensemble des cartes utilisé par les
+filtres de lecture. Core n'applique pas les migrations catalogue et ne lance
+pas `db push` ou d'introspection sur la base partagée.
 
 ## Démarrage local
 
@@ -55,8 +54,7 @@ responsabilités avec les autres services.
 
 - Node.js compatible avec les dépendances verrouillées : `^20.19`, `^22.12`
   ou `>=24`, ainsi que npm.
-- Une base PostgreSQL accessible et provisionnée séparément. Redis n'est pas
-  nécessaire pour le squelette actuel.
+- Une base PostgreSQL et une instance Redis provisionnées par Infra.
 
 ### Installation
 
@@ -71,11 +69,12 @@ Modifiez `.env` avec les paramètres de votre base :
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
 | `PORT` | Port HTTP ; `3000` par défaut |
+| `REDIS_URL` | Instance Redis partagée avec catalog-sync, par exemple `redis://localhost:6379` |
+| `CATALOG_SYNC_SCHEDULE_ENABLED` | Active le job `incremental` quotidien (défaut : `true`) |
 
-Le port PostgreSQL est configuré dans `DATABASE_URL`. La recherche interne
-par identifiant suppose une table existante `catalog.cards` avec une colonne
-`id` ; aucune table n'est créée par cette API et aucune route métier n'est
-encore exposée.
+Le port PostgreSQL est configuré dans `DATABASE_URL`. Les routes du catalogue
+exigent une session valide dans `auth.sessions`, et les routes de synchronisation
+nécessitent également Redis ainsi qu'un worker catalog-sync en fonctionnement.
 
 Adaptez ou remplacez l'URL si votre `.env` existant pointe encore vers SQLite.
 N'utilisez pas d'identifiants de production en développement et ne commitez
@@ -156,18 +155,21 @@ existante.
 | --- | --- | --- |
 | `GET /` | `Hello World!` | Route initiale du squelette |
 | `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
+| `GET /cards` | Identifiants des cartes locales, filtres existants | Session Bearer requise |
+| `POST /catalog/verify` | `found`, `absent` ou `unavailable` | Session Bearer requise; publie `verify` sur Redis |
+| `POST /admin/catalog/sync` | `{ "runId": "…" }` | Session Bearer avec rôle `admin`; `mode`: `full` ou `incremental` |
+| `GET /admin/catalog/sync/:runId` | État, bilan, erreurs et point de reprise | Session Bearer avec rôle `admin` |
 
-Ces routes ne sont pas protégées. Par défaut, aucune route métier ni route
-`/auth/*` n'est disponible.
+Les routes catalogue vérifient le token Bearer en calculant son SHA-256, puis
+en lisant uniquement `auth.sessions` (`user_id`, `role`, expiration). Core ne
+crée ni ne modifie les sessions. `/auth/*` reste la responsabilité du service
+Auth. Le déclenchement automatique incrémental est quotidien à 03:00 UTC et
+peut être désactivé avec `CATALOG_SYNC_SCHEDULE_ENABLED=false`.
 
-Pour expérimenter localement, une route temporaire non protégée peut être
-activée avec `NODE_ENV=development` et `ENABLE_UNPROTECTED_CARDS_ROUTE=true`.
-Elle suppose que `catalog.cards` existe déjà et ne doit pas être exposée en
-production. Sans paramètre, la réponse contient tous les identifiants `id`
-déclarés dans le modèle Prisma, sans pagination :
+Pour lire le catalogue après une synchronisation, fournir le token de session :
 
 ```sh
-curl 'http://localhost:3000/cards'
+curl -H "Authorization: Bearer $TOKEN" 'http://localhost:3000/cards'
 ```
 
 Les paramètres de requête `name`, `setId`, `rarity`, `supertype` et `type`
@@ -177,7 +179,9 @@ filtres sont combinés avec « et » ; `type` correspond à un élément du tabl
 supposent que les colonnes correspondantes existent dans `catalog.cards`.
 Le filtre `type` est appliqué en mémoire après les autres filtres en base.
 
-Sans ces deux variables, `GET /cards` renvoie une réponse 404.
+Tous les services Core et catalog-sync doivent partager le même `REDIS_URL`.
+Core insère le journal `catalog.sync_runs` en état `queued` avant de publier le
+job; catalog-sync conserve le même `runId` pour la reprise et le bilan.
 
 ## Commandes de développement
 
@@ -190,9 +194,9 @@ npm run format                   # Formater les fichiers TypeScript
 ```
 
 `npm run build`, `npm test` et `npm run test:e2e` génèrent automatiquement le
-client Prisma dans `src/generated/prisma/`, un répertoire non versionné. Les
-tests actuels ne nécessitent pas de serveur PostgreSQL et ne vérifient pas de
-connexion réelle à la base.
+client Prisma dans `src/generated/prisma/`, un répertoire non versionné. Les tests
+unitaires mockent PostgreSQL et Redis; le parcours complet doit être validé avec
+la stack Infra et une session Auth réelle.
 
 ## Fonctionnalités prévues pour le MVP
 
