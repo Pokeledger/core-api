@@ -1,17 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
-  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { buildCardWhere } from '../cards/card-criteria';
+import { CARD_WITH_SET, toCardView } from '../cards/card-view';
+import {
+  cardNotFound,
+  itemNotFound,
+  MAX_INT4,
+  quantityOverflow,
+  validationFailed,
+} from '../common/api-errors';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
 import { CatalogVerifier } from './catalog-verifier';
 import type { FinishName } from './finish';
+import { sortItems } from './item-sort';
 import type {
   CreateItemInput,
   CreateLocalCardInput,
@@ -19,14 +26,29 @@ import type {
   UpdateItemInput,
 } from './item-input.pipes';
 
-const WITH_CARD = { card: true } as const;
+const WITH_CARD = { card: { include: CARD_WITH_SET } } as const;
 const MIN_QUANTITY_FOR_A_DOUBLE = 2;
 
 type ItemRow = Prisma.ItemGetPayload<{ include: typeof WITH_CARD }>;
 
-// RM-INV-07 : double = max(quantite - 1, 0), par carte ET finition.
+// Forme du contrat Android (docs/api/inventory.md) : `id` est un texte opaque, la carte
+// porte les noms d'Android. RM-INV-07 : `duplicates` = max(quantite - 1, 0), par carte ET
+// finition.
 function toView(row: ItemRow) {
-  return { ...row, doubles: Math.max(row.quantity - 1, 0) };
+  return {
+    id: String(row.id),
+    card: toCardView(row.card),
+    finish: row.finish,
+    quantity: row.quantity,
+    duplicates: Math.max(row.quantity - 1, 0),
+    scanned: row.scanned,
+  };
+}
+
+// PostgreSQL refuse un entier 32 bits trop grand (SQLSTATE 22003, `P2020` pour Prisma).
+function isInt4Overflow(error: unknown): boolean {
+  const text = JSON.stringify(error, Object.getOwnPropertyNames(error ?? {}));
+  return /P2020|22003|out of range|integer out of range/i.test(text);
 }
 
 const CARD_RULE_FIELDS = {
@@ -61,9 +83,9 @@ function assertFinishAvailable(
   finish: FinishName,
 ): void {
   if (!isFinishAvailable(card, finish)) {
-    throw new BadRequestException(
-      `Finish ${finish} does not exist for this card`,
-    );
+    throw validationFailed(`Finish ${finish} does not exist for this card`, [
+      { field: 'finish', code: 'NOT_AVAILABLE' },
+    ]);
   }
 }
 
@@ -75,13 +97,35 @@ export class ItemsService {
   ) {}
 
   // RM-INV-06 : cumul atomique ; RM-CAT-14 : carte inconnue -> verification.
+  // `created` : 201 pour une nouvelle possession, 200 pour un cumul (contrat Android).
   async add(userId: string, input: CreateItemInput) {
     await this.ensureCardUsable(userId, input.cardId, input.finish);
-    const row = await withSerializableRetry(
-      () => this.upsertItem(this.prisma, userId, input),
-      { retryUniqueConflict: true },
+    const existing = await this.prisma.item.findUnique({
+      where: {
+        userId_cardId_finish: {
+          userId,
+          cardId: input.cardId,
+          finish: input.finish,
+        },
+      },
+      select: { id: true },
+    });
+    const row = await this.guardOverflow(() =>
+      withSerializableRetry(() => this.upsertItem(this.prisma, userId, input), {
+        retryUniqueConflict: true,
+      }),
     );
-    return toView(row);
+    return { item: toView(row), created: existing === null };
+  }
+
+  // Le total d'une possession tient dans un entier 32 bits : au-dela, 409 et non 500.
+  private async guardOverflow<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (isInt4Overflow(error)) throw quantityOverflow();
+      throw error;
+    }
   }
 
   // RM-CAT-12 : carte locale, hors API. Elle appartient au compte, n'a ni
@@ -141,24 +185,49 @@ export class ItemsService {
     });
   }
 
-  // RM-INV-12 : pagine, ordre deterministe, filtres combinables.
+  // RM-INV-12 : pagine, ordre deterministe, filtres combinables. Les ordres du contrat
+  // (total par carte, rarete, extension) ne s'expriment pas en SQL simple : on trie les
+  // possessions retenues du compte en memoire, puis on ne charge en entier que la page.
   async list(userId: string, filters: ItemFilters) {
     const where = this.buildWhere(userId, filters);
-    const [total, rows] = await this.prisma.$transaction([
-      this.prisma.item.count({ where }),
-      this.prisma.item.findMany({
-        where,
-        include: WITH_CARD,
-        orderBy: this.buildOrderBy(filters),
-        skip: (filters.page - 1) * filters.pageSize,
-        take: filters.pageSize,
-      }),
-    ]);
+    const light = await this.prisma.item.findMany({
+      where,
+      select: {
+        id: true,
+        finish: true,
+        quantity: true,
+        card: {
+          select: {
+            id: true,
+            name: true,
+            collectionNumber: true,
+            rarity: true,
+            set: { select: { name: true } },
+          },
+        },
+      },
+    });
+    const sorted = sortItems(light, filters.sort);
+    const start = (filters.page - 1) * filters.pageSize;
+    const pageIds = sorted
+      .slice(start, start + filters.pageSize)
+      .map((item) => item.id);
+    const rows =
+      pageIds.length === 0
+        ? []
+        : await this.prisma.item.findMany({
+            where: { id: { in: pageIds }, userId },
+            include: WITH_CARD,
+          });
+    const byId = new Map(rows.map((row) => [row.id, row]));
     return {
-      data: rows.map(toView),
+      items: pageIds.flatMap((id) => {
+        const row = byId.get(id);
+        return row ? [toView(row)] : [];
+      }),
       page: filters.page,
       pageSize: filters.pageSize,
-      total,
+      total: sorted.length,
     };
   }
 
@@ -176,8 +245,8 @@ export class ItemsService {
   // (suppression en cascade) ; le catalogue et les objectifs ne bougent pas.
   async remove(userId: string, id: number) {
     const result = await this.prisma.item.deleteMany({ where: { id, userId } });
-    if (result.count === 0) throw new NotFoundException('Item not found');
-    return { deleted: true };
+    if (result.count === 0) throw itemNotFound();
+    return { id: String(id) };
   }
 
   private async applyUpdate(
@@ -187,7 +256,7 @@ export class ItemsService {
     input: UpdateItemInput,
   ): Promise<ItemRow> {
     const item = await tx.item.findFirst({ where: { id, userId } });
-    if (!item) throw new NotFoundException('Item not found');
+    if (!item) throw itemNotFound();
 
     const finish = input.finish ?? item.finish;
     const quantity = input.quantity ?? item.quantity;
@@ -217,19 +286,16 @@ export class ItemsService {
         include: WITH_CARD,
       });
     }
-    // Fusionner ET fixer une quantite est ambigu : une partie du stock
-    // disparaitrait sans prevenir (RM-INV-08). Deux appels, un seul sens.
-    if (input.quantity !== undefined) {
-      throw new BadRequestException(
-        'Change the finish alone when the target finish already exists: the rows are merged. Then update the quantity in a second request',
-      );
-    }
+    // Contrat Android : la quantite saisie REMPLACE celle de la source, puis les deux lignes
+    // sont fusionnees (2 holo + 4 reverse, saisie 3 reverse -> 7 reverse). Sans quantite,
+    // la source garde sa quantite. Le total doit tenir dans un entier 32 bits.
+    if (target.quantity + quantity > MAX_INT4) throw quantityOverflow();
     // La cible garde scanned: true si elle l'avait deja (jamais ecrasee).
     return this.mergeInto(
       tx,
       item.id,
       target.id,
-      item.quantity,
+      quantity,
       scanned || target.scanned,
     );
   }
@@ -333,7 +399,7 @@ export class ItemsService {
       (await this.findCardRules(cardId)) ?? (await this.verifyThenFind(cardId));
     // Une carte locale n'est visible que par son proprietaire (RM-CAT-12).
     if (card.ownerId !== null && card.ownerId !== userId) {
-      throw new NotFoundException('Card not found in catalog');
+      throw cardNotFound('Card not found in catalog');
     }
     if (card.status === 'retired') {
       throw new ConflictException('Card is retired from the catalog');
@@ -344,7 +410,7 @@ export class ItemsService {
   private async verifyThenFind(cardId: string): Promise<CatalogCardRules> {
     const verdict = await this.verifier.verifyCard(cardId);
     if (verdict.status === 'absent') {
-      throw new NotFoundException('Card not found in catalog');
+      throw cardNotFound('Card not found in catalog');
     }
     if (verdict.status !== 'found') {
       throw new ServiceUnavailableException(
@@ -375,43 +441,18 @@ export class ItemsService {
     const minQuantity = filters.doublesOnly
       ? Math.max(filters.minQuantity ?? 0, MIN_QUANTITY_FOR_A_DOUBLE)
       : filters.minQuantity;
+    // Une quantite exacte et une quantite minimale se combinent : elles portent sur UNE
+    // possession (une carte, une finition), jamais sur le total de la carte.
+    const quantity: Prisma.IntFilter = {
+      ...(filters.quantity === undefined ? {} : { equals: filters.quantity }),
+      ...(minQuantity === undefined ? {} : { gte: minQuantity }),
+    };
     return {
       userId,
+      ...(filters.cardId === undefined ? {} : { cardId: filters.cardId }),
       ...(filters.finish === undefined ? {} : { finish: filters.finish }),
-      ...(minQuantity === undefined ? {} : { quantity: { gte: minQuantity } }),
+      ...(Object.keys(quantity).length === 0 ? {} : { quantity }),
       ...(Object.keys(card).length === 0 ? {} : { card }),
     };
-  }
-
-  // Les egalites sont departagees par carte, finition puis id : l'ordre est
-  // identique d'une page a l'autre (RM-HIS-05 / RM-INV-12).
-  private buildOrderBy(
-    filters: ItemFilters,
-  ): Prisma.ItemOrderByWithRelationInput[] {
-    const tieBreak: Prisma.ItemOrderByWithRelationInput[] = [
-      { finish: 'asc' },
-      { id: 'asc' },
-    ];
-    switch (filters.sort) {
-      case 'quantity':
-        return [
-          { quantity: filters.order },
-          { card: { id: 'asc' } },
-          ...tieBreak,
-        ];
-      case 'name':
-        return [
-          { card: { name: filters.order } },
-          { card: { id: 'asc' } },
-          ...tieBreak,
-        ];
-      default:
-        return [
-          { card: { setId: filters.order } },
-          { card: { collectionNumber: filters.order } },
-          { card: { id: filters.order } },
-          ...tieBreak,
-        ];
-    }
   }
 }

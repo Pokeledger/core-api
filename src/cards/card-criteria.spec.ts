@@ -24,7 +24,7 @@ describe('readCardCriteria', () => {
         supertype: 'Pokémon',
         rarity: 'Rare',
         number: '136',
-        pokedex: '133',
+        nationalPokedexNumber: '133',
         secret: 'false',
       }),
     ).toEqual({
@@ -33,7 +33,7 @@ describe('readCardCriteria', () => {
       supertype: 'Pokémon',
       rarity: 'Rare',
       number: '136',
-      pokedex: 133,
+      nationalPokedexNumber: 133,
       secret: false,
     });
     expect(readCardCriteria({ secret: 'true' })).toEqual({ secret: true });
@@ -49,20 +49,20 @@ describe('readCardCriteria', () => {
     [{ rarity: ['a', 'b'] }, 'Query parameter rarity must be a single string'],
     [{ number: null }, 'Query parameter number must be a single string'],
     [
-      { pokedex: '0' },
-      'Query parameter pokedex must be an integer between 1 and 2147483647',
+      { nationalPokedexNumber: '0' },
+      'Query parameter nationalPokedexNumber must be an integer between 1 and 2147483647',
     ],
     [
-      { pokedex: '1.5' },
-      'Query parameter pokedex must be an integer between 1 and 2147483647',
+      { nationalPokedexNumber: '1.5' },
+      'Query parameter nationalPokedexNumber must be an integer between 1 and 2147483647',
     ],
     [
-      { pokedex: '2147483648' },
-      'Query parameter pokedex must be an integer between 1 and 2147483647',
+      { nationalPokedexNumber: '2147483648' },
+      'Query parameter nationalPokedexNumber must be an integer between 1 and 2147483647',
     ],
     [
-      { pokedex: '9999999999999999999' },
-      'Query parameter pokedex must be an integer between 1 and 2147483647',
+      { nationalPokedexNumber: '9999999999999999999' },
+      'Query parameter nationalPokedexNumber must be an integer between 1 and 2147483647',
     ],
     [{ secret: 'yes' }, 'Query parameter secret must be one of: true, false'],
   ])('rejects the invalid criterion %j', (query, message) => {
@@ -74,8 +74,8 @@ describe('readCardCriteria', () => {
   it('lists the criteria it reads', () => {
     expect([...CARD_CRITERIA_NAMES].sort()).toEqual([
       'name',
+      'nationalPokedexNumber',
       'number',
-      'pokedex',
       'rarity',
       'secret',
       'setId',
@@ -143,7 +143,7 @@ describe('buildCardWhere', () => {
   });
 
   it('matches a Pokédex number and treats an unknown secret flag as not secret', () => {
-    expect(buildCardWhere({ pokedex: 133 })).toEqual({
+    expect(buildCardWhere({ nationalPokedexNumber: 133 })).toEqual({
       pokedexNumbers: { has: 133 },
     });
     expect(buildCardWhere({ secret: true })).toEqual({ isSecret: true });
