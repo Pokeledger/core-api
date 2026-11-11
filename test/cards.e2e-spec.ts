@@ -110,13 +110,50 @@ describe('Cards routes (e2e)', () => {
       .expect([{ id: 'swsh3-136' }]);
     expect(findMany).toHaveBeenCalledWith({
       where: {
-        OR: visibility(MOCK_USER_A_ID),
-        name: { equals: 'PIKACHU', mode: 'insensitive' },
+        AND: [
+          { OR: visibility(MOCK_USER_A_ID) },
+          { name: { contains: 'PIKACHU', mode: 'insensitive' } },
+        ],
       },
       select: { id: true, types: true },
       orderBy: { id: 'asc' },
     });
   });
+
+  it('accepts the same card filters as the inventory', async () => {
+    await request(app.getHttpServer())
+      .get('/cards')
+      .set(asA)
+      .query({ number: '136', pokedex: '133', secret: 'false' })
+      .expect(200);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          { OR: visibility(MOCK_USER_A_ID) },
+          {
+            collectionNumber: { equals: '136', mode: 'insensitive' },
+            pokedexNumbers: { has: 133 },
+            OR: [{ isSecret: false }, { isSecret: null }],
+          },
+        ],
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      skip: 0,
+      take: 20,
+    });
+  });
+
+  it.each(['finish=holo', 'doublesOnly=true', 'name=', 'pokedex=0'])(
+    'rejects the parameter %s without querying',
+    async (query) => {
+      await request(app.getHttpServer())
+        .get(`/cards?${query}`)
+        .set(asA)
+        .expect(400);
+      expect(findMany).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(['unknown', 'userId'])(
     'rejects unsupported query parameter %s',

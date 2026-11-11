@@ -244,12 +244,18 @@ curl 'http://localhost:3000/cards/swsh3-136' -H "Authorization: Bearer $TOKEN"
 La liste utilise `page` (entier à partir de 1, défaut 1) et `pageSize` (entier
 de 1 à 100, défaut 20). Les pages au-delà des résultats retournent `[]`.
 
-Les paramètres de requête `name`, `setId`, `rarity`, `supertype` et `type`
-filtrent par correspondance exacte, sans distinction de casse. Plusieurs
-filtres sont combinés avec « et » ; `type` correspond à un élément du tableau
-`types`. Les autres paramètres de requête sont refusés. Les requêtes filtrées
+Les critères de carte sont **les mêmes** que ceux de `GET /collection/items`
+(code commun : `src/cards/card-criteria.ts`) : `name` (contient, sans casse),
+`setId`, `rarity`, `supertype` et `number` (numéro de collection) en
+correspondance exacte sans casse, `pokedex` (numéro national, entier ≥ 1) et
+`secret` (`true` ou `false` ; une valeur inconnue n'est pas « secrète »).
+S'ajoute `type`, propre au catalogue : un élément du tableau `types`, appliqué
+en mémoire après les autres filtres en base. Plusieurs filtres sont combinés
+avec « et ». Les `%`, `_` et `\` saisis sont des caractères ordinaires, pas des
+jokers. Un paramètre vide (`name=`) ou répété est refusé (`400`), comme les
+paramètres inconnus ; les filtres de possession (`finish`, `minQuantity`,
+`doublesOnly`) n'existent que pour l'inventaire. Les requêtes filtrées
 supposent que les colonnes correspondantes existent dans `catalog.cards`.
-Le filtre `type` est appliqué en mémoire après les autres filtres en base.
 
 Exemple de réponse pour la liste : `[{"id":"swsh3-136"}]`.
 Le détail retourne les champs `id`, `providerId`, `ownerId`, `setId`, `name`,

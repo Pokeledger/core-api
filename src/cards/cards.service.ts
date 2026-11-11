@@ -5,12 +5,13 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  buildCardWhere,
+  DEFAULT_PAGE_SIZE,
+  type CardCriteria,
+} from './card-criteria';
 
-export interface CardFilters {
-  name?: string;
-  setId?: string;
-  rarity?: string;
-  supertype?: string;
+export interface CardFilters extends CardCriteria {
   type?: string;
   page?: number;
   pageSize?: number;
@@ -24,21 +25,17 @@ export class CardsService {
     userId: string,
     filters: CardFilters = {},
   ): Promise<{ id: string }[]> {
-    const where: Prisma.CardWhereInput = {
+    const visible: Prisma.CardWhereInput = {
       OR: [{ ownerId: null }, { ownerId: userId }],
     };
-    const pageSize = filters.pageSize ?? 20;
+    const criteria = buildCardWhere(filters);
+    // `AND` : le critere `secret=false` utilise lui aussi un `OR`.
+    const where: Prisma.CardWhereInput =
+      Object.keys(criteria).length === 0
+        ? visible
+        : { AND: [visible, criteria] };
+    const pageSize = filters.pageSize ?? DEFAULT_PAGE_SIZE;
     const skip = ((filters.page ?? 1) - 1) * pageSize;
-    for (const field of ['name', 'setId', 'rarity', 'supertype'] as const) {
-      const value = filters[field];
-      if (value !== undefined) {
-        where[field] = {
-          // Prisma uses ILIKE for case-insensitive equality on PostgreSQL.
-          equals: value.replace(/[\\%_]/g, '\\$&'),
-          mode: 'insensitive',
-        };
-      }
-    }
     if (filters.type === undefined) {
       return this.prisma.card.findMany({
         where,

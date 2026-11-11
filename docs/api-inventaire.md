@@ -126,7 +126,10 @@ Filtres, tous facultatifs et combinables :
 | `page` | entier ≥ 1 (défaut 1) |
 | `pageSize` | 1 à 100 (défaut 20) |
 
-Un paramètre inconnu ou invalide donne `400`.
+Un paramètre inconnu ou invalide donne `400`. Les critères de carte (`name`, `setId`, `supertype`,
+`rarity`, `number`, `pokedex`, `secret`) et la pagination sont **partagés avec `GET /cards`**
+(`src/cards/card-criteria.ts`) : même lecture, mêmes messages d'erreur, même condition en base. Les `%`,
+`_` et `\` saisis sont des caractères ordinaires, pas des jokers : `name=%` ne trouve aucune carte.
 
 ```json
 { "data": [ { "id": 12, "...": "..." } ], "page": 1, "pageSize": 20, "total": 45 }
