@@ -99,11 +99,11 @@ describeDb('Inventory against a real PostgreSQL', () => {
     const first = await cards.match(user, criteria, { page: 1, pageSize: 1 });
     const second = await cards.match(user, criteria, { page: 2, pageSize: 1 });
     expect(first.total).toBe(2);
-    expect(first.data.map((card) => card.id)).toEqual(['swsh3-201']);
-    expect(second.data.map((card) => card.id)).toEqual(['swsh3-136']);
+    expect(first.items.map((card) => card.id)).toEqual(['swsh3-201']);
+    expect(second.items.map((card) => card.id)).toEqual(['swsh3-136']);
     expect(
       await cards.match(user, criteria, { page: 3, pageSize: 1 }),
-    ).toMatchObject({ data: [], total: 2 });
+    ).toMatchObject({ items: [], total: 2 });
     expect(
       (
         await cards.match(
@@ -114,14 +114,14 @@ describeDb('Inventory against a real PostgreSQL', () => {
           },
           { page: 1, pageSize: 10 },
         )
-      ).data.map((card) => card.id),
+      ).items.map((card) => card.id),
     ).toEqual(['sv1-1']);
     const dexFirst = await cards.match(
       user,
       { name: 'Bulbasaur', pokedexNumber: 133, collectorNumber: '1/198' },
       { page: 1, pageSize: 10 },
     );
-    expect(dexFirst.data.map((card) => card.id)).toEqual([
+    expect(dexFirst.items.map((card) => card.id)).toEqual([
       'swsh3-136',
       'swsh3-201',
       'sv1-1',
@@ -158,15 +158,84 @@ describeDb('Inventory against a real PostgreSQL', () => {
       const second = await cards.match(owner, input, { page: 2, pageSize: 1 });
       const third = await cards.match(owner, input, { page: 3, pageSize: 1 });
       expect(first.total).toBe(3);
-      expect([first.data[0].id, second.data[0].id, third.data[0].id]).toEqual([
-        fullId,
-        numberId,
-        nameId,
-      ]);
+      expect([
+        first.items[0].id,
+        second.items[0].id,
+        third.items[0].id,
+      ]).toEqual([fullId, numberId, nameId]);
     } finally {
       await prisma.card.deleteMany({
         where: { id: { in: [fullId, numberId, nameId] } },
       });
+    }
+  });
+
+  it('fetches only exact normalized number candidates visible to the user', async () => {
+    const owner = randomUUID();
+    const other = randomUUID();
+    const prefix = randomUUID();
+    const number = BigInt(`0x${prefix.replace(/-/g, '')}`).toString();
+    const ids = [
+      'plain',
+      'padded',
+      'fraction',
+      'partial',
+      'invalid',
+      'other',
+      'retired',
+    ].map((suffix) => `${prefix}-${suffix}`);
+    await prisma.card.createMany({
+      data: [
+        { id: ids[0], ownerId: owner, name: 'Other', collectionNumber: number },
+        {
+          id: ids[1],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: `000${number}`,
+        },
+        {
+          id: ids[2],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: `00${number}/00165`,
+        },
+        {
+          id: ids[3],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: `${number}1`,
+        },
+        {
+          id: ids[4],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: `${number}/165x`,
+        },
+        { id: ids[5], ownerId: other, name: 'Other', collectionNumber: number },
+        {
+          id: ids[6],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: number,
+          status: 'retired',
+        },
+      ],
+    });
+    const findMany = jest.spyOn(prisma.card, 'findMany');
+    try {
+      const page = await cards.match(
+        owner,
+        { name: `No match ${prefix}`, collectorNumber: `${number}/165` },
+        { page: 1, pageSize: 10 },
+      );
+      expect(page.items.map(({ id }) => id)).toEqual([ids[2], ids[1], ids[0]]);
+      const candidates = await findMany.mock.results[0].value;
+      expect(candidates.map(({ id }: { id: string }) => id).sort()).toEqual(
+        [ids[0], ids[1], ids[2]].sort(),
+      );
+    } finally {
+      findMany.mockRestore();
+      await prisma.card.deleteMany({ where: { id: { in: ids } } });
     }
   });
 
@@ -199,7 +268,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
       const first = await cards.match(user, input, { page: 1, pageSize: 2 });
       const second = await cards.match(user, input, { page: 2, pageSize: 2 });
       expect(first.total).toBe(4);
-      expect([...first.data, ...second.data].map((card) => card.id)).toEqual([
+      expect([...first.items, ...second.items].map((card) => card.id)).toEqual([
         ids.full,
         ids.matchingSet,
         ids.wrongFraction,
@@ -233,7 +302,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
         { name },
         { page: 1, pageSize: 10 },
       );
-      expect(page.data.map((card) => card.id)).toEqual([ownId]);
+      expect(page.items.map((card) => card.id)).toEqual([ownId]);
       expect(page.total).toBe(1);
       expect(
         (
@@ -242,7 +311,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
             { name: `${name}%` },
             { page: 1, pageSize: 10 },
           )
-        ).data,
+        ).items,
       ).toEqual([]);
     } finally {
       await prisma.card.deleteMany({

@@ -30,10 +30,10 @@ export class CardsService {
     userId: string,
     input: CardMatchInput,
     pagination: CardMatchPage,
-  ) {
+  ): Promise<CardPage> {
     const { page, pageSize } = pagination;
     if (!input.name && input.pokedexNumber === undefined) {
-      return { data: [], page, pageSize, total: 0 };
+      return { items: [], page, pageSize, total: 0 };
     }
 
     const name = input.name?.toLowerCase();
@@ -56,7 +56,14 @@ export class CardsService {
       criteria.push({ pokedexNumbers: { has: input.pokedexNumber } });
     }
     if (number !== undefined) {
-      criteria.push({ collectionNumber: { contains: number } });
+      const pattern = `^0*${number}(/[0-9]+)?$`;
+      const matches = await this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT id FROM catalog.cards
+        WHERE status = 'active'
+          AND (owner_id IS NULL OR owner_id = ${userId})
+          AND collection_number ~ ${pattern}
+      `;
+      criteria.push({ id: { in: matches.map(({ id }) => id) } });
     }
 
     const candidates = await this.prisma.card.findMany({
@@ -120,14 +127,15 @@ export class CardsService {
             status: 'active',
             OR: [{ ownerId: null }, { ownerId: userId }],
           },
+          include: CARD_WITH_SET,
         })
       : [];
     const cardsById = new Map(rows.map((card) => [card.id, card]));
-    const data = ids.flatMap((id) => {
+    const items = ids.flatMap((id) => {
       const card = cardsById.get(id);
-      return card ? [card] : [];
+      return card ? [toCardView(card)] : [];
     });
-    return { data, page, pageSize, total: scored.length };
+    return { items, page, pageSize, total: scored.length };
   }
 
   // Page du catalogue au format du contrat Android : `{ items, page, pageSize, total }`.

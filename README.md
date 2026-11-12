@@ -275,8 +275,8 @@ Les trois champs sont facultatifs. `name` et `collectorNumber` sont élagués ;
 `pokedexNumber` est un entier de 1 à 1500, et `collectorNumber` a le format
 `numéro/total`. Sans nom ni numéro Pokédex, le résultat est vide. Un champ
 inconnu ou invalide donne `400`. Pagination : page 1 et 10 cartes par défaut,
-100 au maximum ; la réponse est `{ "data": [/* cartes complètes */], "page": 1,
-"pageSize": 10, "total": 42 }`.
+100 au maximum ; la réponse utilise le même format que la recherche du catalogue :
+`{ "items": [/* cartes du catalogue */], "page": 1, "pageSize": 10, "total": 42 }`.
 
 La recherche lit uniquement le catalogue local et ne crée aucune possession.
 Elle propose les cartes actives officielles et locales du compte : les cartes

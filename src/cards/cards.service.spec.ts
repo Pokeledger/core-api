@@ -39,6 +39,7 @@ describe('CardsService', () => {
   const findMany = jest.fn();
   const findUnique = jest.fn();
   const count = jest.fn();
+  const queryRaw = jest.fn();
   const transaction = jest.fn((operations: Promise<unknown>[]) =>
     Promise.all(operations),
   );
@@ -47,6 +48,7 @@ describe('CardsService', () => {
     findMany.mockReset();
     findUnique.mockReset();
     count.mockReset().mockResolvedValue(0);
+    queryRaw.mockReset().mockResolvedValue([]);
     transaction.mockClear();
     const module = await Test.createTestingModule({
       providers: [
@@ -55,6 +57,7 @@ describe('CardsService', () => {
           provide: PrismaService,
           useValue: {
             card: { findMany, findUnique, count },
+            $queryRaw: queryRaw,
             $transaction: transaction,
           },
         },
@@ -88,7 +91,12 @@ describe('CardsService', () => {
     ];
     findMany
       .mockResolvedValueOnce(candidates)
-      .mockResolvedValueOnce([{ id: 'fraction' }]);
+      .mockResolvedValueOnce([row('fraction')]);
+    queryRaw.mockResolvedValue([
+      { id: 'fraction' },
+      { id: 'set' },
+      { id: 'number' },
+    ]);
 
     await expect(
       service.match(
@@ -97,12 +105,26 @@ describe('CardsService', () => {
         { page: 2, pageSize: 1 },
       ),
     ).resolves.toEqual({
-      data: [{ id: 'fraction' }],
+      items: [
+        expect.objectContaining({
+          id: 'fraction',
+          setName: 'Base',
+          printedTotal: 102,
+        }),
+      ],
       page: 2,
       pageSize: 1,
       total: 5,
     });
     expect(findMany.mock.calls[1][0].where.id.in).toEqual(['fraction']);
+    expect(findMany.mock.calls[0][0].where.AND[1].OR).toContainEqual({
+      id: { in: ['fraction', 'set', 'number'] },
+    });
+    expect(findMany.mock.calls[1][0].include).toEqual(WITH_SET);
+    expect(queryRaw.mock.calls[0].slice(1)).toEqual([
+      USER,
+      '^0*136(/[0-9]+)?$',
+    ]);
   });
 
   it('matches zero-padded zero and uses bytewise ID order for ties', async () => {
@@ -123,7 +145,8 @@ describe('CardsService', () => {
           set: null,
         },
       ])
-      .mockResolvedValueOnce([{ id: 'b' }, { id: 'A' }]);
+      .mockResolvedValueOnce([row('b'), row('A')]);
+    queryRaw.mockResolvedValue([{ id: 'b' }, { id: 'A' }]);
     await expect(
       service.match(
         USER,
@@ -131,11 +154,15 @@ describe('CardsService', () => {
         { page: 1, pageSize: 10 },
       ),
     ).resolves.toEqual({
-      data: [{ id: 'A' }, { id: 'b' }],
+      items: [
+        expect.objectContaining({ id: 'A' }),
+        expect.objectContaining({ id: 'b' }),
+      ],
       page: 1,
       pageSize: 10,
       total: 2,
     });
+    expect(queryRaw.mock.calls[0][2]).toBe('^0*0(/[0-9]+)?$');
   });
 
   it('escapes wildcard characters in scan names and skips empty pages', async () => {
@@ -146,7 +173,7 @@ describe('CardsService', () => {
         { name: String.raw`a%_\b` },
         { page: 1, pageSize: 10 },
       ),
-    ).resolves.toEqual({ data: [], page: 1, pageSize: 10, total: 0 });
+    ).resolves.toEqual({ items: [], page: 1, pageSize: 10, total: 0 });
     expect(findMany.mock.calls[0][0].where.AND[1].OR).toEqual([
       { name: { contains: String.raw`a\%\_\\b`, mode: 'insensitive' } },
     ]);
@@ -422,6 +449,18 @@ describe('CardsService', () => {
         expect(queryRaw.mock.calls.flatMap(([query]) => query.args)).toContain(
           String.raw`a\%\_\\b`,
         );
+        queryRaw.mockClear();
+        await module
+          .get(CardsService)
+          .match(
+            USER,
+            { name: 'absent', collectorNumber: '0001/198' },
+            { page: 1, pageSize: 10 },
+          );
+        const [numberQuery] = queryRaw.mock.calls[0];
+        expect(numberQuery.sql).toContain('collection_number ~');
+        expect(numberQuery.sql).not.toContain('^0*1');
+        expect(numberQuery.args).toEqual([USER, '^0*1(/[0-9]+)?$']);
       } finally {
         await prisma.$disconnect();
         await module.close();

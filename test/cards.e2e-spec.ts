@@ -70,12 +70,14 @@ describe('Cards routes (e2e)', () => {
   const findMany = jest.fn();
   const findUnique = jest.fn();
   const count = jest.fn();
+  const queryRaw = jest.fn();
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue({
         card: { findMany, findUnique, count },
+        $queryRaw: queryRaw,
         $transaction: (operations: Promise<unknown>[]) =>
           Promise.all(operations),
       })
@@ -92,6 +94,7 @@ describe('Cards routes (e2e)', () => {
     findMany.mockReset().mockResolvedValue([card]);
     findUnique.mockReset().mockResolvedValue(card);
     count.mockReset().mockResolvedValue(1);
+    queryRaw.mockReset().mockResolvedValue([{ id: card.id }]);
   });
 
   it.each([LIST, `${LIST}/swsh3-136`])(
@@ -304,7 +307,7 @@ describe('Cards routes (e2e)', () => {
       })
       .expect(200)
       .expect({
-        data: [{ ...card, updatedAt: card.updatedAt.toISOString() }],
+        items: [cardView],
         page: 1,
         pageSize: 10,
         total: 1,
@@ -318,7 +321,7 @@ describe('Cards routes (e2e)', () => {
             OR: [
               { name: { contains: 'Eevee', mode: 'insensitive' } },
               { pokedexNumbers: { has: 133 } },
-              { collectionNumber: { contains: '136' } },
+              { id: { in: [card.id] } },
             ],
           },
         ],
@@ -337,6 +340,7 @@ describe('Cards routes (e2e)', () => {
         status: 'active',
         OR: visibility(MOCK_USER_A_ID),
       },
+      include: WITH_SET,
     });
   });
 
@@ -346,8 +350,9 @@ describe('Cards routes (e2e)', () => {
       .set(asA)
       .send({ collectorNumber: '136/201' })
       .expect(200)
-      .expect({ data: [], page: 1, pageSize: 10, total: 0 });
+      .expect({ items: [], page: 1, pageSize: 10, total: 0 });
     expect(findMany).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
   });
 
   it.each([
