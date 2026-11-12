@@ -36,90 +36,58 @@ export class CardsService {
       return { items: [], page, pageSize, total: 0 };
     }
 
-    const name = input.name?.toLowerCase();
     const [number, printedTotal] = input.collectorNumber
       ? input.collectorNumber
           .split('/')
           .map((part) => part.replace(/^0+(?=\d)/, ''))
       : [];
     const offset = (page - 1) * pageSize;
-    const criteria: Prisma.CardWhereInput[] = [];
-    if (input.name) {
-      criteria.push({
-        name: {
-          contains: input.name.replace(/[\\%_]/g, '\\$&'),
-          mode: 'insensitive',
-        },
-      });
-    }
-    if (input.pokedexNumber !== undefined) {
-      criteria.push({ pokedexNumbers: { has: input.pokedexNumber } });
-    }
-    if (number !== undefined) {
-      const pattern = `^0*${number}(/[0-9]+)?$`;
-      const matches = await this.prisma.$queryRaw<{ id: string }[]>`
-        SELECT id FROM catalog.cards
-        WHERE status = 'active'
-          AND (owner_id IS NULL OR owner_id = ${userId})
-          AND collection_number ~ ${pattern}
-      `;
-      criteria.push({ id: { in: matches.map(({ id }) => id) } });
-    }
-
-    const candidates = await this.prisma.card.findMany({
-      where: {
-        status: 'active',
-        AND: [
-          { OR: [{ ownerId: null }, { ownerId: userId }] },
-          { OR: criteria },
-        ],
-      },
-      select: {
-        id: true,
-        name: true,
-        pokedexNumbers: true,
-        collectionNumber: true,
-        set: { select: { total: true } },
-      },
-    });
-    const scored = candidates.flatMap((card) => {
-      const parts = card.collectionNumber?.match(/^([0-9]+)(?:\/([0-9]+))?$/);
-      const normalizedNumber = parts?.[1].replace(/^0+(?=\d)/, '');
-      const normalizedTotal = parts?.[2]?.replace(/^0+(?=\d)/, '');
-      const numberMatch = number !== undefined && normalizedNumber === number;
-      const dexMatch =
-        input.pokedexNumber !== undefined &&
-        card.pokedexNumbers.includes(input.pokedexNumber);
-      const cardName = card.name.toLowerCase();
-      const nameMatch = name !== undefined && cardName.includes(name);
-      if (!dexMatch && !numberMatch && !nameMatch) return [];
-      return [
-        {
-          id: card.id,
-          score: [
-            dexMatch,
-            numberMatch &&
-              normalizedTotal !== undefined &&
-              normalizedTotal === printedTotal,
-            numberMatch &&
-              normalizedTotal === undefined &&
-              card.set != null &&
-              String(card.set.total) === printedTotal,
-            numberMatch,
-            name !== undefined && cardName === name,
-            nameMatch,
-          ],
-        },
-      ];
-    });
-    scored.sort((a, b) => {
-      for (let i = 0; i < a.score.length; i++) {
-        const difference = Number(b.score[i]) - Number(a.score[i]);
-        if (difference) return difference;
-      }
-      return Buffer.compare(Buffer.from(a.id), Buffer.from(b.id));
-    });
-    const ids = scored.slice(offset, offset + pageSize).map(({ id }) => id);
+    const pattern = number === undefined ? null : `^0*${number}(/[0-9]+)?$`;
+    const [result] = await this.prisma.$queryRaw<
+      { ids: string[]; total: bigint }[]
+    >`
+      WITH params AS (
+        SELECT ${input.name ?? null}::text AS name,
+          ${input.pokedexNumber ?? null}::integer AS dex,
+          ${pattern}::text AS number_pattern,
+          ${printedTotal ?? null}::text AS printed_total
+      ),
+      scored AS (
+        SELECT c.id,
+          COALESCE(p.dex = ANY(c.pokedex_numbers), false) AS dex_match,
+          COALESCE(c.collection_number ~ p.number_pattern, false) AS number_match,
+          COALESCE(strpos(lower(c.name), lower(p.name)) > 0, false) AS name_match,
+          COALESCE(lower(c.name) = lower(p.name), false) AS exact_name,
+          COALESCE(
+            c.collection_number ~ p.number_pattern
+            AND strpos(c.collection_number, '/') > 0
+            AND COALESCE(NULLIF(ltrim(split_part(c.collection_number, '/', 2), '0'), ''), '0') = p.printed_total,
+            false
+          ) AS fraction_match,
+          COALESCE(
+            c.collection_number ~ p.number_pattern
+            AND strpos(c.collection_number, '/') = 0
+            AND s.total::text = p.printed_total,
+            false
+          ) AS set_match
+        FROM catalog.cards c
+        CROSS JOIN params p
+        LEFT JOIN catalog.sets s ON s.id = c."setId"
+        WHERE c.status = 'active'
+          AND (c.owner_id IS NULL OR c.owner_id = ${userId})
+      ),
+      matching AS (
+        SELECT * FROM scored WHERE dex_match OR number_match OR name_match
+      )
+      SELECT (SELECT count(*) FROM matching) AS total,
+        ARRAY(
+          SELECT id FROM matching
+          ORDER BY dex_match DESC, fraction_match DESC, set_match DESC,
+            number_match DESC, exact_name DESC, name_match DESC, id COLLATE "C"
+          LIMIT ${pageSize} OFFSET ${offset}
+        ) AS ids
+    `;
+    const { ids } = result;
     const rows = ids.length
       ? await this.prisma.card.findMany({
           where: {
@@ -135,7 +103,7 @@ export class CardsService {
       const card = cardsById.get(id);
       return card ? [toCardView(card)] : [];
     });
-    return { items, page, pageSize, total: scored.length };
+    return { items, page, pageSize, total: Number(result.total) };
   }
 
   // Page du catalogue au format du contrat Android : `{ items, page, pageSize, total }`.

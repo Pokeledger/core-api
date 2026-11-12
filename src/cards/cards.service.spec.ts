@@ -66,43 +66,15 @@ describe('CardsService', () => {
     service = module.get(CardsService);
   });
 
-  it('ranks scan candidates before paginating and excludes partial number matches', async () => {
-    const candidate = (
-      id: string,
-      name: string,
-      collectionNumber: string | null,
-      pokedexNumbers: number[] = [],
-      total?: number,
-    ) => ({
-      id,
-      name,
-      collectionNumber,
-      pokedexNumbers,
-      set: total === undefined ? null : { total },
-    });
-    const candidates = [
-      candidate('name', 'Eevee', null),
-      candidate('partial', 'Other', '1360'),
-      candidate('invalid', 'Other', '136/201x'),
-      candidate('number', 'Other', '00136/200'),
-      candidate('set', 'Other', '00136', [], 201),
-      candidate('fraction', 'Other', '00136/0201'),
-      candidate('dex', 'Other', null, [133]),
-    ];
-    findMany
-      .mockResolvedValueOnce(candidates)
-      .mockResolvedValueOnce([row('fraction')]);
-    queryRaw.mockResolvedValue([
-      { id: 'fraction' },
-      { id: 'set' },
-      { id: 'number' },
-    ]);
+  it('loads only the ranked page and preserves its order and total', async () => {
+    queryRaw.mockResolvedValue([{ ids: ['fraction', 'set'], total: 5n }]);
+    findMany.mockResolvedValue([row('set'), row('fraction')]);
 
     await expect(
       service.match(
         USER,
         { name: 'Eevee', pokedexNumber: 133, collectorNumber: '0136/0201' },
-        { page: 2, pageSize: 1 },
+        { page: 2, pageSize: 2 },
       ),
     ).resolves.toEqual({
       items: [
@@ -111,42 +83,34 @@ describe('CardsService', () => {
           setName: 'Base',
           printedTotal: 102,
         }),
+        expect.objectContaining({ id: 'set' }),
       ],
       page: 2,
-      pageSize: 1,
+      pageSize: 2,
       total: 5,
     });
-    expect(findMany.mock.calls[1][0].where.id.in).toEqual(['fraction']);
-    expect(findMany.mock.calls[0][0].where.AND[1].OR).toContainEqual({
-      id: { in: ['fraction', 'set', 'number'] },
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['fraction', 'set'] },
+        status: 'active',
+        OR: visibility,
+      },
+      include: WITH_SET,
     });
-    expect(findMany.mock.calls[1][0].include).toEqual(WITH_SET);
     expect(queryRaw.mock.calls[0].slice(1)).toEqual([
-      USER,
+      'Eevee',
+      133,
       '^0*136(/[0-9]+)?$',
+      '201',
+      USER,
+      2,
+      2,
     ]);
   });
 
-  it('matches zero-padded zero and uses bytewise ID order for ties', async () => {
-    findMany
-      .mockResolvedValueOnce([
-        {
-          id: 'b',
-          name: 'Other',
-          collectionNumber: '000/00',
-          pokedexNumbers: [],
-          set: null,
-        },
-        {
-          id: 'A',
-          name: 'Other',
-          collectionNumber: '0/0',
-          pokedexNumbers: [],
-          set: null,
-        },
-      ])
-      .mockResolvedValueOnce([row('b'), row('A')]);
-    queryRaw.mockResolvedValue([{ id: 'b' }, { id: 'A' }]);
+  it('normalizes zero-padded zero in the number query', async () => {
+    findMany.mockResolvedValue([row('b'), row('A')]);
+    queryRaw.mockResolvedValue([{ ids: ['A', 'b'], total: 2n }]);
     await expect(
       service.match(
         USER,
@@ -162,22 +126,25 @@ describe('CardsService', () => {
       pageSize: 10,
       total: 2,
     });
-    expect(queryRaw.mock.calls[0][2]).toBe('^0*0(/[0-9]+)?$');
+    expect(queryRaw.mock.calls[0].slice(1, 5)).toEqual([
+      'absent',
+      null,
+      '^0*0(/[0-9]+)?$',
+      '0',
+    ]);
   });
 
-  it('escapes wildcard characters in scan names and skips empty pages', async () => {
-    findMany.mockResolvedValue([]);
+  it('passes scan names as parameters and skips empty pages', async () => {
+    queryRaw.mockResolvedValue([{ ids: [], total: 7n }]);
     await expect(
       service.match(
         USER,
         { name: String.raw`a%_\b` },
         { page: 1, pageSize: 10 },
       ),
-    ).resolves.toEqual({ items: [], page: 1, pageSize: 10, total: 0 });
-    expect(findMany.mock.calls[0][0].where.AND[1].OR).toEqual([
-      { name: { contains: String.raw`a\%\_\\b`, mode: 'insensitive' } },
-    ]);
-    expect(findMany).toHaveBeenCalledTimes(1);
+    ).resolves.toEqual({ items: [], page: 1, pageSize: 10, total: 7 });
+    expect(queryRaw.mock.calls[0][1]).toBe(String.raw`a%_\b`);
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   const listCall = (where: unknown, extra: Record<string, unknown> = {}) => ({
@@ -442,25 +409,6 @@ describe('CardsService', () => {
             USER,
           ]),
         );
-        queryRaw.mockClear();
-        await module
-          .get(CardsService)
-          .match(USER, { name: String.raw`a%_\b` }, { page: 1, pageSize: 10 });
-        expect(queryRaw.mock.calls.flatMap(([query]) => query.args)).toContain(
-          String.raw`a\%\_\\b`,
-        );
-        queryRaw.mockClear();
-        await module
-          .get(CardsService)
-          .match(
-            USER,
-            { name: 'absent', collectorNumber: '0001/198' },
-            { page: 1, pageSize: 10 },
-          );
-        const [numberQuery] = queryRaw.mock.calls[0];
-        expect(numberQuery.sql).toContain('collection_number ~');
-        expect(numberQuery.sql).not.toContain('^0*1');
-        expect(numberQuery.args).toEqual([USER, '^0*1(/[0-9]+)?$']);
       } finally {
         await prisma.$disconnect();
         await module.close();

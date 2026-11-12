@@ -94,7 +94,7 @@ describe('Cards routes (e2e)', () => {
     findMany.mockReset().mockResolvedValue([card]);
     findUnique.mockReset().mockResolvedValue(card);
     count.mockReset().mockResolvedValue(1);
-    queryRaw.mockReset().mockResolvedValue([{ id: card.id }]);
+    queryRaw.mockReset().mockResolvedValue([{ ids: [card.id], total: 1n }]);
   });
 
   it.each([LIST, `${LIST}/swsh3-136`])(
@@ -294,9 +294,6 @@ describe('Cards routes (e2e)', () => {
   });
 
   it('matches scanned text and returns a page of complete cards', async () => {
-    findMany
-      .mockResolvedValueOnce([{ ...card, set: { total: 201 } }])
-      .mockResolvedValueOnce([card]);
     await request(app.getHttpServer())
       .post('/catalog/cards/match?page=1&pageSize=10')
       .set(asA)
@@ -312,29 +309,17 @@ describe('Cards routes (e2e)', () => {
         pageSize: 10,
         total: 1,
       });
-    expect(findMany).toHaveBeenNthCalledWith(1, {
-      where: {
-        status: 'active',
-        AND: [
-          { OR: visibility(MOCK_USER_A_ID) },
-          {
-            OR: [
-              { name: { contains: 'Eevee', mode: 'insensitive' } },
-              { pokedexNumbers: { has: 133 } },
-              { id: { in: [card.id] } },
-            ],
-          },
-        ],
-      },
-      select: {
-        id: true,
-        name: true,
-        pokedexNumbers: true,
-        collectionNumber: true,
-        set: { select: { total: true } },
-      },
-    });
-    expect(findMany).toHaveBeenNthCalledWith(2, {
+    expect(queryRaw.mock.calls[0].slice(1)).toEqual([
+      'Eevee',
+      133,
+      '^0*136(/[0-9]+)?$',
+      '201',
+      MOCK_USER_A_ID,
+      10,
+      0,
+    ]);
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith({
       where: {
         id: { in: [card.id] },
         status: 'active',

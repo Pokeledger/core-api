@@ -229,10 +229,50 @@ describeDb('Inventory against a real PostgreSQL', () => {
         { page: 1, pageSize: 10 },
       );
       expect(page.items.map(({ id }) => id)).toEqual([ids[2], ids[1], ids[0]]);
-      const candidates = await findMany.mock.results[0].value;
-      expect(candidates.map(({ id }: { id: string }) => id).sort()).toEqual(
+      const fetched = await findMany.mock.results[0].value;
+      expect(fetched.map(({ id }: { id: string }) => id).sort()).toEqual(
         [ids[0], ids[1], ids[2]].sort(),
       );
+    } finally {
+      findMany.mockRestore();
+      await prisma.card.deleteMany({ where: { id: { in: ids } } });
+    }
+  });
+
+  it('counts and ranks a large match set before fetching only the requested page', async () => {
+    const owner = randomUUID();
+    const prefix = randomUUID();
+    const name = `Scan ${prefix}`;
+    const ids = Array.from(
+      { length: 125 },
+      (_, i) => `${prefix}-${String(i).padStart(3, '0')}`,
+    );
+    await prisma.card.createMany({
+      data: ids.map((id, i) => ({
+        id,
+        ownerId: owner,
+        name,
+        collectionNumber: i === 124 ? '000/00' : '0',
+      })),
+    });
+    const findMany = jest.spyOn(prisma.card, 'findMany');
+    try {
+      const input = { name, collectorNumber: '00/000' };
+      const first = await cards.match(owner, input, { page: 1, pageSize: 10 });
+      const last = await cards.match(owner, input, { page: 13, pageSize: 10 });
+      const empty = await cards.match(owner, input, { page: 14, pageSize: 10 });
+      expect(first.total).toBe(125);
+      expect(first.items.map(({ id }) => id)).toEqual([
+        ids[124],
+        ...ids.slice(0, 9),
+      ]);
+      expect(last.items.map(({ id }) => id)).toEqual(ids.slice(119, 124));
+      expect(empty).toMatchObject({ items: [], total: 125 });
+      expect(findMany).toHaveBeenCalledTimes(2);
+      for (const [args] of findMany.mock.calls) {
+        const idFilter = args?.where?.id as { in: string[] } | undefined;
+        expect(idFilter?.in.length).toBeLessThanOrEqual(10);
+      }
     } finally {
       findMany.mockRestore();
       await prisma.card.deleteMany({ where: { id: { in: ids } } });
