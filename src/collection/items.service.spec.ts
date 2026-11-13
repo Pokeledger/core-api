@@ -11,7 +11,29 @@ import type { ItemFilters } from './item-input.pipes';
 
 const USER_A = '11111111-1111-4111-8111-111111111111';
 const USER_B = '22222222-2222-4222-8222-222222222222';
-const CARD = { id: 'swsh3-136', name: 'Eevee', setId: 'swsh3' };
+const CARD = {
+  id: 'swsh3-136',
+  providerId: 'swsh3-136',
+  ownerId: null,
+  setId: 'swsh3',
+  set: { name: 'Darkness Ablaze', total: 189 },
+  name: 'Eevee',
+  collectionNumber: '136',
+  pokedexNumbers: [133],
+  rarity: 'Rare',
+  supertype: 'Pokémon',
+  types: ['Colorless'],
+  subtypes: [],
+  evolvesFrom: null,
+  imageSmall: null,
+  imageLarge: null,
+  isSecret: false,
+  hasNormal: null,
+  hasHolo: null,
+  hasReverse: null,
+  status: 'active',
+  updatedAt: new Date('2026-11-04T10:00:00Z'),
+};
 const CATALOG_CARD = {
   id: CARD.id,
   ownerId: null,
@@ -22,8 +44,7 @@ const CATALOG_CARD = {
 };
 
 const baseFilters: ItemFilters = {
-  sort: 'set',
-  order: 'asc',
+  sort: 'name',
   page: 1,
   pageSize: 20,
 };
@@ -134,7 +155,125 @@ describe('ItemsService.add', () => {
         update: { quantity: { increment: 2 }, scanned: true },
       }),
     );
-    expect(result).toMatchObject({ quantity: 3, doubles: 2 });
+    expect(result.item).toMatchObject({
+      id: '1',
+      quantity: 3,
+      duplicates: 2,
+      finish: 'holo',
+    });
+    expect(result.item).not.toHaveProperty('doubles');
+    expect(result.item.card).toMatchObject({ id: CARD.id, name: 'Eevee' });
+  });
+
+  it('answers created when the row holds exactly the quantity asked, and not created for a cumulation', async () => {
+    const { prisma, service } = setup();
+    const input = {
+      cardId: CARD.id,
+      finish: 'holo' as const,
+      quantity: 2,
+      scanned: false,
+    };
+
+    prisma.item.upsert.mockResolvedValueOnce(row({ quantity: 2 }));
+    await expect(service.add(USER_A, input)).resolves.toMatchObject({
+      created: true,
+    });
+    prisma.item.upsert.mockResolvedValueOnce(row({ quantity: 5 }));
+    await expect(service.add(USER_A, input)).resolves.toMatchObject({
+      created: false,
+    });
+  });
+
+  it('does not read the row before the upsert, so two first adds cannot both look new', async () => {
+    const { prisma, service } = setup();
+
+    await service.add(USER_A, {
+      cardId: CARD.id,
+      finish: 'holo',
+      quantity: 1,
+      scanned: false,
+    });
+
+    expect(prisma.item.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 QUANTITY_OVERFLOW when the total exceeds a 32 bit integer', async () => {
+    const { prisma, service } = setup();
+    prisma.item.upsert.mockRejectedValue(
+      Object.assign(new Error('Value out of range for the type'), {
+        code: 'P2020',
+      }),
+    );
+
+    const failure = await service
+      .add(USER_A, {
+        cardId: CARD.id,
+        finish: 'holo',
+        quantity: 2147483647,
+        scanned: false,
+      })
+      .catch((error) => error);
+
+    expect(failure).toBeInstanceOf(ConflictException);
+    expect(failure.getResponse()).toMatchObject({ code: 'QUANTITY_OVERFLOW' });
+  });
+
+  it('recognises the driver SQLSTATE 22003 even without the Prisma code', async () => {
+    const { prisma, service } = setup();
+    prisma.item.upsert.mockRejectedValue({
+      meta: { driverAdapterError: { cause: { originalCode: '22003' } } },
+    });
+
+    const failure = await service
+      .add(USER_A, {
+        cardId: CARD.id,
+        finish: 'holo',
+        quantity: 1,
+        scanned: false,
+      })
+      .catch((error) => error);
+
+    expect(failure).toBeInstanceOf(ConflictException);
+  });
+
+  it.each([
+    [
+      'a message that only says out of range',
+      new Error('array index out of range'),
+    ],
+    ['a message that mentions 22003', new Error('see ticket 22003')],
+    ['another Prisma code', Object.assign(new Error('x'), { code: 'P2002' })],
+    [
+      'another SQLSTATE',
+      { meta: { driverAdapterError: { cause: { originalCode: '23505' } } } },
+    ],
+  ])('does not turn %s into QUANTITY_OVERFLOW', async (_label, error) => {
+    const { prisma, service } = setup();
+    prisma.item.upsert.mockRejectedValue(error);
+
+    await expect(
+      service.add(USER_A, {
+        cardId: CARD.id,
+        finish: 'holo',
+        quantity: 1,
+        scanned: false,
+      }),
+    ).rejects.toBe(error);
+  });
+
+  it('lets any other database failure through', async () => {
+    const { prisma, service } = setup();
+    const error = new Error('connection lost');
+    prisma.item.upsert.mockRejectedValue(error);
+
+    await expect(
+      service.add(USER_A, {
+        cardId: CARD.id,
+        finish: 'holo',
+        quantity: 1,
+        scanned: false,
+      }),
+    ).rejects.toBe(error);
   });
 
   it('does not ask catalog-sync when the card is in the local catalog', async () => {
@@ -296,22 +435,21 @@ describe('ItemsService.add catalog rules', () => {
 });
 
 describe('ItemsService.list', () => {
-  it('only reads the rows of the session user, with the default stable order', async () => {
+  it('only reads the rows of the session user, then loads the page with the card and its set', async () => {
     const { prisma, service } = setup();
 
     await service.list(USER_B, baseFilters);
 
-    const args = prisma.item.findMany.mock.calls[0][0];
-    expect(args.where).toEqual({ userId: USER_B });
-    expect(args.skip).toBe(0);
-    expect(args.take).toBe(20);
-    expect(args.orderBy).toEqual([
-      { card: { setId: 'asc' } },
-      { card: { collectionNumber: 'asc' } },
-      { card: { id: 'asc' } },
-      { finish: 'asc' },
-      { id: 'asc' },
-    ]);
+    expect(prisma.item.findMany).toHaveBeenCalledTimes(2);
+    expect(prisma.item.findMany.mock.calls[0][0].where).toEqual({
+      userId: USER_B,
+    });
+    expect(prisma.item.findMany.mock.calls[1][0]).toEqual({
+      where: { id: { in: [1] }, userId: USER_B },
+      include: {
+        card: { include: { set: { select: { name: true, total: true } } } },
+      },
+    });
   });
 
   it('combines every filter in one query', async () => {
@@ -323,14 +461,17 @@ describe('ItemsService.list', () => {
       setId: 'swsh3',
       supertype: 'Pokémon',
       rarity: 'Rare',
+      cardId: 'swsh3-136',
       finish: 'holo',
+      quantity: 3,
       minQuantity: 2,
     });
 
     expect(prisma.item.findMany.mock.calls[0][0].where).toEqual({
       userId: USER_A,
+      cardId: 'swsh3-136',
       finish: 'holo',
-      quantity: { gte: 2 },
+      quantity: { equals: 3, gte: 2 },
       card: {
         name: { contains: 'eev', mode: 'insensitive' },
         setId: { equals: 'swsh3', mode: 'insensitive' },
@@ -350,21 +491,19 @@ describe('ItemsService.list', () => {
       minQuantity: 5,
     });
 
-    expect(prisma.item.findMany.mock.calls[0][0].where.quantity).toEqual({
-      gte: 2,
-    });
-    expect(prisma.item.findMany.mock.calls[1][0].where.quantity).toEqual({
-      gte: 5,
-    });
+    const wheres = prisma.item.findMany.mock.calls
+      .filter(([args]) => args.select)
+      .map(([args]) => args.where.quantity);
+    expect(wheres).toEqual([{ gte: 2 }, { gte: 5 }]);
   });
 
-  it('filters by collection number, pokedex number and secret cards', async () => {
+  it('filters by collection number, national Pokédex number and secret cards', async () => {
     const { prisma, service } = setup();
 
     await service.list(USER_A, {
       ...baseFilters,
       number: '136',
-      pokedex: 133,
+      nationalPokedexNumber: 133,
       secret: true,
     });
 
@@ -385,9 +524,61 @@ describe('ItemsService.list', () => {
     });
   });
 
-  it('paginates and reports the total', async () => {
+  it('finds the personal cards with setId=personal', async () => {
     const { prisma, service } = setup();
-    prisma.item.count.mockResolvedValue(45);
+
+    await service.list(USER_A, { ...baseFilters, setId: 'personal' });
+
+    expect(prisma.item.findMany.mock.calls[0][0].where.card).toEqual({
+      setId: null,
+    });
+  });
+
+  it('answers the Android page shape: items, page, pageSize, total', async () => {
+    const { service } = setup();
+
+    const result = await service.list(USER_A, baseFilters);
+
+    expect(Object.keys(result).sort()).toEqual([
+      'items',
+      'page',
+      'pageSize',
+      'total',
+    ]);
+    expect(result.items[0]).toEqual({
+      id: '1',
+      card: expect.objectContaining({
+        id: 'swsh3-136',
+        setName: 'Darkness Ablaze',
+        printedTotal: 189,
+        number: '136',
+        nationalPokedexNumbers: [133],
+        availableFinishes: ['normal', 'holo', 'reverse'],
+        isLocal: false,
+      }),
+      finish: 'holo',
+      quantity: 3,
+      duplicates: 2,
+      scanned: false,
+    });
+  });
+
+  it('paginates the sorted possessions and reports the total of all of them', async () => {
+    const { prisma, service } = setup();
+    const all = Array.from({ length: 45 }, (_, index) =>
+      row({
+        id: index + 1,
+        cardId: `card-${String(index).padStart(2, '0')}`,
+        card: {
+          ...CARD,
+          id: `card-${String(index).padStart(2, '0')}`,
+          name: `Card ${String(index).padStart(2, '0')}`,
+        },
+      }),
+    );
+    prisma.item.findMany.mockImplementation((args: { select?: unknown }) =>
+      Promise.resolve(args.select ? all : all.slice(20, 30)),
+    );
 
     const result = await service.list(USER_A, {
       ...baseFilters,
@@ -395,14 +586,25 @@ describe('ItemsService.list', () => {
       pageSize: 10,
     });
 
-    expect(prisma.item.findMany.mock.calls[0][0]).toMatchObject({
-      skip: 20,
-      take: 10,
-    });
+    expect(prisma.item.findMany.mock.calls[1][0].where.id.in).toEqual(
+      all.slice(20, 30).map((entry) => entry.id),
+    );
     expect(result).toMatchObject({ page: 3, pageSize: 10, total: 45 });
+    expect(result.items.map((item) => item.id)).toEqual(
+      all.slice(20, 30).map((entry) => String(entry.id)),
+    );
   });
 
-  it('computes doubles per card and finish: max(quantity - 1, 0)', async () => {
+  it('does not load a page beyond the results', async () => {
+    const { prisma, service } = setup();
+
+    const result = await service.list(USER_A, { ...baseFilters, page: 9 });
+
+    expect(result).toMatchObject({ items: [], page: 9, total: 1 });
+    expect(prisma.item.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('computes duplicates per card and finish: max(quantity - 1, 0)', async () => {
     const { prisma, service } = setup();
     prisma.item.findMany.mockResolvedValue([
       row({ id: 1, finish: 'normal', quantity: 1 }),
@@ -411,21 +613,40 @@ describe('ItemsService.list', () => {
 
     const result = await service.list(USER_A, baseFilters);
 
-    expect(result.data.map((item) => item.doubles)).toEqual([0, 1]);
+    expect(result.items.map((item) => item.duplicates)).toEqual([0, 1]);
+    expect(result.items[0]).not.toHaveProperty('doubles');
   });
 
-  it('sorts by quantity with the requested direction', async () => {
+  it('returns the items in the order of the requested sort', async () => {
     const { prisma, service } = setup();
+    const few = row({
+      id: 1,
+      cardId: 'few',
+      quantity: 1,
+      card: { ...CARD, id: 'few', name: 'Few' },
+    });
+    const many = row({
+      id: 2,
+      cardId: 'many',
+      quantity: 9,
+      card: { ...CARD, id: 'many', name: 'Many' },
+    });
+    prisma.item.findMany.mockImplementation(
+      (args: { select?: unknown; where: { id?: { in: number[] } } }) =>
+        Promise.resolve(args.select ? [few, many] : [few, many]),
+    );
 
-    await service.list(USER_A, {
+    const mostFirst = await service.list(USER_A, {
       ...baseFilters,
       sort: 'quantity',
-      order: 'desc',
+    });
+    const fewestFirst = await service.list(USER_A, {
+      ...baseFilters,
+      sort: 'quantity_asc',
     });
 
-    expect(prisma.item.findMany.mock.calls[0][0].orderBy[0]).toEqual({
-      quantity: 'desc',
-    });
+    expect(mostFirst.items.map((item) => item.id)).toEqual(['2', '1']);
+    expect(fewestFirst.items.map((item) => item.id)).toEqual(['1', '2']);
   });
 });
 
@@ -553,18 +774,69 @@ describe('ItemsService.update merge keeps scanned', () => {
 });
 
 describe('ItemsService.update finish and quantity together', () => {
-  it('refuses finish + quantity when the target finish exists, and writes nothing', async () => {
+  it('replaces the quantity of the source, then merges: 2 holo + 4 reverse, input 3 reverse -> 7 reverse', async () => {
     const { prisma, service } = setup();
     prisma.item.findFirst.mockResolvedValue(
-      row({ id: 1, finish: 'normal', quantity: 5 }),
+      row({ id: 1, finish: 'holo', quantity: 2 }),
     );
     prisma.item.findUnique.mockResolvedValue(
-      row({ id: 2, finish: 'holo', quantity: 2 }),
+      row({ id: 2, finish: 'reverse', quantity: 4 }),
+    );
+    prisma.binderCard.findMany.mockResolvedValue([]);
+    prisma.item.update.mockResolvedValue(
+      row({ id: 2, finish: 'reverse', quantity: 7 }),
     );
 
-    await expect(
-      service.update(USER_A, 1, { finish: 'holo', quantity: 3 }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    const result = await service.update(USER_A, 1, {
+      finish: 'reverse',
+      quantity: 3,
+    });
+
+    expect(prisma.item.delete).toHaveBeenCalledWith({ where: { id: 1 } });
+    expect(prisma.item.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 2 },
+        data: { quantity: { increment: 3 }, scanned: false },
+      }),
+    );
+    expect(result).toMatchObject({ id: '2', finish: 'reverse', quantity: 7 });
+  });
+
+  it('without a quantity, the merge keeps the whole quantity of the source', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(
+      row({ id: 1, finish: 'holo', quantity: 2 }),
+    );
+    prisma.item.findUnique.mockResolvedValue(
+      row({ id: 2, finish: 'reverse', quantity: 4 }),
+    );
+    prisma.binderCard.findMany.mockResolvedValue([]);
+    prisma.item.update.mockResolvedValue(row({ id: 2, quantity: 6 }));
+
+    await service.update(USER_A, 1, { finish: 'reverse' });
+
+    expect(prisma.item.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { quantity: { increment: 2 }, scanned: false },
+      }),
+    );
+  });
+
+  it('answers 409 QUANTITY_OVERFLOW when the merged total exceeds a 32 bit integer, and writes nothing', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(
+      row({ id: 1, finish: 'holo', quantity: 2 }),
+    );
+    prisma.item.findUnique.mockResolvedValue(
+      row({ id: 2, finish: 'reverse', quantity: 2147483647 }),
+    );
+
+    const failure = await service
+      .update(USER_A, 1, { finish: 'reverse', quantity: 1 })
+      .catch((error) => error);
+
+    expect(failure).toBeInstanceOf(ConflictException);
+    expect(failure.getResponse()).toMatchObject({ code: 'QUANTITY_OVERFLOW' });
     expect(prisma.item.update).not.toHaveBeenCalled();
     expect(prisma.item.delete).not.toHaveBeenCalled();
     expect(prisma.binderCard.updateMany).not.toHaveBeenCalled();
@@ -599,7 +871,7 @@ describe('ItemsService.remove', () => {
     const { prisma, service } = setup();
     prisma.item.deleteMany.mockResolvedValue({ count: 1 });
 
-    await expect(service.remove(USER_A, 1)).resolves.toEqual({ deleted: true });
+    await expect(service.remove(USER_A, 1)).resolves.toEqual({ id: '1' });
     expect(prisma.item.deleteMany).toHaveBeenCalledWith({
       where: { id: 1, userId: USER_A },
     });
@@ -609,9 +881,10 @@ describe('ItemsService.remove', () => {
     const { prisma, service } = setup();
     prisma.item.deleteMany.mockResolvedValue({ count: 0 });
 
-    await expect(service.remove(USER_B, 1)).rejects.toBeInstanceOf(
-      NotFoundException,
-    );
+    const failure = await service.remove(USER_B, 1).catch((error) => error);
+
+    expect(failure).toBeInstanceOf(NotFoundException);
+    expect(failure.getResponse()).toMatchObject({ code: 'ITEM_NOT_FOUND' });
   });
 });
 

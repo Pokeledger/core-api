@@ -210,17 +210,18 @@ complétion d'un set. Recréer la même carte (nom et numéro) réutilise la car
 existante du compte.
 
 Filtres de `GET /collection/items`, tous combinables : `name`, `setId`,
-`supertype`, `rarity`, `number` (numéro de collection), `pokedex` (numéro national),
-`secret` (`true`/`false`), `finish`, `minQuantity`, `doublesOnly`. Tri : `sort`
-(`set`, `name`, `quantity`) et `order` (`asc`, `desc`). Le tri par défaut est le set
-puis le numéro de collection ; le numéro étant un texte, l'ordre est alphabétique
-(`1`, `170`, `2`). Pagination : `page` (1 par défaut) et `pageSize` (20 par défaut,
+`supertype`, `rarity`, `number` (numéro de collection), `nationalPokedexNumber` (numéro national),
+`secret` (`true`/`false`), `cardId`, `finish`, `quantity`, `minQuantity`, `doublesOnly`. Tri : `sort`
+(`name`, `set`, `rarity`, `quantity`, `quantity_asc`, sens fixe pour chaque valeur). Le tri par défaut est
+`name` ; avec `set`, le numéro de collection se trie par ses premiers chiffres (`25` avant `133`). Les
+possessions d'une même carte restent ensemble. Pagination : `page` (1 par défaut) et `pageSize` (20 par défaut,
 100 au maximum). Une carte dont `is_secret` est vide n'est pas comptée comme secrète.
 
 Toutes les erreurs ont le même format que les autres services :
 `{ "statusCode": 404, "code": "NOT_FOUND", "message": "..." }`. Les codes sont
-`VALIDATION_FAILED` (400), `UNAUTHORIZED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404),
-`CONFLICT` (409), `SERVICE_UNAVAILABLE` (503) et `INTERNAL_ERROR` (500, sans détail).
+`VALIDATION_FAILED` (400, avec `errors` : un `{ field, code }` par champ), `UNAUTHORIZED` (401),
+`FORBIDDEN` (403), `NOT_FOUND` (404), `CARD_NOT_FOUND` et `ITEM_NOT_FOUND` (404, lus par Android),
+`CONFLICT` (409), `QUANTITY_OVERFLOW` (409), `SERVICE_UNAVAILABLE` (503) et `INTERNAL_ERROR` (500, sans détail).
 Le contrat complet, avec des exemples, est dans
 [docs/api-inventaire.md](docs/api-inventaire.md).
 
@@ -230,8 +231,9 @@ cherche dans le nom de la carte du catalogue. La recherche de nom est partielle
 et insensible à la casse.
 
 Les routes `GET /catalog/cards` et `GET /catalog/cards/:id` exigent une session valide.
-`GET /cards` et `GET /cards/:id` restent des alias temporaires (Android les appelle encore) : à retirer
-quand l'application utilisera `catalog/cards`.
+L'ancien chemin `GET /cards` n'existe plus. La liste répond `{ "items", "page", "pageSize", "total" }` ;
+chaque carte a la forme lue par Android (voir `docs/api-inventaire.md`) ; une carte inconnue donne
+`404 CARD_NOT_FOUND`.
 Elles donnent accès aux cartes officielles et aux cartes locales appartenant
 à l'utilisateur. Une carte absente ou appartenant à un autre compte donne
 `404`. La liste contient uniquement les identifiants, triés par `id` ;
@@ -249,7 +251,7 @@ de 1 à 100, défaut 20). Les pages au-delà des résultats retournent `[]`.
 Les critères de carte de `GET /catalog/cards` sont **les mêmes** que ceux de `GET /collection/items`
 (code commun : `src/cards/card-criteria.ts`) : `name` (contient, sans casse),
 `setId`, `rarity`, `supertype` et `number` (numéro de collection) en
-correspondance exacte sans casse, `pokedex` (numéro national, entier ≥ 1) et
+correspondance exacte sans casse, `nationalPokedexNumber` (numéro national, entier ≥ 1) et
 `secret` (`true` ou `false` ; une valeur inconnue n'est pas « secrète »).
 S'ajoute `type`, propre au catalogue : un élément du tableau `types`, appliqué
 en mémoire après les autres filtres en base. Plusieurs filtres sont combinés

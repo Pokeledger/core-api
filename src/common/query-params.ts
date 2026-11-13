@@ -15,13 +15,22 @@ export function rejectUnknownQuery(
   }
 }
 
-export function textOf(value: unknown, name: string): string {
+export function textOf(
+  value: unknown,
+  name: string,
+  maxLength?: number,
+): string {
   if (typeof value !== 'string') {
     throw badRequest(`Query parameter ${name} must be a single string`);
   }
   const text = value.trim();
   if (!text) {
     throw badRequest(`Query parameter ${name} must be a non-empty string`);
+  }
+  if (maxLength !== undefined && text.length > maxLength) {
+    throw badRequest(
+      `Query parameter ${name} must be at most ${maxLength} characters`,
+    );
   }
   return text;
 }
