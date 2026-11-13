@@ -1,0 +1,83 @@
+# Changelog
+
+Toutes les modifications notables de PokeLedger Core API sont consignées ici.
+Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le projet suit le [versionnement sémantique](https://semver.org/lang/fr/).
+
+## [0.1.0] - 2026-11-12
+
+Première version de Core API : socle NestJS et Prisma, inventaire, classeurs, catalogue, sessions et CI. Version préliminaire (0.x) : le contrat d'API peut encore changer.
+
+### Ajouté
+
+#### Socle et exploitation
+- Socle NestJS 12 avec Prisma 7 (adaptateur PostgreSQL et compilateur de requêtes WebAssembly, sans moteur natif).
+- `GET /health/live` : vérifie que le processus répond, pas la disponibilité de PostgreSQL.
+- Docker : image de déploiement (`Dockerfile`) et `compose.yaml` de développement avec rechargement de `src/` (PR #8) ; test de fumée `test/docker-prisma-smoke.sh` documenté dans le README.
+- Migrations : commande `npm run migrate:deploy` et cible Docker `migrate`. Le journal des migrations Prisma est créé d'avance dans le schéma `collection` (`prisma/init-migration-journal.sql`), sinon Prisma refuse de migrer (P3005) car `catalog` contient déjà un autre historique.
+- Une seule migration de départ `collection_init`, à la place des sept anciennes qui partaient de tables jamais créées. La table des classeurs est `collection.binders` (`@@map`) ; un test vérifie que chaque modèle a un `@@map`.
+
+#### Sessions et sécurité
+- Garde de session : l'utilisateur vient toujours de la session, jamais de l'adresse ni du corps de la requête. La ressource d'un autre utilisateur répond 404 (RM-SEC-02).
+- `PgSessionLookup` : lecture seule de `auth.sessions` en production (hash du token, expiration décidée par la base, rôle connu). Core ne modifie jamais le schéma `auth`.
+- Hors production, `MockSessionLookup` (jetons `mock-token-user-a` et `mock-token-user-b`), refusé en production. Core plantait au démarrage en production avant l'ajout de `PgSessionLookup`.
+- Toutes les routes métier exigent `Authorization: Bearer <jeton>` ; sans jeton valide, 401 `UNAUTHORIZED`.
+
+#### Inventaire (`/collection/items`)
+- Une ligne par utilisateur, carte et finition, qui porte la quantité (RM-INV-01). Finitions : `normal`, `holo`, `reverse` (RM-INV-03). Une finition dont `has_*` vaut `false` est refusée (400).
+- `POST /collection/items` : ajout cumulatif atomique ; 201 pour une nouvelle possession, 200 pour un cumul. Le champ `scanned` est facultatif et un ajout non scanné ne remet jamais `scanned` à `false`.
+- `GET /collection/items` : liste paginée `{ items, page, pageSize, total }` avec les doubles. Filtres combinables : `name`, `setId` (y compris `personal`), `supertype`, `rarity`, `number`, `nationalPokedexNumber`, `secret`, `cardId`, `finish`, `quantity`, `minQuantity`, `doublesOnly`. Tris `name` (défaut), `set`, `rarity`, `quantity`, `quantity_asc`, à sens fixe. Pagination : `page` (1 par défaut), `pageSize` (20 par défaut, 100 au maximum).
+- `PATCH /collection/items/:id` : modification de la quantité ou de la finition ; une finition déjà présente est fusionnée sans perte (la quantité saisie remplace celle de la source, puis les lignes fusionnent).
+- `DELETE /collection/items/:id` : retire la possession et ses liens aux classeurs, répond `{ id }`.
+- `POST /collection/items/local` : carte locale (hors catalogue), créée seulement si catalog-sync répond « absent » (RM-CAT-12). « Trouvée » donne 409, « indisponible » donne 503.
+
+#### Classeurs (`/binders`)
+- Un classeur est un lien vers une possession avec une position, sans quantité (RM-BND-09, RM-BND-10). L'inventaire est le classeur par défaut, virtuel.
+- Routes : `GET`, `POST`, `PUT` et `DELETE /binders`, plus `GET`, `POST`, `PUT` et `DELETE /binders/:binderId/items`. Supprimer un classeur supprime ses liens, jamais les possessions.
+- Contrôle du propriétaire sur toutes les routes. Le déplacement dans un classeur est atomique.
+
+#### Catalogue (`/catalog/cards`)
+- `GET /catalog/cards` et `GET /catalog/cards/:id` : cartes officielles et cartes locales de l'utilisateur. Réponse de liste `{ items, page, pageSize, total }`, cartes au format lu par Android. Une carte inconnue donne 404 `CARD_NOT_FOUND`.
+- Filtres identiques à ceux de l'inventaire (code commun `src/cards/card-criteria.ts`), plus `type`. La recherche par `name` est partielle et insensible à la casse.
+- Vérification d'une carte absente de la base locale auprès de catalog-sync par BullMQ et Redis (job `verify`, 3 secondes au plus) : 404 si absente, 503 si indisponible. `REDIS_URL` est obligatoire en production ; hors production, une doublure répond toujours « absent ».
+- Modèles Prisma `Card`, `CatalogSet` et `CatalogSyncRun`, copiés de catalog-sync (écart avec la base nul).
+
+#### Contrat d'erreurs
+- Format commun `{ statusCode, code, message }` sur tout Core. Codes : `VALIDATION_FAILED` (400, avec `errors` par champ : `REQUIRED`, `NOT_INTEGER`, `NOT_POSITIVE`, `TOO_LARGE`, `INVALID`, `NOT_AVAILABLE`), `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CARD_NOT_FOUND`, `ITEM_NOT_FOUND`, `CONFLICT`, `QUANTITY_OVERFLOW` (409), `SERVICE_UNAVAILABLE` (503) et `INTERNAL_ERROR` (500, sans détail).
+- Contrat complet et exemples : `docs/api-inventaire.md`.
+
+#### Intégration continue
+- Bitbucket Pipelines sur chaque pull request, avec deux étapes en parallèle : « Qualité du code » (lint, build, tests, sans IA) et « Claude review » (revue au format P0 à P3 avec verdict de merge, relue en plusieurs parties pour les gros diffs). Le tout tourne sur les runners auto-hébergés du cours.
+- Consignes de revue lues depuis la branche cible (`.claude/review-instructions.md`), pour qu'une PR ne puisse pas modifier les consignes qui jugent son propre diff.
+
+#### Tests
+- Tests unitaires et e2e HTTP qui simulent Prisma.
+- `npm run test:db` : tests contre un vrai PostgreSQL (`TEST_DATABASE_URL`, ignorés sans cette variable), dont cinq premiers ajouts simultanés qui doivent donner une seule création.
+
+### Modifié
+- Alignement du catalogue et de l'inventaire sur le contrat Android, qui est la référence (PR #25) : `GET /collection/items` répond `{ items, ... }` ; une possession a un `id` texte et `duplicates` ; le filtre `pokedex` devient `nationalPokedexNumber` ; plus de paramètre `order` (tris à sens fixe).
+- Filtres de carte partagés entre le catalogue et l'inventaire (PR #24). `name` cherche désormais par contenu (avant : égalité exacte) ; `GET /cards` gagne `number`, `pokedex` et `secret`.
+- Les paramètres vides (`name=`), répétés ou inconnus sont refusés (400) partout.
+
+### Supprimé
+- `GET /cards` et `GET /cards/:id` (alias temporaires), remplacés par `GET /catalog/cards` et `GET /catalog/cards/:id`.
+- Les anciens modèles `BinderCard` et `CardState` (jamais appliqués à une base partagée), remplacés par `items` et `binder_cards`.
+
+### Corrigé
+- Les caractères `%`, `_` et `\` saisis dans les filtres sont des caractères ordinaires et non des jokers : `name=%` et `setId=%` renvoyaient auparavant toutes les cartes.
+- Un entier hors limites 32 bits (par exemple `pokedex`) répond 400 et non 500.
+- Un cumul de quantité qui dépasse la limite répond 409 `QUANTITY_OVERFLOW` et non 500. L'erreur se reconnaît par le code Prisma `P2020` ou le SQLSTATE `22003`, et non par un texte dans l'erreur sérialisée (qui produisait de faux 409).
+- Le statut 201 ou 200 d'un ajout se lit dans le résultat de l'upsert et non dans une lecture préalable (course entre deux premiers ajouts simultanés).
+- Déplacement dans un classeur : un `updateMany` atomique remplace `findFirst` puis `update` ; si le lien disparaît entre-temps, la réponse est 404 et non 500 (`P2025`).
+- Vérification Redis : une seule échéance couvre l'ouverture de la connexion, l'envoi du job et l'attente ; une ouverture qui échoue n'est plus conservée (auparavant, Redis injoignable bloquait la requête).
+- Fusion de finition sans perte (400 si la finition cible existe déjà) ; la fusion garde `scanned = true` de la cible ; la carte locale est unique et ce contrôle est refait dans la transaction sérialisable.
+- Rejeu des conflits d'écriture du pilote PostgreSQL (5 essais, pause aléatoire) et relance de l'erreur d'origine après 3 `P2002`.
+- Expiration des sessions décidée par la base (`now()` SQL).
+- Étape de revue Claude : `scripts/prepare-review.mjs` et son test, absents du dépôt, faisaient échouer la revue ; fins de ligne LF rétablies.
+
+### Limites connues
+- Pas encore de routes pour les objectifs, l'historique et l'import/export (prévus au MVP).
+- Les pull requests ouvertes ne sont pas incluses dans cette version : #26 (wishlist et objective), #27 (déclenchement admin du catalog-sync), #28 (image scan).
+- Annoncés comme hors de la PR #25 et pas encore implémentés : `GET /sets`, `GET /pokemon`, `collection/sets`, summary, photo et cover, tri du nom par pertinence, normalisation du numéro de collection.
+- Le README décrit encore le projet comme « fondation en développement » : le garder à l'esprit avant une exposition en production.
+
+[0.1.0]: https://bitbucket.org/cstjean/pokeledger-core-api/commits/tag/v0.1.0
