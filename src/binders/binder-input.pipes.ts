@@ -3,6 +3,8 @@ import {
   Injectable,
   type PipeTransform,
 } from '@nestjs/common';
+import { MAX_NAME_LENGTH } from '../cards/card-criteria';
+import { rejectUnknownQuery, textOf } from '../common/query-params';
 
 export interface CreateBinderInput {
   name: string;
@@ -126,13 +128,8 @@ export class BinderFiltersPipe implements PipeTransform<
   BinderFilters
 > {
   transform(query: Record<string, unknown>): BinderFilters {
-    const unknown = Object.keys(query).filter((name) => name !== 'name');
-    if (unknown.length > 0)
-      throw bad(`Unknown query parameter: ${unknown.join(', ')}`);
+    rejectUnknownQuery(query, ['name']);
     if (query.name === undefined) return {};
-    if (typeof query.name !== 'string' || !query.name.trim()) {
-      throw bad('Query parameter name must be a non-empty string');
-    }
-    return { name: query.name.trim() };
+    return { name: textOf(query.name, 'name', MAX_NAME_LENGTH) };
   }
 }
