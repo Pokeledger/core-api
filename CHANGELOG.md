@@ -73,6 +73,10 @@ Première version de Core API : socle NestJS et Prisma, inventaire, classeurs, c
 - Fusion de finition sans perte (400 si la finition cible existe déjà) ; la fusion garde `scanned = true` de la cible ; la carte locale est unique et ce contrôle est refait dans la transaction sérialisable.
 - Rejeu des conflits d'écriture du pilote PostgreSQL (5 essais, pause aléatoire) et relance de l'erreur d'origine après 3 `P2002`.
 - Expiration des sessions décidée par la base (`now()` SQL).
+- `GET /binders?name=%` ou `name=_` renvoyait tous les classeurs : le filtre `name` des classeurs échappe désormais `%`, `_` et `\`, comme celui des cartes (`escapeLike`, partagé).
+- `PATCH /collection/items/:id` avec `{ "scanned": false }` remettait une possession scannée à `false` : `scanned` ne revient plus jamais à `false`, comme à l'ajout et à la fusion.
+- Création d'une carte locale : le nom n'était pas échappé dans la recherche de la carte existante, donc un nom comme `%` ou `M_` pouvait ajouter la quantité à une autre carte locale de même numéro.
+- Le filtre `name` de `GET /binders` réutilise la validation partagée (`rejectUnknownQuery`, `textOf`) : message d'erreur uniforme et longueur limitée à 100 caractères.
 - Étape de revue Claude : `scripts/prepare-review.mjs` et son test, absents du dépôt, faisaient échouer la revue ; fins de ligne LF rétablies.
 
 ### Limites connues
