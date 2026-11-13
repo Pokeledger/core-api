@@ -28,6 +28,7 @@ Première version de Core API : socle NestJS et Prisma, inventaire, classeurs, c
 - `GET /collection/items` : liste paginée `{ items, page, pageSize, total }` avec les doubles. Filtres combinables : `name`, `setId` (y compris `personal`), `supertype`, `rarity`, `number`, `nationalPokedexNumber`, `secret`, `cardId`, `finish`, `quantity`, `minQuantity`, `doublesOnly`. Tris `name` (défaut), `set`, `rarity`, `quantity`, `quantity_asc`, à sens fixe. Pagination : `page` (1 par défaut), `pageSize` (20 par défaut, 100 au maximum).
 - `PATCH /collection/items/:id` : modification de la quantité ou de la finition ; une finition déjà présente est fusionnée sans perte (la quantité saisie remplace celle de la source, puis les lignes fusionnent).
 - `DELETE /collection/items/:id` : retire la possession et ses liens aux classeurs, répond `{ id }`.
+- Colonne facultative `imageScanned` (texte) sur `collection.items`, ajoutée par la migration `20261111090000_add_item_image_scanned`. Son usage par les routes n'est pas encore documenté.
 - `POST /collection/items/local` : carte locale (hors catalogue), créée seulement si catalog-sync répond « absent » (RM-CAT-12). « Trouvée » donne 409, « indisponible » donne 503.
 
 #### Classeurs (`/binders`)
