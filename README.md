@@ -267,6 +267,25 @@ Le détail retourne les champs `id`, `providerId`, `ownerId`, `setId`, `name`,
 `evolvesFrom`, `imageSmall`, `imageLarge`, `isSecret`, `hasNormal`, `hasHolo`,
 `hasReverse`, `status` et `updatedAt`. Les données inconnues restent `null`.
 
+### Synchronisation du catalogue
+
+Core ne parle jamais directement à Cardex. Les routes suivantes publient des
+travaux dans Redis pour le worker `catalog-sync` et permettent de suivre le même
+`runId` dans `catalog.sync_runs` :
+
+| Méthode et route | Réponse | Portée |
+| --- | --- | --- |
+| `POST /catalog/verify` | `found`, `absent` ou `unavailable` | Session Bearer requise |
+| `POST /admin/catalog/sync` | `{ "runId": "..." }` | Session Bearer avec rôle `admin`; `mode`: `full` ou `incremental` |
+| `GET /admin/catalog/sync/:runId` | État, bilan, erreurs et point de reprise | Session Bearer avec rôle `admin` |
+
+Le déclenchement automatique lance une synchronisation `incremental` à 03:00 UTC
+chaque jour. Il est activé par défaut et peut être désactivé avec
+`CATALOG_SYNC_SCHEDULE_ENABLED=false`. Redis et le worker `catalog-sync` doivent
+être disponibles pour exécuter les travaux.
+
+Tous les services Core et catalog-sync doivent partager le même `REDIS_URL`.
+
 ## Commandes de développement
 
 ```sh

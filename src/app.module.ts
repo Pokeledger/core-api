@@ -1,18 +1,29 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ApiExceptionFilter } from './common/http-exception.filter';
 import { CardsModule } from './cards/cards.module';
+import { CatalogSyncModule } from './catalog/catalog-sync.module';
+import { CatalogSyncScheduler } from './catalog/catalog-sync-scheduler.service';
 import { BindersModule } from './binders/binders.module';
 import { CollectionModule } from './collection/collection.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
-  imports: [PrismaModule, CardsModule, BindersModule, CollectionModule],
+  imports: [
+    ScheduleModule.forRoot(),
+    PrismaModule,
+    CardsModule,
+    BindersModule,
+    CollectionModule,
+    CatalogSyncModule,
+  ],
   controllers: [AppController],
   providers: [
     AppService,
+    CatalogSyncScheduler,
     { provide: APP_FILTER, useClass: ApiExceptionFilter },
   ],
 })
