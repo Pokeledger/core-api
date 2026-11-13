@@ -48,3 +48,15 @@ Thumbs.db
 *.mov
 *.wmv
 
+
+/src/generated/prisma
+
+# Local environment and build artifacts
+.env
+.env.*.local
+.env.local
+coverage/
+.nyc_output/
+*.tsbuildinfo
+*.db
+*.db-journal

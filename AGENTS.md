@@ -1,0 +1,114 @@
+# AGENTS.md
+
+## Contexte du projet (commun à tous les repos PokeLedger)
+
+PokeLedger est une application Android (Kotlin/Compose) pour inventorier sa collection de cartes
+Pokémon (scan OCR), l'organiser en classeurs virtuels et suivre ses objectifs. Projet de session 5
+(420-5B6-ST, Équipe 1). Le **repo d'orchestration** `pokeledger-infra` contient la documentation
+complète et la stack Docker (`./start-all.sh`).
+
+```
+  App Android ──► AUTH (comptes, sessions)      ──┐
+       │                                         ├─► PostgreSQL (auth · catalog · collection · goals · history)
+       └───────► CORE (tout le métier) ──► Redis ──► catalog-sync ──► CARDEX (API externe)
+```
+
+**Règles à ne jamais enfreindre**
+1. L'app parle seulement à **Auth** et **Core**. Jamais à catalog-sync.
+2. **Core ne parle jamais à Cardex.** Seul catalog-sync lui parle (lots et vérifications unitaires).
+3. Core lit le catalogue dans **notre base**, pas sur Cardex.
+4. Authentification par **session en base** (pas de JWT) : Auth crée une ligne dans `auth.sessions` (hash du token, `user_id`, `role`, expiration) ; Core vérifie le token en **lecture seule** dans cette table (`SELECT` sur `auth.sessions` uniquement, jamais `auth.users`, jamais d'écriture). `role` = `user` | `admin`.
+   Pas de clé étrangère SQL vers `auth.users`. Détail : docs/03 §6 du repo d'infra.
+5. Un schéma Postgres par domaine, **un rôle par service** ; **seul Auth** touche `auth`.
+6. Import/export = **module de Core** (requêtes synchrones). Il n'y a pas de worker import-export.
+7. Finitions : **`normal`, `holo`, `reverse`** seulement. Doubles = `max(quantité − 1, 0)` **par carte ET finition**.
+8. Numéro Pokédex ≠ numéro de collection ≠ identifiant fournisseur : ne jamais les substituer.
+9. Ne rien inventer : donnée absente = signalée. Sujet ouvert (voir « points ouverts ») = on propose et on demande.
+
+**Documentation de référence** (repo `pokeledger-infra`, branche `develop`)
+- [Règles métier (IDs `RM-*`, source de vérité)](https://bitbucket.org/cstjean/pokeledger-infra/src/develop/docs/02-regles-metier.md)
+- [Architecture et workflows](https://bitbucket.org/cstjean/pokeledger-infra/src/develop/docs/03-architecture.md)
+- [Glossaire](https://bitbucket.org/cstjean/pokeledger-infra/src/develop/docs/08-glossaire.md) · [Points ouverts](https://bitbucket.org/cstjean/pokeledger-infra/src/develop/docs/09-points-ouverts.md) · [Résumé d'architecture](https://bitbucket.org/cstjean/pokeledger-infra/src/develop/docs/architecture-resume.md)
+
+**Conventions d'équipe** : prose en français, code et identifiants en anglais · branches `develop` (dev) / `main`
+(production taguée) · branches de travail préfixées par la clé Jira `P2A26E1-<n>` · une PR approuvée par un collègue
+**et** un agent IA, CI verte · définition de terminé : critères vérifiés avec preuve, tests et analyse au terminal et en CI,
+vérification par requêtes API, doc et contrats à jour · ne jamais déclarer testé ce qui ne l'a pas été.
+
+---
+
+## Ce repo : `pokeledger-core-api`
+
+Core vérifie la session (`auth.sessions`, lecture seule), expose le métier (catalogue, inventaire, classeurs, objectifs, historique, statistiques, import/export,
+routes `/admin/*` réservées au rôle `admin`) et lit le catalogue dans la base locale. Règles métier : `RM-CAT`, `RM-SCN`, `RM-INV`,
+`RM-BND`, `RM-GOL`, `RM-HIS`, `RM-STA`, `RM-IMX`, `RM-ACC-14/15`. Le reste de ce fichier est propre à Core (en anglais).
+
+
+## Project context
+
+PokeLedger is an Android application for managing Pokémon card collections.
+This repository is the NestJS Core API, not the Auth service or a worker.
+Read `docs/PokeLedger-Architecture-Backend.pdf` for the target architecture
+and `README.md` for the current implementation and setup. The project-start
+document in `docs/` describes course deliverables, not an API specification.
+Do not treat planned features as already implemented.
+
+## Architecture boundaries
+
+- Auth and Core are separate NestJS deployments. Auth alone handles accounts,
+  login, sessions and the `auth` PostgreSQL schema. Core must not write `auth.*`, must read
+  only `auth.sessions` (SELECT, never `auth.users`) and must not expose `/auth/*` endpoints.
+- Core handles catalog, collection, goals, history **and import/export (a Core module)**.
+  `catalog-sync` is a separate worker, not exposed over HTTP. **Core never calls Cardex**:
+  it reads the local `catalog` schema and asks catalog-sync (Redis job `verify`) to check Cardex.
+- The target is one PostgreSQL database with domain schemas (`auth`, `catalog`,
+  `collection`, `goals`, `history`) and one Redis instance for BullMQ queues.
+  Auth does not use Redis. Jobs use polling in the MVP.
+- Core **owns** the `catalog`, `collection`, `goals` and `history` schemas and runs their migrations
+  **with the `core_svc` role** (the workers' privileges rely on `DEFAULT PRIVILEGES FOR ROLE core_svc`).
+  This repository's Prisma schema is currently empty: do not create tables, push a schema or
+  introspect a shared database until the reviewed data model is approved (Jira **P2A26E1-135**, "T01").
+  Checkable condition: when T01 is approved, this bullet is replaced by a link to the approved model;
+  as long as no such link appears here, do not create tables. Auth owns `auth.*`.
+- Core must authenticate requests with the bearer token: SHA-256 hash it, then
+  `SELECT user_id, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
+  (no row => 401). `user_id` is the business user ID. Never add a cross-service SQL foreign key to
+  `auth.users`. Contract: infra docs 03 §6. No `JWT_SECRET` anymore. The guard is not implemented yet: do not
+  expose unprotected business endpoints as production-ready. The `SELECT` grant on `auth.sessions` comes
+  from Auth's migration.
+
+## MVP domain constraints
+
+- The catalog provider is **Cardex** (English cards only). Card IDs are opaque provider IDs (e.g. `swsh3-136`).
+- Card finishes are `normal`, `holo` and `reverse` only (client decision; there is no `promo`).
+- Binders are virtual many-to-many groupings and do not change quantities.
+- Import/export is a Core module using **synchronous requests** (no worker, no queue): preview, then
+  confirmed idempotent apply; merge only (never overwrite). The file format is still to be proven
+  against an external app (see infra docs, RM-IMX-02). The only queue is `catalog-sync`
+  (jobs `sync`, `verify`).
+- Prices, friends, history restore and push notifications are outside the MVP.
+  Consult the architecture document before implementing new behavior.
+
+## Development
+
+- Use the existing NestJS, TypeScript and Prisma 7 conventions. PostgreSQL is
+  the target database; do not introduce SQLite as a substitute.
+- Configure local secrets through `.env` using `.env.example` as a template.
+  Never commit credentials or expose them in logs. `DATABASE_URL` must point to
+  a database provisioned separately.
+- The Prisma client is generated into `src/generated/prisma/` and is not
+  versioned. `npm run build`, `npm test` and `npm run test:e2e` generate it.
+- Relevant checks are `npm run build`, `npm run lint`,
+  `npm test -- --runInBand` and `npm run test:e2e -- --runInBand`. Unit and
+  end-to-end tests currently do not verify a real PostgreSQL connection.
+- `GET /health/live` checks only process liveness, not database readiness.
+  Redis, business modules and session protection are not yet implemented.
+
+## Production data: NestJS Observe
+
+This app's production telemetry - traces, errors, logs and metrics - goes to [NestJS Observe](https://observe.nestjs.com). Until `ObserveModule` is registered in `src/app.module.ts`, nothing is sent: `npx @nestjs/observe link` sets it up in one step - it installs `@nestjs/observe`, wires it into the app, and writes the key pair (`OBSERVE_APP_KEY`, `OBSERVE_APP_SECRET`) to `.env`.
+
+When a task depends on how the app behaves in production - an error users hit, a slow endpoint, a failing job, whether a release made things worse - work from that data, not from the code alone:
+
+- The Observe MCP server answers those questions directly: errors with their traces and logs, slow operations, jobs, and what a release changed (`find_regressions`, `diff_release`). It is included on the Pro plan and above. In Claude Code: `claude mcp add observe --transport http https://observe-api.nestjs.com/mcp`, and the client opens a browser to approve. Other clients: https://www.observe.nestjs.com/documentation/mcp
+- Without it, the user can open the request or error in the Observe dashboard and click **Copy agent prompt**, which hands over that page's trace, stack and logs as text.
