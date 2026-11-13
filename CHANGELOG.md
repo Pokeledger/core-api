@@ -5,7 +5,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le pr
 
 ## [0.1.0] - 2026-11-12
 
-Première version de Core API : socle NestJS et Prisma, inventaire, classeurs, catalogue, sessions et CI. Version préliminaire (0.x) : le contrat d'API peut encore changer.
+Première version de Core API : socle NestJS et Prisma, inventaire, classeurs, catalogue, synchronisation du catalogue, sessions et CI. Version préliminaire (0.x) : le contrat d'API peut encore changer.
 
 ### Ajouté
 
@@ -41,6 +41,12 @@ Première version de Core API : socle NestJS et Prisma, inventaire, classeurs, c
 - Filtres identiques à ceux de l'inventaire (code commun `src/cards/card-criteria.ts`), plus `type`. La recherche par `name` est partielle et insensible à la casse.
 - Vérification d'une carte absente de la base locale auprès de catalog-sync par BullMQ et Redis (job `verify`, 3 secondes au plus) : 404 si absente, 503 si indisponible. `REDIS_URL` est obligatoire en production ; hors production, une doublure répond toujours « absent ».
 - Modèles Prisma `Card`, `CatalogSet` et `CatalogSyncRun`, copiés de catalog-sync (écart avec la base nul).
+
+#### Synchronisation du catalogue (PR #27)
+- `POST /catalog/verify` : vérifie une carte auprès de catalog-sync par Redis (`found`, `absent` ou `unavailable`) ; session requise.
+- `POST /admin/catalog/sync` : publie un travail de synchronisation (`mode` : `full` ou `incremental`) et répond `{ "runId": "..." }` ; session avec rôle `admin`.
+- `GET /admin/catalog/sync/:runId` : état, bilan, erreurs et point de reprise du travail (même `runId` que dans `catalog.sync_runs`) ; rôle `admin`.
+- Déclenchement automatique : synchronisation `incremental` chaque jour à 03:00 UTC (`@nestjs/schedule`), activée par défaut et désactivable avec `CATALOG_SYNC_SCHEDULE_ENABLED=false`. Redis et le worker catalog-sync doivent être disponibles ; tous les services doivent partager le même `REDIS_URL`.
 
 #### Contrat d'erreurs
 - Format commun `{ statusCode, code, message }` sur tout Core. Codes : `VALIDATION_FAILED` (400, avec `errors` par champ : `REQUIRED`, `NOT_INTEGER`, `NOT_POSITIVE`, `TOO_LARGE`, `INVALID`, `NOT_AVAILABLE`), `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CARD_NOT_FOUND`, `ITEM_NOT_FOUND`, `CONFLICT`, `QUANTITY_OVERFLOW` (409), `SERVICE_UNAVAILABLE` (503) et `INTERNAL_ERROR` (500, sans détail).
@@ -81,7 +87,7 @@ Première version de Core API : socle NestJS et Prisma, inventaire, classeurs, c
 
 ### Limites connues
 - Pas encore de routes pour les objectifs, l'historique et l'import/export (prévus au MVP).
-- Les pull requests ouvertes ne sont pas incluses dans cette version : #26 (wishlist et objective), #27 (déclenchement admin du catalog-sync), #28 (image scan).
+- Les pull requests ouvertes ne sont pas incluses dans cette version : #26 (wishlist et objective) et #28 (image scan). La PR #27 (déclenchement admin du catalog-sync), mergée dans develop après la création de la branche de release, y est incluse.
 - Annoncés comme hors de la PR #25 et pas encore implémentés : `GET /sets`, `GET /pokemon`, `collection/sets`, summary, photo et cover, tri du nom par pertinence, normalisation du numéro de collection.
 - Le README décrit encore le projet comme « fondation en développement » : le garder à l'esprit avant une exposition en production.
 
