@@ -3,71 +3,244 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import {
+  MOCK_TOKEN_USER_A,
+  MOCK_TOKEN_USER_B,
+  MOCK_USER_A_ID,
+  MOCK_USER_B_ID,
+} from '../src/auth-guard/mock-session.lookup';
 import { PrismaService } from '../src/prisma/prisma.service';
 
-describe('Temporary cards route (e2e)', () => {
-  let app: INestApplication<App>;
-  const originalNodeEnv = process.env.NODE_ENV;
-  const originalFlag = process.env.ENABLE_UNPROTECTED_CARDS_ROUTE;
-  const findMany = jest.fn();
+const asA = { Authorization: `Bearer ${MOCK_TOKEN_USER_A}` };
+const asB = { Authorization: `Bearer ${MOCK_TOKEN_USER_B}` };
+const visibility = (userId: string) => [{ ownerId: null }, { ownerId: userId }];
+const WITH_SET = { set: { select: { name: true, total: true } } };
+const LIST = '/catalog/cards';
+const card = {
+  id: 'swsh3-136',
+  providerId: 'swsh3-136',
+  ownerId: null,
+  setId: 'swsh3',
+  set: { name: 'Darkness Ablaze', total: 189 },
+  name: 'Eevee',
+  collectionNumber: '136',
+  pokedexNumbers: [133],
+  rarity: 'Rare',
+  supertype: 'Pokémon',
+  types: ['Colorless'],
+  subtypes: [],
+  evolvesFrom: null,
+  imageSmall: null,
+  imageLarge: null,
+  isSecret: false,
+  hasNormal: true,
+  hasHolo: true,
+  hasReverse: null,
+  status: 'active',
+  updatedAt: new Date('2026-11-04T10:00:00.000Z'),
+};
+// La carte telle que l'application Android la lit (docs/api/inventory.md).
+const cardView = {
+  id: 'swsh3-136',
+  name: 'Eevee',
+  setId: 'swsh3',
+  setName: 'Darkness Ablaze',
+  number: '136',
+  printedTotal: 189,
+  rarity: 'Rare',
+  supertype: 'Pokémon',
+  types: ['Colorless'],
+  nationalPokedexNumbers: [133],
+  imageSmall: null,
+  evolvesFrom: null,
+  availableFinishes: ['normal', 'holo', 'reverse'],
+  isLocal: false,
+};
+const listArgs = (where: unknown, extra: Record<string, unknown> = {}) => ({
+  where,
+  include: WITH_SET,
+  orderBy: { id: 'asc' },
+  skip: 0,
+  take: 20,
+  ...extra,
+});
 
-  beforeEach(async () => {
-    process.env.NODE_ENV = 'development';
-    process.env.ENABLE_UNPROTECTED_CARDS_ROUTE = 'true';
-    findMany.mockReset().mockResolvedValue([{ id: 'swsh3-136' }]);
+describe('Cards routes (e2e)', () => {
+  let app: INestApplication<App>;
+  const findMany = jest.fn();
+  const findUnique = jest.fn();
+  const count = jest.fn();
+
+  beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
-      .useValue({ card: { findMany } })
+      .useValue({
+        card: { findMany, findUnique, count },
+        $transaction: (operations: Promise<unknown>[]) =>
+          Promise.all(operations),
+      })
       .compile();
     app = module.createNestApplication();
     await app.init();
   });
 
-  afterEach(async () => {
+  afterAll(async () => {
     await app.close();
-    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = originalNodeEnv;
-    if (originalFlag === undefined)
-      delete process.env.ENABLE_UNPROTECTED_CARDS_ROUTE;
-    else process.env.ENABLE_UNPROTECTED_CARDS_ROUTE = originalFlag;
   });
 
-  it('returns all cards without query parameters', async () => {
-    const cards = Array.from({ length: 25 }, (_, index) => ({
-      id: `card-${index}`,
-    }));
-    findMany.mockResolvedValue(cards);
-    await request(app.getHttpServer()).get('/cards').expect(200).expect(cards);
-    expect(findMany).toHaveBeenCalledWith({
-      where: {},
-      select: { id: true },
-      orderBy: { id: 'asc' },
-    });
+  beforeEach(() => {
+    findMany.mockReset().mockResolvedValue([card]);
+    findUnique.mockReset().mockResolvedValue(card);
+    count.mockReset().mockResolvedValue(1);
   });
 
-  it('passes combined filters to the database query', async () => {
-    findMany.mockResolvedValue([
-      { id: 'swsh3-136', types: ['Lightning'] },
-      { id: 'other', types: ['Fire'] },
-    ]);
+  it.each([LIST, `${LIST}/swsh3-136`])(
+    'requires a valid session for %s before querying',
+    async (path) => {
+      for (const authorization of [
+        undefined,
+        'Bearer not-a-known-token-0000',
+        'Basic invalid',
+      ]) {
+        const req = request(app.getHttpServer()).get(path);
+        if (authorization) req.set('Authorization', authorization);
+        await req.expect(401).expect(({ body }) => {
+          expect(body.code).toBe('UNAUTHORIZED');
+        });
+      }
+      expect(findMany).not.toHaveBeenCalled();
+      expect(findUnique).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['/cards', '/cards/swsh3-136'])(
+    'no longer serves the legacy path %s',
+    async (path) => {
+      await request(app.getHttpServer()).get(path).set(asA).expect(404);
+      expect(findMany).not.toHaveBeenCalled();
+      expect(findUnique).not.toHaveBeenCalled();
+    },
+  );
+
+  it('answers the page the Android app reads: items, page, pageSize, total', async () => {
+    count.mockResolvedValue(45);
+
     await request(app.getHttpServer())
-      .get('/cards')
+      .get(LIST)
+      .set(asA)
+      .query({ page: '2', pageSize: '10' })
+      .expect(200)
+      .expect({ items: [cardView], page: 2, pageSize: 10, total: 45 });
+  });
+
+  it('lists cards using the session user, without opt-in', async () => {
+    await request(app.getHttpServer()).get(LIST).set(asA).expect(200);
+    await request(app.getHttpServer()).get(LIST).set(asB).expect(200);
+    for (const [index, userId] of [MOCK_USER_A_ID, MOCK_USER_B_ID].entries()) {
+      expect(findMany.mock.calls[index][0]).toEqual(
+        listArgs({ OR: visibility(userId) }),
+      );
+    }
+  });
+
+  it('combines filters with session visibility', async () => {
+    findMany
+      .mockResolvedValueOnce([
+        { id: 'swsh3-136', types: ['Lightning'] },
+        { id: 'other', types: ['Fire'] },
+      ])
+      .mockResolvedValueOnce([card]);
+    await request(app.getHttpServer())
+      .get(LIST)
+      .set(asA)
       .query({ name: 'PIKACHU', type: 'lightning' })
       .expect(200)
-      .expect([{ id: 'swsh3-136' }]);
-    expect(findMany).toHaveBeenCalledWith({
-      where: { name: { equals: 'PIKACHU', mode: 'insensitive' } },
+      .expect(({ body }) => {
+        expect(body.items.map((item: { id: string }) => item.id)).toEqual([
+          'swsh3-136',
+        ]);
+        expect(body.total).toBe(1);
+      });
+    expect(findMany).toHaveBeenNthCalledWith(1, {
+      where: {
+        AND: [
+          { OR: visibility(MOCK_USER_A_ID) },
+          { name: { contains: 'PIKACHU', mode: 'insensitive' } },
+        ],
+      },
       select: { id: true, types: true },
       orderBy: { id: 'asc' },
     });
   });
 
-  it.each(['page', 'pageSize', 'unknown'])(
+  it('accepts the same card filters as the inventory, with the Android names', async () => {
+    await request(app.getHttpServer())
+      .get(LIST)
+      .set(asA)
+      .query({ number: '136', nationalPokedexNumber: '133', secret: 'false' })
+      .expect(200);
+    expect(findMany).toHaveBeenCalledWith(
+      listArgs({
+        AND: [
+          { OR: visibility(MOCK_USER_A_ID) },
+          {
+            collectionNumber: { equals: '136', mode: 'insensitive' },
+            pokedexNumbers: { has: 133 },
+            OR: [{ isSecret: false }, { isSecret: null }],
+          },
+        ],
+      }),
+    );
+  });
+
+  it.each([
+    'finish=holo',
+    'doublesOnly=true',
+    'name=',
+    'pokedex=25',
+    'nationalPokedexNumber=0',
+    'nationalPokedexNumber=2147483648',
+  ])('rejects the parameter %s without querying', async (query) => {
+    await request(app.getHttpServer())
+      .get(`${LIST}?${query}`)
+      .set(asA)
+      .expect(400);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it.each(['unknown', 'userId'])(
     'rejects unsupported query parameter %s',
     async (parameter) => {
       await request(app.getHttpServer())
-        .get('/cards')
+        .get(LIST)
+        .set(asA)
         .query({ [parameter]: '1' })
+        .expect(400);
+      expect(findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [{ page: '2' }, 20, 20],
+    [{ pageSize: '10' }, 0, 10],
+    [{ page: '3', pageSize: '10' }, 20, 10],
+  ])('passes pagination %j to the database', async (query, skip, take) => {
+    await request(app.getHttpServer())
+      .get(LIST)
+      .set(asA)
+      .query(query)
+      .expect(200);
+    expect(findMany).toHaveBeenCalledWith(
+      listArgs({ OR: visibility(MOCK_USER_A_ID) }, { skip, take }),
+    );
+  });
+
+  it.each(['page=0', 'page=1.5', 'pageSize=101', 'page=1&page=2'])(
+    'rejects invalid pagination %s',
+    async (query) => {
+      await request(app.getHttpServer())
+        .get(`${LIST}?${query}`)
+        .set(asA)
         .expect(400);
       expect(findMany).not.toHaveBeenCalled();
     },
@@ -75,21 +248,37 @@ describe('Temporary cards route (e2e)', () => {
 
   it('rejects repeated filter parameters', async () => {
     await request(app.getHttpServer())
-      .get('/cards?name=one&name=two')
+      .get(`${LIST}?name=one&name=two`)
+      .set(asA)
       .expect(400);
     expect(findMany).not.toHaveBeenCalled();
   });
 
-  it('is disabled without explicit opt-in', async () => {
-    delete process.env.ENABLE_UNPROTECTED_CARDS_ROUTE;
-    await request(app.getHttpServer()).get('/cards').expect(404);
-    await request(app.getHttpServer()).get('/cards?unknown=1').expect(404);
-    expect(findMany).not.toHaveBeenCalled();
+  it('looks up an opaque card ID with session visibility, in the Android shape', async () => {
+    await request(app.getHttpServer())
+      .get(`${LIST}/swsh3-136`)
+      .set(asA)
+      .expect(200)
+      .expect(cardView);
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { id: 'swsh3-136', OR: visibility(MOCK_USER_A_ID) },
+      include: WITH_SET,
+    });
   });
 
-  it('is disabled outside development even with opt-in', async () => {
-    process.env.NODE_ENV = 'production';
-    await request(app.getHttpServer()).get('/cards').expect(404);
-    expect(findMany).not.toHaveBeenCalled();
+  it('returns 404 CARD_NOT_FOUND for absent cards or cards belonging to another user', async () => {
+    findUnique.mockResolvedValue(null);
+    await request(app.getHttpServer())
+      .get(`${LIST}/local-card`)
+      .set(asB)
+      .expect(404)
+      .expect(({ body }) => {
+        expect(body.code).toBe('CARD_NOT_FOUND');
+        expect(body.statusCode).toBe(404);
+      });
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { id: 'local-card', OR: visibility(MOCK_USER_B_ID) },
+      include: WITH_SET,
+    });
   });
 });

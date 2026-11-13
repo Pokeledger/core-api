@@ -66,21 +66,28 @@ Do not treat planned features as already implemented.
   Auth does not use Redis. Jobs use polling in the MVP.
 - Core **owns** the `catalog`, `collection`, `goals` and `history` schemas and runs their migrations
   **with the `core_svc` role** (the workers' privileges rely on `DEFAULT PRIVILEGES FOR ROLE core_svc`).
-  This repository's Prisma schema is currently empty: do not create tables, push a schema or
-  introspect a shared database until the reviewed data model is approved (Jira **P2A26E1-135**, "T01").
-  Checkable condition: when T01 is approved, this bullet is replaced by a link to the approved model;
-  as long as no such link appears here, do not create tables. Auth owns `auth.*`.
+  The Prisma schema holds a COPY of the catalog models of the catalog-sync repository (`Card`,
+  `CatalogSet`, `CatalogSyncRun`: keep it identical, `prisma migrate diff` must stay empty; catalog-sync
+  maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder` and
+  `BinderCard`. `collection.items` holds the single quantity, one row per (user, card, finish)
+  (RM-INV-01, RM-BND-10); `binder_cards` is only a link plus a `position`. The inventory is the
+  virtual default binder (RM-BND-09): it has no row in `Binder`. Migrations run with
+  `npm run migrate:deploy` (Docker target `migrate`) as `core_svc`, after catalog-sync's. The journal
+  lives in schema `collection` and is created first by `prisma/init-migration-journal.sql`
+  (Prisma otherwise fails with P3005 because `catalog` holds another history). Do not push a schema
+  or introspect a shared database. Auth owns `auth.*`.
 - Core must authenticate requests with the bearer token: SHA-256 hash it, then
   `SELECT user_id, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
   (no row => 401). `user_id` is the business user ID. Never add a cross-service SQL foreign key to
-  `auth.users`. Contract: infra docs 03 §6. No `JWT_SECRET` anymore. The guard is not implemented yet: do not
-  expose unprotected business endpoints as production-ready. The `SELECT` grant on `auth.sessions` comes
+  `auth.users`. Contract: infra docs 03 §6. No `JWT_SECRET` anymore. The guard lives in `src/auth-guard/`: in production `PgSessionLookup` reads `auth.sessions`
+  (read-only); otherwise `MockSessionLookup` is used (tokens `mock-token-user-a` / `mock-token-user-b`,
+  refused in production). The choice is made in `auth-guard.module.ts`. Never take a user id from the URL or body. The `SELECT` grant on `auth.sessions` comes
   from Auth's migration.
 
 ## MVP domain constraints
 
 - The catalog provider is **Cardex** (English cards only). Card IDs are opaque provider IDs (e.g. `swsh3-136`).
-- Card finishes are `normal`, `holo` and `reverse` only (client decision; there is no `promo`).
+- Card finishes are `normal`, `holo` and `reverse` only (client decision; there is no `promo`, no `full-holo`).
 - Binders are virtual many-to-many groupings and do not change quantities.
 - Import/export is a Core module using **synchronous requests** (no worker, no queue): preview, then
   confirmed idempotent apply; merge only (never overwrite). The file format is still to be proven
@@ -100,9 +107,14 @@ Do not treat planned features as already implemented.
   versioned. `npm run build`, `npm test` and `npm run test:e2e` generate it.
 - Relevant checks are `npm run build`, `npm run lint`,
   `npm test -- --runInBand` and `npm run test:e2e -- --runInBand`. Unit and
-  end-to-end tests currently do not verify a real PostgreSQL connection.
+  end-to-end tests mock Prisma. `npm run test:db` runs the inventory against a real
+  PostgreSQL when `TEST_DATABASE_URL` is set (see README).
+- Catalog verification goes through the BullMQ queue `catalog-sync`, job `verify`
+  (`REDIS_URL`, required in production). Without it, outside production, a stub answers `absent`.
+  Local cards (RM-CAT-12) are created only when catalog-sync answers `absent`.
 - `GET /health/live` checks only process liveness, not database readiness.
-  Redis, business modules and session protection are not yet implemented.
+  Session lookup reads `auth.sessions` in production (`PgSessionLookup`, needs Auth's sessions migration);
+  the mock lookup is used outside production.
 
 ## Production data: NestJS Observe
 

@@ -1,13 +1,13 @@
 import { Module } from '@nestjs/common';
+import { AuthGuardModule } from '../auth-guard';
 import { PrismaModule } from '../prisma/prisma.module';
 import { CardFiltersPipe } from './card-filters.pipe';
-import { CardsRouteEnabledGuard } from './cards-route-enabled.guard';
 import { CardsController } from './cards.controller';
 import { CardsService } from './cards.service';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, AuthGuardModule],
   controllers: [CardsController],
-  providers: [CardsService, CardFiltersPipe, CardsRouteEnabledGuard],
+  providers: [CardsService, CardFiltersPipe],
 })
 export class CardsModule {}

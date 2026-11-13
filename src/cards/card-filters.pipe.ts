@@ -1,17 +1,20 @@
-import { BadRequestException, Injectable, PipeTransform } from '@nestjs/common';
+import { Injectable, PipeTransform } from '@nestjs/common';
+import { rejectUnknownQuery, textOf } from '../common/query-params';
+import {
+  CARD_CRITERIA_NAMES,
+  PAGINATION_NAMES,
+  readCardCriteria,
+  readPagination,
+} from './card-criteria';
 import type { CardFilters } from './cards.service';
 
-const cardFilterNames: ReadonlySet<string> = new Set([
-  'name',
-  'setId',
-  'rarity',
-  'supertype',
+// Memes criteres et meme pagination que l'inventaire (`card-criteria.ts`) ;
+// `type` (type d'energie de la carte) ne concerne que le catalogue.
+const CARD_FILTER_NAMES = [
+  ...CARD_CRITERIA_NAMES,
+  ...PAGINATION_NAMES,
   'type',
-]);
-
-function isCardFilterName(name: string): name is keyof CardFilters {
-  return cardFilterNames.has(name);
-}
+] as const;
 
 @Injectable()
 export class CardFiltersPipe implements PipeTransform<
@@ -19,18 +22,11 @@ export class CardFiltersPipe implements PipeTransform<
   CardFilters
 > {
   transform(query: Record<string, unknown>): CardFilters {
-    const filters: CardFilters = {};
-    for (const [name, value] of Object.entries(query)) {
-      if (!isCardFilterName(name)) {
-        throw new BadRequestException(`Unknown query parameter: ${name}`);
-      }
-      if (typeof value !== 'string') {
-        throw new BadRequestException(
-          `Query parameter ${name} must be a string`,
-        );
-      }
-      filters[name] = value;
-    }
-    return filters;
+    rejectUnknownQuery(query, CARD_FILTER_NAMES);
+    return {
+      ...readCardCriteria(query),
+      ...readPagination(query),
+      ...(query.type === undefined ? {} : { type: textOf(query.type, 'type') }),
+    };
   }
 }
