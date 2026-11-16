@@ -5,7 +5,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { buildCardWhere } from '../cards/card-criteria';
+import { buildCardWhere, escapeLike } from '../cards/card-criteria';
 import { CARD_WITH_SET, toCardView } from '../cards/card-view';
 import {
   cardNotFound,
@@ -189,7 +189,7 @@ export class ItemsService {
     return db.card.findFirst({
       where: {
         ownerId: userId,
-        name: { equals: input.name, mode: 'insensitive' },
+        name: { equals: escapeLike(input.name), mode: 'insensitive' },
         collectionNumber: input.number,
       },
       select: { id: true },
@@ -301,7 +301,8 @@ export class ItemsService {
 
     const finish = input.finish ?? item.finish;
     const quantity = input.quantity ?? item.quantity;
-    const scanned = input.scanned ?? item.scanned;
+    // « scanned » ne revient jamais a false (comme a l'ajout et a la fusion).
+    const scanned = input.scanned || item.scanned;
 
     if (finish === item.finish) {
       return tx.item.update({

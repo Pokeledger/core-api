@@ -43,6 +43,20 @@ describe('BindersService binders', () => {
     });
   });
 
+  it('treats % and _ typed in the name filter as plain characters', async () => {
+    const { prisma, service } = setup();
+
+    await service.list(USER_A, { name: '50%_\\x' });
+
+    expect(prisma.binder.findMany).toHaveBeenCalledWith({
+      where: {
+        userId: USER_A,
+        name: { contains: '50\\%\\_\\\\x', mode: 'insensitive' },
+      },
+      orderBy: { id: 'asc' },
+    });
+  });
+
   it('answers 404 for the binder of another user', async () => {
     const { prisma, service } = setup();
     prisma.binder.findFirst.mockResolvedValue(null);

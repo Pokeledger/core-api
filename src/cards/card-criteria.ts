@@ -84,7 +84,7 @@ export function readPagination(query: Record<string, unknown>): Pagination {
 // Prisma traduit `equals` et `contains` + `insensitive` en ILIKE (`$1` ou
 // `'%' || $1 || '%'`) sans proteger `%`, `_` ni `\` : sans cet echappement,
 // `setId=%` ou `name=%` correspondraient a toutes les cartes.
-function escapeLike(value: string): string {
+export function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, '\\$&');
 }
 

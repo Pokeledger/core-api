@@ -10,12 +10,17 @@ import {
   MOCK_USER_B_ID,
 } from '../src/auth-guard/mock-session.lookup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import {
+  CATALOG_QUEUE_EVENTS_TOKEN,
+  CATALOG_QUEUE_TOKEN,
+} from '../src/catalog/catalog-queue.service';
 
 const asA = { Authorization: `Bearer ${MOCK_TOKEN_USER_A}` };
 const asB = { Authorization: `Bearer ${MOCK_TOKEN_USER_B}` };
 const visibility = (userId: string) => [{ ownerId: null }, { ownerId: userId }];
 const WITH_SET = { set: { select: { name: true, total: true } } };
 const LIST = '/catalog/cards';
+const SETS = '/sets';
 const card = {
   id: 'swsh3-136',
   providerId: 'swsh3-136',
@@ -71,6 +76,7 @@ describe('Cards routes (e2e)', () => {
   const findUnique = jest.fn();
   const count = jest.fn();
   const queryRaw = jest.fn();
+  const setFindMany = jest.fn();
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
@@ -78,9 +84,14 @@ describe('Cards routes (e2e)', () => {
       .useValue({
         card: { findMany, findUnique, count },
         $queryRaw: queryRaw,
+        catalogSet: { findMany: setFindMany },
         $transaction: (operations: Promise<unknown>[]) =>
           Promise.all(operations),
       })
+      .overrideProvider(CATALOG_QUEUE_TOKEN)
+      .useValue(null)
+      .overrideProvider(CATALOG_QUEUE_EVENTS_TOKEN)
+      .useValue(null)
       .compile();
     app = module.createNestApplication();
     await app.init();
@@ -95,6 +106,7 @@ describe('Cards routes (e2e)', () => {
     findUnique.mockReset().mockResolvedValue(card);
     count.mockReset().mockResolvedValue(1);
     queryRaw.mockReset().mockResolvedValue([{ ids: [card.id], total: 1n }]);
+    setFindMany.mockReset().mockResolvedValue([]);
   });
 
   it.each([LIST, `${LIST}/swsh3-136`])(
@@ -122,6 +134,73 @@ describe('Cards routes (e2e)', () => {
       .query({ name: 'Eevee', pokedexNumber: 133 })
       .expect(401);
     expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('requires a valid session for the sets list', async () => {
+    for (const authorization of [
+      undefined,
+      'Bearer invalid-token',
+      'Basic invalid',
+    ]) {
+      const req = request(app.getHttpServer()).get(SETS);
+      if (authorization) req.set('Authorization', authorization);
+      await req.expect(401).expect(({ body }) => {
+        expect(body.code).toBe('UNAUTHORIZED');
+      });
+    }
+    expect(setFindMany).not.toHaveBeenCalled();
+  });
+
+  it('lists catalog sets in Android shape, including sets without cards', async () => {
+    setFindMany.mockResolvedValue([
+      { id: 'sv3pt5', name: '151', total: 165 },
+      { id: 'empty', name: 'A New Set', total: 20 },
+      { id: 'lower', name: 'a new set', total: 21 },
+    ]);
+    await request(app.getHttpServer())
+      .get(SETS)
+      .set(asA)
+      .expect(200)
+      .expect({
+        items: [
+          { id: 'sv3pt5', name: '151', printedTotal: 165, supported: true },
+          { id: 'empty', name: 'A New Set', printedTotal: 20, supported: true },
+          { id: 'lower', name: 'a new set', printedTotal: 21, supported: true },
+        ],
+      });
+    expect(setFindMany).toHaveBeenCalledWith({
+      select: { id: true, name: true, total: true },
+    });
+  });
+
+  it('returns an empty set list when the catalog is empty', async () => {
+    await request(app.getHttpServer())
+      .get(SETS)
+      .set(asA)
+      .expect(200)
+      .expect({ items: [] });
+  });
+
+  it('uses a returned set ID with the catalog card filter', async () => {
+    setFindMany.mockResolvedValue([{ id: 'sv3pt5', name: '151', total: 165 }]);
+    const sets = await request(app.getHttpServer())
+      .get(SETS)
+      .set(asA)
+      .expect(200);
+    const setId = sets.body.items[0].id;
+    await request(app.getHttpServer())
+      .get(LIST)
+      .set(asA)
+      .query({ setId, page: 1, pageSize: 20 })
+      .expect(200);
+    expect(findMany).toHaveBeenCalledWith(
+      listArgs({
+        AND: [
+          { OR: visibility(MOCK_USER_A_ID) },
+          { setId: { equals: 'sv3pt5', mode: 'insensitive' } },
+        ],
+      }),
+    );
   });
 
   it.each(['/cards', '/cards/swsh3-136'])(

@@ -14,6 +14,10 @@ import {
   MOCK_USER_B_ID,
 } from '../src/auth-guard/mock-session.lookup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import {
+  CATALOG_QUEUE_EVENTS_TOKEN,
+  CATALOG_QUEUE_TOKEN,
+} from '../src/catalog/catalog-queue.service';
 
 const CARD = {
   id: 'swsh3-136',
@@ -87,6 +91,10 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       .useValue(prisma)
       .overrideProvider(CatalogVerifier)
       .useClass(StubCatalogVerifier)
+      .overrideProvider(CATALOG_QUEUE_TOKEN)
+      .useValue(null)
+      .overrideProvider(CATALOG_QUEUE_EVENTS_TOKEN)
+      .useValue(null)
       .compile();
     app = module.createNestApplication();
     await app.init();

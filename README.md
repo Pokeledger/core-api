@@ -166,6 +166,7 @@ existante.
 | `GET /catalog/cards/:id` | Détail d'une carte | Session |
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
 | `POST /collection/items/local` | Crée une carte locale (hors catalogue) et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) ; refusée si catalog-sync la trouve | Session |
+| `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `supported`) | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
 | `PATCH /collection/items/:id` | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte | Session |
 | `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
@@ -232,7 +233,7 @@ Les paramètres `id`, `binderId` et `itemId` doivent être des entiers. Le filtr
 cherche dans le nom de la carte du catalogue. La recherche de nom est partielle
 et insensible à la casse.
 
-Les routes `GET /catalog/cards` et `GET /catalog/cards/:id` exigent une session valide.
+Les routes `GET /sets`, `GET /catalog/cards` et `GET /catalog/cards/:id` exigent une session valide.
 L'ancien chemin `GET /cards` n'existe plus. La liste répond `{ "items", "page", "pageSize", "total" }` ;
 chaque carte a la forme lue par Android (voir `docs/api-inventaire.md`) ; une carte inconnue donne
 `404 CARD_NOT_FOUND`.
@@ -244,6 +245,23 @@ curl 'http://localhost:3000/catalog/cards' -H "Authorization: Bearer $TOKEN"
 curl 'http://localhost:3000/catalog/cards?page=2&pageSize=50' -H "Authorization: Bearer $TOKEN"
 curl 'http://localhost:3000/catalog/cards/swsh3-136' -H "Authorization: Bearer $TOKEN"
 ```
+
+`GET /sets` lit directement `catalog.sets`, sans dépendre des cartes associées :
+une extension sans carte apparaît aussi dans la liste. `printedTotal` reprend
+`CatalogSet.total`; les extensions sont triées par nom sans casse, puis par `id`.
+Le modèle `CatalogSet` ne stocke pas le statut `supported` de RM-CAT-09. En
+l'absence de ce champ et d'une règle de statut exploitable dans les données locales,
+la réponse fixe `supported` à `true` pour chaque extension du catalogue. Cette
+valeur signifie que l'extension est exposée par le catalogue Core; elle ne prouve
+pas à elle seule que toutes ses cartes sont disponibles.
+
+```sh
+curl 'http://localhost:3000/sets' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalog/cards?setId=sv3pt5&page=1&pageSize=20' -H "Authorization: Bearer $TOKEN"
+```
+
+L'identifiant `id` de chaque extension est la valeur exacte de `CatalogSet.id`
+et peut être passé comme `setId` au catalogue de cartes.
 
 La liste utilise `page` (entier à partir de 1, défaut 1) et `pageSize` (entier
 de 1 à 100, défaut 20). Les pages au-delà des résultats contiennent `items: []`.
@@ -294,6 +312,25 @@ La photo et son téléversement ne sont pas pris en charge par cette route.
 La photo personnelle d'une possession est gérée séparément par
 `PUT`, `GET` et `DELETE /collection/items/:id/photo` ; voir
 [le contrat d'inventaire](docs/api-inventaire.md#photo-dune-possession).
+
+### Synchronisation du catalogue
+
+Core ne parle jamais directement à Cardex. Les routes suivantes publient des
+travaux dans Redis pour le worker `catalog-sync` et permettent de suivre le même
+`runId` dans `catalog.sync_runs` :
+
+| Méthode et route | Réponse | Portée |
+| --- | --- | --- |
+| `POST /catalog/verify` | `found`, `absent` ou `unavailable` | Session Bearer requise |
+| `POST /admin/catalog/sync` | `{ "runId": "..." }` | Session Bearer avec rôle `admin`; `mode`: `full` ou `incremental` |
+| `GET /admin/catalog/sync/:runId` | État, bilan, erreurs et point de reprise | Session Bearer avec rôle `admin` |
+
+Le déclenchement automatique lance une synchronisation `incremental` à 03:00 UTC
+chaque jour. Il est activé par défaut et peut être désactivé avec
+`CATALOG_SYNC_SCHEDULE_ENABLED=false`. Redis et le worker `catalog-sync` doivent
+être disponibles pour exécuter les travaux.
+
+Tous les services Core et catalog-sync doivent partager le même `REDIS_URL`.
 
 ## Commandes de développement
 

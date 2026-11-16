@@ -666,6 +666,30 @@ describe('ItemsService.update', () => {
     expect(prisma.item.update).not.toHaveBeenCalled();
   });
 
+  it('never resets scanned to false', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row({ scanned: true }));
+    prisma.item.update.mockResolvedValue(row({ scanned: true, quantity: 7 }));
+
+    await service.update(USER_A, 1, { quantity: 7, scanned: false });
+
+    expect(prisma.item.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { quantity: 7, scanned: true } }),
+    );
+  });
+
+  it('sets scanned to true when asked', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row({ scanned: false }));
+    prisma.item.update.mockResolvedValue(row({ scanned: true }));
+
+    await service.update(USER_A, 1, { scanned: true });
+
+    expect(prisma.item.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { quantity: 3, scanned: true } }),
+    );
+  });
+
   it('changes the quantity in place', async () => {
     const { prisma, service } = setup();
     prisma.item.findFirst.mockResolvedValue(row());
@@ -1026,6 +1050,22 @@ describe('ItemsService.addLocal (RM-CAT-12)', () => {
       ServiceUnavailableException,
     );
     expect(prisma.card.create).not.toHaveBeenCalled();
+  });
+
+  it('looks up the user local card without SQL wildcards', async () => {
+    const { prisma, service } = setup({ status: 'absent' });
+    prisma.card.create.mockResolvedValue({ id: 'local-1' });
+    prisma.item.upsert.mockResolvedValue(row());
+
+    await service.addLocal(USER_A, { ...input, name: 'M_%' });
+
+    expect(prisma.card.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          name: { equals: 'M\\_\\%', mode: 'insensitive' },
+        }),
+      }),
+    );
   });
 
   it('reuses the local card the user already created, without asking again', async () => {
