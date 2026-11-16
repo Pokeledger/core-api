@@ -164,7 +164,6 @@ existante.
 | `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
 | `GET /catalog/cards` | Liste paginée de cartes | Session |
 | `GET /catalog/cards/:id` | Détail d'une carte | Session |
-| `POST /catalog/cards/match` | Correspondance paginée à partir du texte d'un scan | Session |
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
 | `POST /collection/items/local` | Crée une carte locale (hors catalogue) et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) ; refusée si catalog-sync la trouve | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
@@ -264,17 +263,20 @@ supposent que les colonnes correspondantes existent dans `catalog.cards`.
 
 ### Correspondance après un scan
 
-`POST /catalog/cards/match?page=1&pageSize=10` exige une session et reçoit
-uniquement le texte reconnu :
+`GET /catalog/cards` accepte le texte reconnu dans les paramètres de requête :
 
-```json
-{ "name": "Eevee", "collectorNumber": "136/201", "pokedexNumber": 133 }
+```sh
+curl 'http://localhost:3000/catalog/cards?name=Eevee&collectorNumber=133%2F165&pokedexNumber=133&page=1&pageSize=10' -H "Authorization: Bearer $TOKEN"
 ```
 
 Les trois champs sont facultatifs. `name` et `collectorNumber` sont élagués ;
 `pokedexNumber` est un entier de 1 à 1500, et `collectorNumber` a le format
-`numéro/total`. Sans nom ni numéro Pokédex, le résultat est vide. Un champ
-inconnu ou invalide donne `400`. Pagination : page 1 et 10 cartes par défaut,
+`numéro/total`. Si `collectorNumber` ou `pokedexNumber` est présent, la recherche
+utilise le classement du scan décrit ci-dessous ; ces paramètres ne se combinent
+pas avec les autres filtres du catalogue (sauf `name`). Avec `collectorNumber`
+seul, le résultat est vide. Sans ces deux paramètres, la recherche habituelle
+du catalogue s'applique, y compris pour `name` seul. Un paramètre inconnu,
+incompatible ou invalide donne `400`. Pagination : page 1 et 20 cartes par défaut,
 100 au maximum ; la réponse utilise le même format que la recherche du catalogue :
 `{ "items": [/* cartes du catalogue */], "page": 1, "pageSize": 10, "total": 42 }`.
 

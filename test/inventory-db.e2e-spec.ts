@@ -98,6 +98,12 @@ describeDb('Inventory against a real PostgreSQL', () => {
     };
     const first = await cards.match(user, criteria, { page: 1, pageSize: 1 });
     const second = await cards.match(user, criteria, { page: 2, pageSize: 1 });
+    expect(
+      await cards.findAll(user, { ...criteria, page: 1, pageSize: 1 }),
+    ).toEqual(first);
+    expect(
+      await cards.findAll(user, { ...criteria, page: 2, pageSize: 1 }),
+    ).toEqual(second);
     expect(first.total).toBe(2);
     expect(first.items.map((card) => card.id)).toEqual(['swsh3-201']);
     expect(second.items.map((card) => card.id)).toEqual(['swsh3-136']);

@@ -1,8 +1,8 @@
-Après un scan, l'application envoie **un seul appel** au backend : `POST catalog/match`. Seul le texte lu est envoyé, jamais la photo.
+Après un scan, l'application doit envoyer **un seul appel** au backend : `GET /catalog/cards`. Seul le texte lu est envoyé, jamais la photo.
 
 ## Ce qui est envoyé
 
-Corps JSON (`MatchRequestDto`, [CatalogDtos.kt:64](app/src/main/java/ca/cstjean/pokeledger/data/catalog/remote/CatalogDtos.kt:64)) :
+Les champs reconnus sont transmis en paramètres de requête :
 
 ```json
 { "name": "Eevee", "collectorNumber": "133/165", "pokedexNumber": 133 }
@@ -20,7 +20,7 @@ Dans `CatalogRepositoryImpl.match` ([CatalogRepositoryImpl.kt:52](app/src/main/j
 
 ## Comment
 
-- **Requête** : `POST catalog/match?page=N&pageSize=…`. La pagination est en paramètres de requête ([CatalogApi.kt:45](app/src/main/java/ca/cstjean/pokeledger/data/catalog/remote/CatalogApi.kt:45)). Le premier affichage montre au plus 10 candidats, puis « Plus… » demande la page suivante.
+- **Requête** : `GET /catalog/cards?name=Eevee&collectorNumber=133%2F165&pokedexNumber=133&page=N&pageSize=10`. Le premier affichage montre au plus 10 candidats, puis « Plus… » demande la page suivante.
 - **Réseau** : Retrofit et kotlinx.serialization, sur l'URL de base de Core (`CORE_BASE_URL`), avec le jeton de session de l'utilisateur. Il n'y a aucune reprise automatique du client Core.
 - **Garde-fou** : sans `name` ni `pokedexNumber`, l'application n'appelle pas le serveur. Elle renvoie directement « aucune correspondance ». Le `collectorNumber` seul ne suffit pas.
 - **Réponse** : une page de cartes du catalogue (`CatalogPageDto`, le même format que la recherche). Le serveur choisit les candidats. L'application ne fait aucun classement.
@@ -30,4 +30,4 @@ Dans `CatalogRepositoryImpl.match` ([CatalogRepositoryImpl.kt:52](app/src/main/j
 - La photo du scan reste en mémoire. Elle ne part que si l'utilisateur coche « Utiliser la photo du scan pour cette carte » à la confirmation, et passe alors par `PUT /collection/items/{id}/photo`.
 - Rien n'est ajouté à la collection avant la confirmation sur l'écran d'ajout (RM-SCN-08).
 
-Le contrat de `catalog/match` est **proposé** par le frontend dans `docs/api/inventory.md`, et il est simulé par `pokeledger.mock.catalog`. Le backend ne l'a donc pas encore confirmé.
+Le client Android doit utiliser ce contrat ; l'ancienne route POST n'est plus disponible.

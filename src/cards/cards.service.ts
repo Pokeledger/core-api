@@ -2,7 +2,6 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { cardNotFound } from '../common/api-errors';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import type { CardMatchInput, CardMatchPage } from './card-match.pipes';
 import { CARD_WITH_SET, toCardView, type CardView } from './card-view';
 import {
   buildCardWhere,
@@ -13,6 +12,14 @@ import {
 
 export interface CardFilters extends CardCriteria, Partial<Pagination> {
   type?: string;
+  collectorNumber?: string;
+  pokedexNumber?: number;
+}
+
+interface CardMatchInput {
+  name?: string;
+  collectorNumber?: string;
+  pokedexNumber?: number;
 }
 
 export interface CardPage {
@@ -29,7 +36,7 @@ export class CardsService {
   async match(
     userId: string,
     input: CardMatchInput,
-    pagination: CardMatchPage,
+    pagination: Pagination,
   ): Promise<CardPage> {
     const { page, pageSize } = pagination;
     if (!input.name && input.pokedexNumber === undefined) {
@@ -108,6 +115,15 @@ export class CardsService {
 
   // Page du catalogue au format du contrat Android : `{ items, page, pageSize, total }`.
   async findAll(userId: string, filters: CardFilters = {}): Promise<CardPage> {
+    if (
+      filters.collectorNumber !== undefined ||
+      filters.pokedexNumber !== undefined
+    ) {
+      return this.match(userId, filters, {
+        page: filters.page ?? 1,
+        pageSize: filters.pageSize ?? DEFAULT_PAGE_SIZE,
+      });
+    }
     const visible: Prisma.CardWhereInput = {
       OR: [{ ownerId: null }, { ownerId: userId }],
     };
