@@ -83,5 +83,11 @@ describe('BinderFiltersPipe', () => {
       BadRequestException,
     );
     expect(() => pipe.transform({ name: ' ' })).toThrow(BadRequestException);
+    expect(() => pipe.transform({ name: ['a', 'b'] })).toThrow(
+      BadRequestException,
+    );
+    expect(() => pipe.transform({ name: 'x'.repeat(101) })).toThrow(
+      BadRequestException,
+    );
   });
 });

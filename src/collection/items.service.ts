@@ -1,16 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { buildCardWhere, escapeLike } from '../cards/card-criteria';
+import { CARD_WITH_SET, toCardView } from '../cards/card-view';
+import {
+  cardNotFound,
+  itemNotFound,
+  MAX_INT4,
+  quantityOverflow,
+  validationFailed,
+} from '../common/api-errors';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
 import { CatalogVerifier } from './catalog-verifier';
 import type { FinishName } from './finish';
+import { itemPhotoContentType } from './item-photo';
+import { sortItems } from './item-sort';
 import type {
   CreateItemInput,
   CreateLocalCardInput,
@@ -18,14 +28,45 @@ import type {
   UpdateItemInput,
 } from './item-input.pipes';
 
-const WITH_CARD = { card: true } as const;
+const WITH_CARD = { card: { include: CARD_WITH_SET } } as const;
+const WITHOUT_IMAGE = { imageScanned: true } as const;
 const MIN_QUANTITY_FOR_A_DOUBLE = 2;
 
-type ItemRow = Prisma.ItemGetPayload<{ include: typeof WITH_CARD }>;
+type ItemRow = Prisma.ItemGetPayload<{
+  include: typeof WITH_CARD;
+  omit: typeof WITHOUT_IMAGE;
+}>;
 
-// RM-INV-07 : double = max(quantite - 1, 0), par carte ET finition.
+// Forme du contrat Android (docs/api/inventory.md) : `id` est un texte opaque, la carte
+// porte les noms d'Android. RM-INV-07 : `duplicates` = max(quantite - 1, 0), par carte ET
+// finition.
 function toView(row: ItemRow) {
-  return { ...row, doubles: Math.max(row.quantity - 1, 0) };
+  return {
+    id: String(row.id),
+    card: toCardView(row.card),
+    finish: row.finish,
+    quantity: row.quantity,
+    duplicates: Math.max(row.quantity - 1, 0),
+    scanned: row.scanned,
+  };
+}
+
+// PostgreSQL refuse un entier 32 bits trop grand : Prisma rend `P2020`, et l'erreur d'origine du
+// pilote porte le SQLSTATE `22003` (`meta.driverAdapterError.cause.originalCode`). On lit ces champs,
+// jamais le texte du message : une autre erreur ne doit pas devenir un faux `QUANTITY_OVERFLOW`.
+const INT4_OUT_OF_RANGE_PRISMA_CODE = 'P2020';
+const INT4_OUT_OF_RANGE_SQLSTATE = '22003';
+
+function isInt4Overflow(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { code, meta } = error as {
+    code?: unknown;
+    meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } };
+  };
+  return (
+    code === INT4_OUT_OF_RANGE_PRISMA_CODE ||
+    meta?.driverAdapterError?.cause?.originalCode === INT4_OUT_OF_RANGE_SQLSTATE
+  );
 }
 
 const CARD_RULE_FIELDS = {
@@ -60,9 +101,9 @@ function assertFinishAvailable(
   finish: FinishName,
 ): void {
   if (!isFinishAvailable(card, finish)) {
-    throw new BadRequestException(
-      `Finish ${finish} does not exist for this card`,
-    );
+    throw validationFailed(`Finish ${finish} does not exist for this card`, [
+      { field: 'finish', code: 'NOT_AVAILABLE' },
+    ]);
   }
 }
 
@@ -73,103 +114,30 @@ export class ItemsService {
     private readonly verifier: CatalogVerifier,
   ) {}
 
-
-private async updateObjectiveCompletion(
-  tx: Prisma.TransactionClient,
-  userId: string,
-  objectiveIds?: number[],
-) {
-  const objectives = await tx.objective.findMany({
-    where: {
-      userId,
-      ...(objectiveIds
-        ? { id: { in: objectiveIds } }
-        : {}),
-    },
-    include: {
-      cards: true,
-    },
-  });
-
-  for (const objective of objectives) {
-    const total = objective.cards.length;
-
-    const obtained = objective.cards.filter(
-      (card) => card.obtained,
-    ).length;
-
-    const percentCompletion =
-      total === 0
-        ? 0
-        : Math.round((obtained / total) * 100);
-
-    await tx.objective.update({
-      where: { id: objective.id },
-      data: { percentCompletion },
-    });
-  }
-}
-
-
   // RM-INV-06 : cumul atomique ; RM-CAT-14 : carte inconnue -> verification.
-  
-async add(userId: string, input: CreateItemInput) {
-  await this.ensureCardUsable(
-    userId,
-    input.cardId,
-    input.finish,
-  );
+  // `created` : 201 pour une nouvelle possession, 200 pour un cumul (contrat Android). Il se lit
+  // dans le resultat de l'upsert, qui est atomique : une ligne creee rend exactement la quantite
+  // demandee, un cumul rend toujours plus (la ligne existante a au moins 1). Aucune lecture
+  // separee, donc aucune course entre deux premiers ajouts simultanes.
+  async add(userId: string, input: CreateItemInput) {
+    await this.ensureCardUsable(userId, input.cardId, input.finish);
+    const row = await this.guardOverflow(() =>
+      withSerializableRetry(() => this.upsertItem(this.prisma, userId, input), {
+        retryUniqueConflict: true,
+      }),
+    );
+    return { item: toView(row), created: row.quantity === input.quantity };
+  }
 
-  const row = await withSerializableRetry(
-    () =>
-      this.prisma.$transaction(
-        async (tx) => {
-          // Ajouter la carte à la collection.
-          const item = await this.upsertItem(
-            tx,
-            userId,
-            input,
-          );
-
-          // Retirer la carte du wishlist.
-          await tx.wishlist.deleteMany({
-            where: {
-              userId,
-              cardId: input.cardId,
-            },
-          });
-
-          // Marquer la carte comme obtenue dans tous les Objectives.
-          await tx.objectiveCard.updateMany({
-            where: {
-              cardId: input.cardId,
-              objective: {
-                userId,
-              },
-            },
-            data: {
-              obtained: true,
-            },
-          });
-
-          // Recalculer les pourcentages des Objectives.
-          await this.updateObjectiveCompletion(
-            tx,
-            userId,
-          );
-
-          return item;
-        },
-        {
-          isolationLevel: 'Serializable',
-        },
-      ),
-    { retryUniqueConflict: true },
-  );
-
-  return toView(row);
-}
-
+  // Le total d'une possession tient dans un entier 32 bits : au-dela, 409 et non 500.
+  private async guardOverflow<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (isInt4Overflow(error)) throw quantityOverflow();
+      throw error;
+    }
+  }
 
   // RM-CAT-12 : carte locale, hors API. Elle appartient au compte, n'a ni
   // identifiant fournisseur ni set officiel, et n'est creee que si catalog-sync
@@ -177,49 +145,14 @@ async add(userId: string, input: CreateItemInput) {
   // cette verification : la carte creee n'est dans aucun set officiel.
   async addLocal(userId: string, input: CreateLocalCardInput) {
     const existing = await this.findOwnLocalCard(this.prisma, userId, input);
-    
-if (existing) {
-  const row = await withSerializableRetry(
-    () =>
-      this.prisma.$transaction(
-        async (tx) => {
-          const item = await this.upsertItem(
-            tx,
-            userId,
-            this.asItem(existing.id, input),
-          );
-
-          await tx.wishlist.deleteMany({
-            where: {
-              userId,
-              cardId: existing.id,
-            },
-          });
-
-          await tx.objectiveCard.updateMany({
-            where: {
-              cardId: existing.id,
-              objective: { userId },
-            },
-            data: {
-              obtained: true,
-            },
-          });
-
-          await this.updateObjectiveCompletion(tx, userId);
-
-          return item;
-        },
-        {
-          isolationLevel: 'Serializable',
-        },
-      ),
-    { retryUniqueConflict: true },
-  );
-
-  return toView(row);
-}
-
+    if (existing) {
+      const row = await withSerializableRetry(
+        () =>
+          this.upsertItem(this.prisma, userId, this.asItem(existing.id, input)),
+        { retryUniqueConflict: true },
+      );
+      return toView(row);
+    }
     // La verification (reseau, 3 s au plus) reste hors transaction.
     await this.assertAbsentFromCatalog(input);
     // Le controle est refait dans la transaction serialisable : deux demandes
@@ -240,27 +173,7 @@ if (existing) {
               },
             });
           }
-          const item = await this.upsertItem(
-  tx,
-  userId,
-  this.asItem(cardId, input),
-);
-
-await tx.wishlist.deleteMany({
-  where: { userId, cardId },
-});
-
-await tx.objectiveCard.updateMany({
-  where: {
-    cardId,
-    objective: { userId },
-  },
-  data: { obtained: true },
-});
-
-await this.updateObjectiveCompletion(tx, userId);
-
-return item;
+          return this.upsertItem(tx, userId, this.asItem(cardId, input));
         },
         { isolationLevel: 'Serializable' },
       ),
@@ -276,31 +189,57 @@ return item;
     return db.card.findFirst({
       where: {
         ownerId: userId,
-        name: { equals: input.name, mode: 'insensitive' },
+        name: { equals: escapeLike(input.name), mode: 'insensitive' },
         collectionNumber: input.number,
       },
       select: { id: true },
     });
   }
 
-  // RM-INV-12 : pagine, ordre deterministe, filtres combinables.
+  // RM-INV-12 : pagine, ordre deterministe, filtres combinables. Les ordres du contrat
+  // (total par carte, rarete, extension) ne s'expriment pas en SQL simple : on trie les
+  // possessions retenues du compte en memoire, puis on ne charge en entier que la page.
   async list(userId: string, filters: ItemFilters) {
     const where = this.buildWhere(userId, filters);
-    const [total, rows] = await this.prisma.$transaction([
-      this.prisma.item.count({ where }),
-      this.prisma.item.findMany({
-        where,
-        include: WITH_CARD,
-        orderBy: this.buildOrderBy(filters),
-        skip: (filters.page - 1) * filters.pageSize,
-        take: filters.pageSize,
-      }),
-    ]);
+    const light = await this.prisma.item.findMany({
+      where,
+      select: {
+        id: true,
+        finish: true,
+        quantity: true,
+        card: {
+          select: {
+            id: true,
+            name: true,
+            collectionNumber: true,
+            rarity: true,
+            set: { select: { name: true } },
+          },
+        },
+      },
+    });
+    const sorted = sortItems(light, filters.sort);
+    const start = (filters.page - 1) * filters.pageSize;
+    const pageIds = sorted
+      .slice(start, start + filters.pageSize)
+      .map((item) => item.id);
+    const rows =
+      pageIds.length === 0
+        ? []
+        : await this.prisma.item.findMany({
+            where: { id: { in: pageIds }, userId },
+            include: WITH_CARD,
+            omit: WITHOUT_IMAGE,
+          });
+    const byId = new Map(rows.map((row) => [row.id, row]));
     return {
-      data: rows.map(toView),
+      items: pageIds.flatMap((id) => {
+        const row = byId.get(id);
+        return row ? [toView(row)] : [];
+      }),
       page: filters.page,
       pageSize: filters.pageSize,
-      total,
+      total: sorted.length,
     };
   }
 
@@ -314,12 +253,41 @@ return item;
     return toView(row);
   }
 
+  async updatePhoto(userId: string, id: number, image: Uint8Array) {
+    const result = await this.prisma.item.updateMany({
+      where: { id, userId },
+      data: { imageScanned: new Uint8Array(image) },
+    });
+    if (result.count === 0) throw new NotFoundException('Item not found');
+    return { updated: true };
+  }
+
+  async getPhoto(userId: string, id: number) {
+    const item = await this.prisma.item.findFirst({
+      where: { id, userId },
+      select: { imageScanned: true },
+    });
+    if (!item?.imageScanned) throw new NotFoundException('Photo not found');
+    const contentType = itemPhotoContentType(item.imageScanned);
+    if (!contentType) throw new NotFoundException('Photo not found');
+    return { bytes: Buffer.from(item.imageScanned), contentType };
+  }
+
+  async removePhoto(userId: string, id: number) {
+    const result = await this.prisma.item.updateMany({
+      where: { id, userId },
+      data: { imageScanned: null },
+    });
+    if (result.count === 0) throw new NotFoundException('Item not found');
+    return { deleted: true };
+  }
+
   // RM-INV-09 : les associations aux classeurs partent avec la possession
   // (suppression en cascade) ; le catalogue et les objectifs ne bougent pas.
   async remove(userId: string, id: number) {
     const result = await this.prisma.item.deleteMany({ where: { id, userId } });
-    if (result.count === 0) throw new NotFoundException('Item not found');
-    return { deleted: true };
+    if (result.count === 0) throw itemNotFound();
+    return { id: String(id) };
   }
 
   private async applyUpdate(
@@ -329,17 +297,19 @@ return item;
     input: UpdateItemInput,
   ): Promise<ItemRow> {
     const item = await tx.item.findFirst({ where: { id, userId } });
-    if (!item) throw new NotFoundException('Item not found');
+    if (!item) throw itemNotFound();
 
     const finish = input.finish ?? item.finish;
     const quantity = input.quantity ?? item.quantity;
-    const scanned = input.scanned ?? item.scanned;
+    // « scanned » ne revient jamais a false (comme a l'ajout et a la fusion).
+    const scanned = input.scanned || item.scanned;
 
     if (finish === item.finish) {
       return tx.item.update({
         where: { id },
         data: { quantity, scanned },
         include: WITH_CARD,
+        omit: WITHOUT_IMAGE,
       });
     }
     const card = await tx.card.findUnique({
@@ -357,22 +327,26 @@ return item;
         where: { id },
         data: { finish, quantity, scanned },
         include: WITH_CARD,
+        omit: WITHOUT_IMAGE,
       });
     }
-    // Fusionner ET fixer une quantite est ambigu : une partie du stock
-    // disparaitrait sans prevenir (RM-INV-08). Deux appels, un seul sens.
-    if (input.quantity !== undefined) {
-      throw new BadRequestException(
-        'Change the finish alone when the target finish already exists: the rows are merged. Then update the quantity in a second request',
+    if (item.imageScanned && target.imageScanned) {
+      throw new ConflictException(
+        'Both items have a photo: remove one before merging',
       );
     }
+    // Contrat Android : la quantite saisie REMPLACE celle de la source, puis les deux lignes
+    // sont fusionnees (2 holo + 4 reverse, saisie 3 reverse -> 7 reverse). Sans quantite,
+    // la source garde sa quantite. Le total doit tenir dans un entier 32 bits.
+    if (target.quantity + quantity > MAX_INT4) throw quantityOverflow();
     // La cible garde scanned: true si elle l'avait deja (jamais ecrasee).
     return this.mergeInto(
       tx,
       item.id,
       target.id,
-      item.quantity,
+      quantity,
       scanned || target.scanned,
+      item.imageScanned,
     );
   }
 
@@ -384,6 +358,7 @@ return item;
     targetId: number,
     quantity: number,
     scanned: boolean,
+    imageScanned: Uint8Array<ArrayBuffer> | null,
   ): Promise<ItemRow> {
     const sourceLinks = await tx.binderCard.findMany({
       where: { itemId: sourceId },
@@ -406,8 +381,13 @@ return item;
     await tx.item.delete({ where: { id: sourceId } });
     return tx.item.update({
       where: { id: targetId },
-      data: { quantity: { increment: quantity }, scanned },
+      data: {
+        quantity: { increment: quantity },
+        scanned,
+        ...(imageScanned ? { imageScanned } : {}),
+      },
       include: WITH_CARD,
+      omit: WITHOUT_IMAGE,
     });
   }
 
@@ -441,6 +421,7 @@ return item;
         scanned: input.scanned ? true : undefined,
       },
       include: WITH_CARD,
+      omit: WITHOUT_IMAGE,
     });
   }
 
@@ -475,7 +456,7 @@ return item;
       (await this.findCardRules(cardId)) ?? (await this.verifyThenFind(cardId));
     // Une carte locale n'est visible que par son proprietaire (RM-CAT-12).
     if (card.ownerId !== null && card.ownerId !== userId) {
-      throw new NotFoundException('Card not found in catalog');
+      throw cardNotFound('Card not found in catalog');
     }
     if (card.status === 'retired') {
       throw new ConflictException('Card is retired from the catalog');
@@ -486,7 +467,7 @@ return item;
   private async verifyThenFind(cardId: string): Promise<CatalogCardRules> {
     const verdict = await this.verifier.verifyCard(cardId);
     if (verdict.status === 'absent') {
-      throw new NotFoundException('Card not found in catalog');
+      throw cardNotFound('Card not found in catalog');
     }
     if (verdict.status !== 'found') {
       throw new ServiceUnavailableException(
@@ -513,75 +494,22 @@ return item;
     userId: string,
     filters: ItemFilters,
   ): Prisma.ItemWhereInput {
-    const insensitive = (value: string) => ({
-      equals: value,
-      mode: 'insensitive' as const,
-    });
-    const card: Prisma.CardWhereInput = {
-      ...(filters.name === undefined
-        ? {}
-        : { name: { contains: filters.name, mode: 'insensitive' } }),
-      ...(filters.setId === undefined
-        ? {}
-        : { setId: insensitive(filters.setId) }),
-      ...(filters.supertype === undefined
-        ? {}
-        : { supertype: insensitive(filters.supertype) }),
-      ...(filters.rarity === undefined
-        ? {}
-        : { rarity: insensitive(filters.rarity) }),
-      ...(filters.number === undefined
-        ? {}
-        : { collectionNumber: insensitive(filters.number) }),
-      ...(filters.pokedex === undefined
-        ? {}
-        : { pokedexNumbers: { has: filters.pokedex } }),
-      // RM-CAT-05 : une carte `null` (inconnue) n'est pas comptee comme secrete.
-      ...(filters.secret === true ? { isSecret: true } : {}),
-      ...(filters.secret === false
-        ? { OR: [{ isSecret: false }, { isSecret: null }] }
-        : {}),
-    };
+    const card = buildCardWhere(filters);
     const minQuantity = filters.doublesOnly
       ? Math.max(filters.minQuantity ?? 0, MIN_QUANTITY_FOR_A_DOUBLE)
       : filters.minQuantity;
+    // Une quantite exacte et une quantite minimale se combinent : elles portent sur UNE
+    // possession (une carte, une finition), jamais sur le total de la carte.
+    const quantity: Prisma.IntFilter = {
+      ...(filters.quantity === undefined ? {} : { equals: filters.quantity }),
+      ...(minQuantity === undefined ? {} : { gte: minQuantity }),
+    };
     return {
       userId,
+      ...(filters.cardId === undefined ? {} : { cardId: filters.cardId }),
       ...(filters.finish === undefined ? {} : { finish: filters.finish }),
-      ...(minQuantity === undefined ? {} : { quantity: { gte: minQuantity } }),
+      ...(Object.keys(quantity).length === 0 ? {} : { quantity }),
       ...(Object.keys(card).length === 0 ? {} : { card }),
     };
-  }
-
-  // Les egalites sont departagees par carte, finition puis id : l'ordre est
-  // identique d'une page a l'autre (RM-HIS-05 / RM-INV-12).
-  private buildOrderBy(
-    filters: ItemFilters,
-  ): Prisma.ItemOrderByWithRelationInput[] {
-    const tieBreak: Prisma.ItemOrderByWithRelationInput[] = [
-      { finish: 'asc' },
-      { id: 'asc' },
-    ];
-    switch (filters.sort) {
-      case 'quantity':
-        return [
-          { quantity: filters.order },
-          { card: { id: 'asc' } },
-          ...tieBreak,
-        ];
-      case 'name':
-        return [
-          { card: { name: filters.order } },
-          { card: { id: 'asc' } },
-          ...tieBreak,
-        ];
-      default:
-        return [
-          { card: { setId: filters.order } },
-          { card: { collectionNumber: filters.order } },
-          { card: { id: filters.order } },
-          ...tieBreak,
-        ];
-    }
   }
 }

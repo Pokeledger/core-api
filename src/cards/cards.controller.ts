@@ -4,16 +4,17 @@ import {
   SessionGuard,
   type AuthenticatedSession,
 } from '../auth-guard';
-import { CardFiltersPipe } from './card-filters.pipe';
+import { CardFiltersPipe, CardMatchPipe } from './card-filters.pipe';
+import { DEFAULT_PAGE_SIZE } from './card-criteria';
 import { CardsService } from './cards.service';
 import type { CardFilters } from './cards.service';
 
-@Controller()
+@Controller(['catalog/cards', 'catalogue/cards'])
 @UseGuards(SessionGuard)
 export class CardsController {
   constructor(private readonly cardsService: CardsService) {}
 
-  @Get('cards')
+  @Get()
   findAll(
     @CurrentSession() session: AuthenticatedSession,
     @Query(CardFiltersPipe) filters: CardFilters,
@@ -21,16 +22,22 @@ export class CardsController {
     return this.cardsService.findAll(session.userId, filters);
   }
 
-  @Get('cards/:id')
+  @Get('match')
+  match(
+    @CurrentSession() session: AuthenticatedSession,
+    @Query(CardMatchPipe) filters: CardFilters,
+  ) {
+    return this.cardsService.match(session.userId, filters, {
+      page: filters.page ?? 1,
+      pageSize: filters.pageSize ?? DEFAULT_PAGE_SIZE,
+    });
+  }
+
+  @Get(':id')
   findById(
     @CurrentSession() session: AuthenticatedSession,
     @Param('id') id: string,
   ) {
     return this.cardsService.findById(session.userId, id);
-  }
-
-  @Get('sets')
-  findSets() {
-    return this.cardsService.findSets();
   }
 }

@@ -74,14 +74,20 @@ describe('UpdateItemPipe', () => {
 describe('ItemFiltersPipe', () => {
   const pipe = new ItemFiltersPipe();
 
-  it('applies the defaults: first page of 20, sorted by set', () => {
+  it('applies the defaults: first page of 20, sorted by name', () => {
     expect(pipe.transform({})).toEqual({
-      sort: 'set',
-      order: 'asc',
+      sort: 'name',
       page: 1,
       pageSize: 20,
     });
   });
+
+  it.each(['name', 'set', 'rarity', 'quantity', 'quantity_asc'])(
+    'accepts the Android sort %s',
+    (sort) => {
+      expect(pipe.transform({ sort })).toMatchObject({ sort });
+    },
+  );
 
   it('parses every supported filter together', () => {
     expect(
@@ -90,14 +96,15 @@ describe('ItemFiltersPipe', () => {
         setId: 'swsh3',
         supertype: 'Pokémon',
         rarity: 'Rare',
+        cardId: 'swsh3-136',
         finish: 'holo',
         number: '136',
-        pokedex: '133',
+        nationalPokedexNumber: '133',
         secret: 'false',
+        quantity: '3',
         minQuantity: '2',
         doublesOnly: 'true',
         sort: 'quantity',
-        order: 'desc',
         page: '3',
         pageSize: '50',
       }),
@@ -106,14 +113,15 @@ describe('ItemFiltersPipe', () => {
       setId: 'swsh3',
       supertype: 'Pokémon',
       rarity: 'Rare',
+      cardId: 'swsh3-136',
       finish: 'holo',
       number: '136',
-      pokedex: 133,
+      nationalPokedexNumber: 133,
       secret: false,
+      quantity: 3,
       minQuantity: 2,
       doublesOnly: true,
       sort: 'quantity',
-      order: 'desc',
       page: 3,
       pageSize: 50,
     });
@@ -129,10 +137,15 @@ describe('ItemFiltersPipe', () => {
     ['a page size of 0', { pageSize: '0' }],
     ['a negative minQuantity', { minQuantity: '-1' }],
     ['an unknown sort', { sort: 'price' }],
-    ['an unknown order', { order: 'up' }],
+    ['the removed order parameter', { order: 'desc' }],
+    ['the removed pokedex parameter', { pokedex: '25' }],
+    ['a quantity of 0', { quantity: '0' }],
+    ['a quantity above the 32 bit limit', { quantity: '2147483648' }],
+    ['an empty cardId', { cardId: ' ' }],
+    ['a name above 100 characters', { name: 'a'.repeat(101) }],
     ['a non boolean doublesOnly', { doublesOnly: 'maybe' }],
     ['a repeated parameter', { name: ['a', 'b'] }],
-    ['a pokedex number of 0', { pokedex: '0' }],
+    ['a Pokedex number of 0', { nationalPokedexNumber: '0' }],
     ['a non boolean secret', { secret: 'maybe' }],
     ['an empty number', { number: ' ' }],
   ])('rejects %s', (_label, query) => {

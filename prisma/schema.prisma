@@ -17,38 +17,13 @@ enum Finish {
   @@schema("collection")
 }
 
-enum WishlistPriority {
-  Haute
-  Moyenne
-  Basse
-
-  @@schema("collection")
-}
-
-enum GoalKind {
-  wishlist
-  set
-  custom
-
-  @@schema("goals")
-}
-
-enum GoalPriority {
-  high
-  medium
-  low
-
-  @@schema("goals")
-}
-
 // ---------------------------------------------------------------------------
 // Catalogue : COPIE du modele du depot catalog-sync (prisma/schema.prisma), qui
 // maintient les migrations du catalogue (docs/migrations-catalogue.md). Core ne
 // fait que LIRE ces tables, sauf pour ses propres cartes locales (owner_id non
 // nul, RM-CAT-12). Garder cette copie IDENTIQUE a l'original, sinon
 // `prisma migrate dev` proposerait de modifier le catalogue partage.
-// Les lignes propres a Core sont `items Item[]`, `wishlist Wishlist[]` et
-// `objectiveCards ObjectiveCard[]` dans Card.
+// La seule ligne propre a Core est `items Item[]` dans Card.
 // ---------------------------------------------------------------------------
 enum CardStatus {
   active
@@ -78,17 +53,19 @@ enum CatalogSyncStatus {
 }
 
 model CatalogSet {
-  id              String      @id
+  id              String    @id
   name            String
   series          String?
   total           Int
-  lastSyncedTotal Int?        @map("last_synced_total")
-  releaseDate     DateTime?   @map("release_date") @db.Date
-  logoUrl         String?     @map("logo_url")
-  symbolUrl       String?     @map("symbol_url")
-  updatedAt       DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lastSyncedTotal Int?      @map("last_synced_total")
+  releaseDate     DateTime? @map("release_date") @db.Date
+  logoUrl         String?   @map("logo_url")
+  symbolUrl       String?   @map("symbol_url")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   cards           Card[]
-  objectives      Objective[]
+
+  // Cote Core : les objectifs d'extension qui pointent vers cette extension.
+  objectives Objective[]
 
   @@map("sets")
   @@schema("catalog")
@@ -117,9 +94,8 @@ model Card {
   status           CardStatus  @default(active)
   updatedAt        DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  // Cote Core : possessions, souhaits et cartes d'objectifs.
+  // Cote Core : les possessions qui pointent vers cette carte.
   items          Item[]
-  wishlist       Wishlist[]
   objectiveCards ObjectiveCard[]
 
   @@index([setId, collectionNumber], map: "cards_set_number_idx")
@@ -156,7 +132,7 @@ model Item {
   finish       Finish
   quantity     Int
   scanned      Boolean @default(false)
-  imageScanned String?
+  imageScanned Bytes?
 
   card        Card         @relation(fields: [cardId], references: [id])
   binderCards BinderCard[]
@@ -167,68 +143,16 @@ model Item {
   @@schema("collection")
 }
 
-model Wishlist {
-  id       Int              @id @default(autoincrement())
-  userId   String           @db.Uuid
-  cardId   String
-  priority WishlistPriority
-
-  card Card @relation(fields: [cardId], references: [id])
-
-  @@index([userId])
-  @@map("wishlists")
-  @@schema("collection")
-}
-
 model Binder {
-  id         Int          @id @default(autoincrement())
-  userId     String       @db.Uuid
-  name       String
-  complete   Boolean
-  cards      BinderCard[]
-  objectives Objective[]
+  id       Int          @id @default(autoincrement())
+  userId   String       @db.Uuid
+  name     String
+  complete Boolean
+  cards    BinderCard[]
 
   @@index([userId])
   @@map("binders")
   @@schema("collection")
-}
-
-model Objective {
-  id                Int          @id @default(autoincrement())
-  userId            String       @db.Uuid
-  binderId          Int?
-  name              String
-  percentCompletion Int
-  kind              GoalKind     @default(custom)
-  setId             String?
-  defaultPriority   GoalPriority @default(medium)
-
-  binder Binder?         @relation(fields: [binderId], references: [id], onDelete: Cascade)
-  set    CatalogSet?     @relation(fields: [setId], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  cards  ObjectiveCard[]
-
-  @@index([userId])
-  @@index([binderId])
-  @@index([setId])
-  @@map("objectives")
-  @@schema("goals")
-}
-
-model ObjectiveCard {
-  id             Int          @id @default(autoincrement())
-  objectiveId    Int
-  cardId         String
-  obtained       Boolean      @default(false)
-  targetQuantity Int          @default(1)
-  priority       GoalPriority @default(medium)
-
-  objective Objective @relation(fields: [objectiveId], references: [id], onDelete: Cascade)
-  card      Card      @relation(fields: [cardId], references: [id])
-
-  @@index([objectiveId])
-  @@index([cardId])
-  @@map("objective_cards")
-  @@schema("goals")
 }
 
 // RM-BND-03/10 : un classeur ne fait que pointer vers une possession et fixer
@@ -245,4 +169,61 @@ model BinderCard {
   @@unique([binderId, itemId])
   @@map("binder_cards")
   @@schema("collection")
+}
+
+// ---------------------------------------------------------------------------
+// Objectifs et wishlist (RM-GOL-01 a 12). Contrat : docs/api/goals-contract.md du
+// frontend. Une wishlist est un objectif de type `wishlist` : un seul stock de cartes
+// recherchees (RM-GOL-01), aucune table ni route separee. Aucune progression n'est
+// stockee : elle est recalculee a chaque lecture depuis l'inventaire (RM-GOL-12).
+// `userId` vient de la session, sans cle etrangere vers auth.users.
+enum GoalKind {
+  wishlist
+  set
+  custom
+
+  @@schema("goals")
+}
+
+// `high`, `medium`, `low` : Haute, Moyenne, Basse (RM-GOL-03).
+enum GoalPriority {
+  high
+  medium
+  low
+
+  @@schema("goals")
+}
+
+model Objective {
+  id     Int      @id @default(autoincrement())
+  userId String   @db.Uuid
+  name   String
+  kind   GoalKind
+  setId  String?
+
+  set   CatalogSet?     @relation(fields: [setId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  cards ObjectiveCard[]
+
+  @@index([userId])
+  @@index([setId])
+  @@map("objectives")
+  @@schema("goals")
+}
+
+// Une carte recherchee : carte + quantite cible + priorite (RM-GOL-03). Une meme carte
+// ne figure qu'une fois par objectif (RM-GOL-08). Elle ne cree aucune possession (RM-GOL-04).
+model ObjectiveCard {
+  id             Int          @id @default(autoincrement())
+  objectiveId    Int
+  cardId         String
+  targetQuantity Int          @default(1)
+  priority       GoalPriority @default(medium)
+
+  objective Objective @relation(fields: [objectiveId], references: [id], onDelete: Cascade)
+  card      Card      @relation(fields: [cardId], references: [id])
+
+  @@unique([objectiveId, cardId])
+  @@index([cardId])
+  @@map("objective_cards")
+  @@schema("goals")
 }

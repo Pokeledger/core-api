@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { escapeLike } from '../cards/card-criteria';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
@@ -22,7 +23,7 @@ export class BindersService {
         userId,
         ...(filters.name === undefined
           ? {}
-          : { name: { contains: filters.name, mode: 'insensitive' } }),
+          : { name: { contains: escapeLike(filters.name), mode: 'insensitive' } }),
       },
       orderBy: { id: 'asc' },
     });
@@ -72,7 +73,7 @@ export class BindersService {
     await this.assertOwnsBinder(this.prisma, userId, binderId);
     return this.prisma.binderCard.findMany({
       where: { binderId },
-      include: { item: { include: { card: true } } },
+      include: { item: { include: { card: true }, omit: { imageScanned: true } } },
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
     });
   }
@@ -124,7 +125,8 @@ export class BindersService {
       where: { binderId, itemId },
       data: { position },
     });
-    if (result.count === 0) throw new NotFoundException('Item not found in binder');
+    if (result.count === 0)
+      throw new NotFoundException('Item not found in binder');
     const link = await this.prisma.binderCard.findFirst({
       where: { binderId, itemId },
     });

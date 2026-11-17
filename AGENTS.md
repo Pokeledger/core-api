@@ -69,7 +69,8 @@ Do not treat planned features as already implemented.
   The Prisma schema holds a COPY of the catalog models of the catalog-sync repository (`Card`,
   `CatalogSet`, `CatalogSyncRun`: keep it identical, `prisma migrate diff` must stay empty; catalog-sync
   maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder` and
-  `BinderCard`. `collection.items` holds the single quantity, one row per (user, card, finish)
+  `BinderCard`, and the `goals` models `Objective` and `ObjectiveCard` (a wishlist is an objective of kind `wishlist`; progress is
+  never stored, it is computed at every read). `collection.items` holds the single quantity, one row per (user, card, finish)
   (RM-INV-01, RM-BND-10); `binder_cards` is only a link plus a `position`. The inventory is the
   virtual default binder (RM-BND-09): it has no row in `Binder`. Migrations run with
   `npm run migrate:deploy` (Docker target `migrate`) as `core_svc`, after catalog-sync's. The journal

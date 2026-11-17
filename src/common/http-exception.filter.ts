@@ -6,16 +6,19 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import type { FieldError } from './api-errors';
 
 // Format d'erreur commun a tous les services PokeLedger (voir docs/api d'Auth) :
-//   { statusCode, code, message }
+//   { statusCode, code, message, errors? }
 // `message` est destine au developpeur ; l'application traduit `code`.
+// `errors` (400 seulement) donne un `{ field, code }` par champ invalide.
 const CODES: Readonly<Record<number, string>> = {
   400: 'VALIDATION_FAILED',
   401: 'UNAUTHORIZED',
   403: 'FORBIDDEN',
   404: 'NOT_FOUND',
   409: 'CONFLICT',
+  413: 'PAYLOAD_TOO_LARGE',
   503: 'SERVICE_UNAVAILABLE',
 };
 const INTERNAL_ERROR_MESSAGE = 'Internal server error.';
@@ -24,7 +27,28 @@ interface ErrorBody {
   statusCode: number;
   code: string;
   message: string;
-  errors?: Array<{ field: string; code: string }>;
+  errors?: FieldError[];
+}
+
+function isFieldError(value: unknown): value is FieldError {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    typeof (value as FieldError).field === 'string' &&
+    typeof (value as FieldError).code === 'string'
+  );
+}
+
+function fieldErrorsOf(payload: unknown): FieldError[] | undefined {
+  const errors =
+    payload && typeof payload === 'object'
+      ? (payload as { errors?: unknown }).errors
+      : undefined;
+  if (!Array.isArray(errors)) return undefined;
+  const valid = errors.filter(isFieldError);
+  return valid.length > 0
+    ? valid.map(({ field, code }) => ({ field, code }))
+    : undefined;
 }
 
 function messageOf(payload: unknown, fallback: string): string {
@@ -40,23 +64,11 @@ function messageOf(payload: unknown, fallback: string): string {
 function bodyOf(exception: HttpException): ErrorBody {
   const status = exception.getStatus();
   const payload = exception.getResponse();
-  const rawErrors =
-    payload && typeof payload === 'object'
-      ? (payload as { errors?: unknown }).errors
-      : undefined;
-  const errors = Array.isArray(rawErrors)
-    ? rawErrors.filter(
-        (error): error is { field: string; code: string } =>
-          error !== null &&
-          typeof error === 'object' &&
-          typeof (error as { field?: unknown }).field === 'string' &&
-          typeof (error as { code?: unknown }).code === 'string',
-      )
-    : undefined;
   const existingCode =
     payload && typeof payload === 'object'
       ? (payload as { code?: unknown }).code
       : undefined;
+  const errors = fieldErrorsOf(payload);
   return {
     statusCode: status,
     code:
@@ -64,7 +76,7 @@ function bodyOf(exception: HttpException): ErrorBody {
         ? existingCode
         : (CODES[status] ?? 'HTTP_ERROR'),
     message: messageOf(payload, exception.message),
-    ...(errors && errors.length > 0 ? { errors } : {}),
+    ...(errors ? { errors } : {}),
   };
 }
 

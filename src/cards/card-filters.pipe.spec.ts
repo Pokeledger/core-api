@@ -4,25 +4,50 @@ import { CardFiltersPipe } from './card-filters.pipe';
 describe('CardFiltersPipe', () => {
   const pipe = new CardFiltersPipe();
 
-  it('accepts supported string filters, including empty values', () => {
-    const filters = {
-      name: '',
+  it('applies the same defaults as the inventory: first page of 20', () => {
+    expect(pipe.transform({})).toEqual({ page: 1, pageSize: 20 });
+  });
+
+  it('accepts every card criterion and the catalog-only type', () => {
+    expect(
+      pipe.transform({
+        name: ' eev ',
+        setId: 'set-1',
+        rarity: 'rare',
+        supertype: 'pokemon',
+        number: '136',
+        nationalPokedexNumber: '133',
+        secret: 'true',
+        type: 'fire',
+        page: '2',
+        pageSize: '50',
+      }),
+    ).toEqual({
+      name: 'eev',
       setId: 'set-1',
       rarity: 'rare',
       supertype: 'pokemon',
+      number: '136',
+      nationalPokedexNumber: 133,
+      secret: true,
       type: 'fire',
-    };
-    expect(pipe.transform(filters)).toEqual({
-      ...filters,
-      page: 1,
-      pageSize: 20,
+      page: 2,
+      pageSize: 50,
     });
-    expect(pipe.transform({})).toEqual({ page: 1, pageSize: 20 });
   });
 
   it('rejects unknown parameters', () => {
     expect(() => pipe.transform({ unknown: '1' })).toThrow(
       new BadRequestException('Unknown query parameter: unknown'),
+    );
+  });
+
+  it('rejects the possession filters, which belong to the inventory', () => {
+    expect(() => pipe.transform({ finish: 'holo' })).toThrow(
+      new BadRequestException('Unknown query parameter: finish'),
+    );
+    expect(() => pipe.transform({ doublesOnly: 'true' })).toThrow(
+      BadRequestException,
     );
   });
 
@@ -49,8 +74,27 @@ describe('CardFiltersPipe', () => {
     'rejects non-string filter values',
     (value) => {
       expect(() => pipe.transform({ name: value })).toThrow(
-        new BadRequestException('Query parameter name must be a string'),
+        new BadRequestException('Query parameter name must be a single string'),
       );
     },
   );
+
+  it.each(['name', 'setId', 'rarity', 'supertype', 'number', 'type'])(
+    'rejects an empty %s like the inventory does',
+    (filter) => {
+      expect(() => pipe.transform({ [filter]: '  ' })).toThrow(
+        new BadRequestException(
+          `Query parameter ${filter} must be a non-empty string`,
+        ),
+      );
+    },
+  );
+
+  it.each([
+    { nationalPokedexNumber: '0' },
+    { nationalPokedexNumber: 'abc' },
+    { secret: 'maybe' },
+  ])('rejects the invalid criterion %j', (query) => {
+    expect(() => pipe.transform(query)).toThrow(BadRequestException);
+  });
 });

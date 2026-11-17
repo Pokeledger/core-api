@@ -1,19 +1,27 @@
-import { BadRequestException, Injectable, PipeTransform } from '@nestjs/common';
+import { Injectable, PipeTransform } from '@nestjs/common';
+import {
+  badRequest,
+  integerOf,
+  rejectUnknownQuery,
+  textOf,
+} from '../common/query-params';
+import {
+  CARD_CRITERIA_NAMES,
+  PAGINATION_NAMES,
+  readCardCriteria,
+  readPagination,
+} from './card-criteria';
 import type { CardFilters } from './cards.service';
 
-const cardFilterNames: ReadonlySet<string> = new Set([
-  'name',
-  'setId',
-  'rarity',
-  'supertype',
+// Memes criteres et meme pagination que l'inventaire (`card-criteria.ts`) ;
+// `type` (type d'energie de la carte) ne concerne que le catalogue.
+const CARD_FILTER_NAMES = [
+  ...CARD_CRITERIA_NAMES,
+  ...PAGINATION_NAMES,
   'type',
-]);
-
-function isCardFilterName(
-  name: string,
-): name is 'name' | 'setId' | 'rarity' | 'supertype' | 'type' {
-  return cardFilterNames.has(name);
-}
+  'collectorNumber',
+  'pokedexNumber',
+] as const;
 
 @Injectable()
 export class CardFiltersPipe implements PipeTransform<
@@ -21,34 +29,61 @@ export class CardFiltersPipe implements PipeTransform<
   CardFilters
 > {
   transform(query: Record<string, unknown>): CardFilters {
-    const filters: CardFilters = { page: 1, pageSize: 20 };
-    for (const [name, value] of Object.entries(query)) {
-      if (name === 'page' || name === 'pageSize') {
-        if (
-          typeof value !== 'string' ||
-          !/^\d+$/.test(value) ||
-          !Number.isSafeInteger(Number(value)) ||
-          Number(value) < 1 ||
-          (name === 'pageSize' && Number(value) > 100)
-        ) {
-          throw new BadRequestException(`Invalid query parameter: ${name}`);
-        }
-        filters[name] = Number(value);
-        continue;
-      }
-      if (!isCardFilterName(name)) {
-        throw new BadRequestException(`Unknown query parameter: ${name}`);
-      }
-      if (typeof value !== 'string') {
-        throw new BadRequestException(
-          `Query parameter ${name} must be a string`,
+    rejectUnknownQuery(query, CARD_FILTER_NAMES);
+    const scan =
+      query.collectorNumber !== undefined || query.pokedexNumber !== undefined;
+    if (scan) {
+      const incompatible = [
+        'setId',
+        'supertype',
+        'rarity',
+        'number',
+        'nationalPokedexNumber',
+        'secret',
+        'type',
+      ];
+      if (incompatible.some((key) => query[key] !== undefined)) {
+        throw badRequest(
+          'Scan parameters cannot be combined with catalog filters',
         );
       }
-      filters[name] = value;
     }
-    if (((filters.page ?? 1) - 1) * (filters.pageSize ?? 20) > 2147483647) {
-      throw new BadRequestException('Page offset is too large');
+
+    const collectorNumber =
+      query.collectorNumber === undefined
+        ? undefined
+        : textOf(query.collectorNumber, 'collectorNumber', 100);
+    if (collectorNumber !== undefined && !/^\d+\/\d+$/.test(collectorNumber)) {
+      throw badRequest('collectorNumber must have the form number/total');
     }
-    return filters;
+    return {
+      ...readCardCriteria(query),
+      ...readPagination(query),
+      ...(query.type === undefined ? {} : { type: textOf(query.type, 'type') }),
+      ...(collectorNumber === undefined ? {} : { collectorNumber }),
+      ...(query.pokedexNumber === undefined
+        ? {}
+        : {
+            pokedexNumber: integerOf(
+              query.pokedexNumber,
+              'pokedexNumber',
+              1,
+              1500,
+            ),
+          }),
+    };
+  }
+}
+
+@Injectable()
+export class CardMatchPipe extends CardFiltersPipe {
+  transform(query: Record<string, unknown>): CardFilters {
+    rejectUnknownQuery(query, [
+      'name',
+      'collectorNumber',
+      'pokedexNumber',
+      ...PAGINATION_NAMES,
+    ]);
+    return super.transform(query);
   }
 }
