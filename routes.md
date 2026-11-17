@@ -1,8 +1,7 @@
 # Routes HTTP de Core
 
-Routes effectivement enregistrées par `AppModule`, sans préfixe global. Les
-l'historique, les statistiques et l'import/export n'ont pas encore de routes
-dans ce dépôt. Il n'y a pas de route `/auth/*`.
+Routes effectivement enregistrées par `AppModule`, sans préfixe global. L'historique et les statistiques n'ont pas encore de routes dans
+ce dépôt ; l'import et l'export sont décrits dans `docs/api-inventaire.md`. Il n'y a pas de route `/auth/*`.
 
 ## Accès et conventions
 
