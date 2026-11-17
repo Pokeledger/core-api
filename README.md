@@ -355,6 +355,7 @@ npm run lint                     # Analyse statique
 npm test -- --runInBand          # Tests unitaires
 npm run test:e2e -- --runInBand  # Tests HTTP de bout en bout
 npm run test:db                  # Tests contre un vrai PostgreSQL (TEST_DATABASE_URL)
+npm run test:import:api          # API réelle + PostgreSQL, stack locale pokeledger-import56 active
 npm run format                   # Formater les fichiers TypeScript
 ```
 
@@ -380,14 +381,17 @@ doit rendre une migration vide.
 
 ## Fonctionnalités prévues pour le MVP
 
+L’import CSV avec aperçu, confirmation atomique/idempotente, historique d’import
+et export partagé est disponible sur cette branche. Contrats et preuves :
+[API inventaire](docs/api-inventaire.md) et [validation P2A26E1-56](docs/import-validation.md).
+
 - Catalogue local synchronisé depuis Cardex (cartes anglaises) ; les identifiants
   de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
   classeurs. Finitions : `normal`, `holo` et `reverse`.
 - Objectifs, progression, historique et statistiques.
-- Import/export (module de Core, requêtes synchrones) : prévisualisation de
-  l'import, confirmation, puis application par fusion ; format de fichier à
-  prouver sur une application externe.
+- Compatibilité d’échange complète avec une application externe à démontrer
+  au-delà des tests du modèle CSV officiel et du format partagé livré ici.
 - File `catalog-sync`, avec les travaux `sync` et `verify`.
 
 Les prix, les amis, la restauration de l'historique et les notifications push

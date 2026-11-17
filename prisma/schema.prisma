@@ -5,7 +5,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  schemas  = ["catalog", "collection"]
+  schemas  = ["catalog", "collection", "history"]
 }
 
 // RM-INV-03 : trois finitions seulement (decision client, pas de promo).
@@ -137,6 +137,34 @@ model Item {
   @@index([userId])
   @@map("items")
   @@schema("collection")
+}
+
+model InventoryImport {
+  id        String       @id @default(uuid()) @db.Uuid
+  userId    String       @db.Uuid
+  revision  Int          @default(1)
+  expiresAt DateTime     @db.Timestamptz(3)
+  snapshot  Json
+  result    Json?
+  event     ImportEvent?
+
+  @@index([expiresAt])
+  @@map("inventory_imports")
+  @@schema("collection")
+}
+
+// One immutable history event per confirmed import batch, in the same transaction.
+model ImportEvent {
+  id         Int             @id @default(autoincrement())
+  userId     String          @db.Uuid
+  importId   String          @unique @db.Uuid
+  occurredAt DateTime        @default(now()) @db.Timestamptz(3)
+  summary    Json
+  batch      InventoryImport @relation(fields: [importId], references: [id], onDelete: Restrict)
+
+  @@index([userId, occurredAt, id], map: "import_events_userid_occurredat_id_idx")
+  @@map("import_events")
+  @@schema("history")
 }
 
 model Binder {
