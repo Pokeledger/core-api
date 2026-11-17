@@ -102,7 +102,7 @@ const files = {
   '04-malforme.csv': header + '"qa-import56-a,normal,2\n',
   '05-debordement.csv': header + 'qa-import56-a,normal,2147483647\n',
   '06-colonnes.csv': 'name,quantity\nQA Card A,2\n',
-  '07-5001-lignes.csv': header + 'qa-import56-a,normal,1\n'.repeat(5001),
+  '07-10001-lignes.csv': header + 'qa-import56-a,normal,1\n'.repeat(10_001),
   '08-plus-de-1Mio.csv': header + 'x'.repeat(1024 * 1024),
 };
 for (const [name, text] of Object.entries(files))
@@ -183,7 +183,7 @@ await test('Dépassement de quantité finale refusé', async () => {
 for (const [name, status, code] of [
   ['04-malforme.csv', 400, 'INVALID_IMPORT'],
   ['06-colonnes.csv', 400, 'INVALID_IMPORT'],
-  ['07-5001-lignes.csv', 413, 'IMPORT_TOO_LARGE'],
+  ['07-10001-lignes.csv', 413, 'IMPORT_TOO_LARGE'],
   ['08-plus-de-1Mio.csv', 413, 'IMPORT_TOO_LARGE'],
 ])
   await test(`Refus ${name} : HTTP ${status}`, async () => {
@@ -401,9 +401,14 @@ await test('Variantes et langues non représentables explicitement signalées', 
   const p = await preview('external.csv');
   assert.equal(p.data.rows[0].reasonCode, 'UNSUPPORTED_CARD_REPRESENTATION');
 });
-await test('Bornes : 5000 lignes et exactement 1 Mio acceptés', async () => {
-  files['5000.csv'] = header + 'qa-import56-a,normal,1\n'.repeat(5000);
-  assert.equal((await preview('5000.csv')).data.summary.validRows, 5000);
+await test('Bornes : 5001 et 10000 lignes et exactement 1 Mio acceptés', async () => {
+  for (const rows of [5_001, 10_000]) {
+    const fileName = `${rows}.csv`;
+    files[fileName] = header + 'qa-import56-a,normal,1\n'.repeat(rows);
+    const result = await preview(fileName);
+    assert.equal(result.status, 201);
+    assert.equal(result.data.summary.validRows, rows);
+  }
   files['1mib.csv'] =
     header +
     'x'.repeat(1024 * 1024 - Buffer.byteLength(header) - ',normal,1\n'.length) +

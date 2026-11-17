@@ -118,6 +118,26 @@ describe('Import HTTP contract', () => {
     expect(tx.item.create).not.toHaveBeenCalled();
     expect(tx.item.updateMany).not.toHaveBeenCalled();
   });
+  it.each([5_001, 10_000, 10_001])(
+    'enforces the CSV data row limit with %i rows',
+    async (rows) => {
+      const content =
+        'pokeledger_card_id,finish,quantity\n' +
+        'card-a,normal,1\n'.repeat(rows);
+      const r = await request(app.getHttpServer())
+        .post('/collection/imports/preview')
+        .set(auth)
+        .field('format', 'pokeledger_csv_v1')
+        .attach('file', Buffer.from(content), 'inventory.csv')
+        .expect(rows <= 10_000 ? 201 : 413);
+      if (rows <= 10_000) {
+        expect(r.body.summary.validRows).toBe(rows);
+      } else {
+        expect(r.body.code).toBe('IMPORT_TOO_LARGE');
+        expect(tx.inventoryImport.create).not.toHaveBeenCalled();
+      }
+    },
+  );
   it('merges and persists result and a single event in one transaction', async () => {
     const r = await confirm().expect(200);
     expect(r.body.summary).toEqual({

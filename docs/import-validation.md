@@ -59,7 +59,7 @@ Sortie par défaut : dossier voisin `test-import56` contenant `rapport.json`,
 | Aperçu sans modification de possession | Comparaison GET inventaire avant/après aperçus et erreurs |
 | Fusion par carte/finition | A normale 3 + (2+1) = 6 ; A holo 0+1 = 1 ; B normale 0+4 = 4 ; C reste 7 |
 | Motifs de rejet | Carte inconnue, ambiguïté, finition invalide/indisponible, quantité invalide/débordement, représentation externe incompatible |
-| Limites | 1 Mio et 5000 lignes acceptés ; dépassements 413 ; CSV malformé, colonnes absentes, UTF-8 invalide refusés |
+| Limites | 1 Mio et 10 000 lignes acceptés. Le test HTTP vérifie 5 001, 10 000 et 10 001 lignes. Les dépassements renvoient 413. CSV malformé, colonnes absentes et UTF-8 invalide refusés. |
 | Confirmation sélective | Lot mixte : seule la ligne valide est ajoutée ; bilan inclut toutes les lignes ignorées |
 | Idempotence | Trois confirmations simultanées puis rejeu séquentiel : même résultat, un événement |
 | Concurrence entre lots | Deux aperçus sur le même stock : un succès, un 409, aucun ajout silencieux |

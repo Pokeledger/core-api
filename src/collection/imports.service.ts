@@ -18,7 +18,7 @@ import {
 } from './import-csv';
 
 export const MAX_IMPORT_BYTES = 1024 * 1024;
-const MAX_IMPORT_ROWS = 5_000;
+const MAX_IMPORT_ROWS = 10_000;
 const PREVIEW_TTL_MS = 15 * 60_000;
 
 const invalidImport = (message: string) =>

@@ -219,7 +219,7 @@ que le classeur (`404` sinon). Un corps qui contient une `quantity` est refusé 
 
 `POST /collection/imports/preview` attend une session Bearer et un formulaire
 `multipart/form-data` avec `file` et `format=pokeledger_csv_v1`. Le serveur accepte
-un CSV UTF-8 de 1 Mio au maximum et jusqu’à 5 000 lignes de données.
+un CSV UTF-8 de 1 Mio au maximum et jusqu’à 10 000 lignes de données.
 
 Les colonnes d’identité acceptées sont `pokeledger_card_id` ou `cardex_id`.
 Sans identifiant, `set_name`, `number` (ou `collector_number`) et `name` (ou
