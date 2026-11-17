@@ -46,6 +46,7 @@ Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
 | `GET /catalogue/cards/match` | Alias de la correspondance du scan |
 | `GET /catalogue/cards/:id` | Alias du détail d'une carte |
 | `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, supported }] }`, sans pagination |
+| `GET /pokemon` | `200` : `{ items: [{ nationalPokedexNumber, name }] }`, trié par numéro, sans pagination |
 
 La liste des cartes accepte `name`, `setId`, `supertype`, `rarity`, `number`,
 `nationalPokedexNumber`, `secret`, `type`, `page` et `pageSize`. Les critères
@@ -59,6 +60,18 @@ sont distincts. Pour compatibilité, `GET /catalog/cards` accepte aussi
 `collectorNumber` et `pokedexNumber` ; avec ces paramètres, seuls `name` et la
 pagination peuvent les accompagner. Voir les détails de classement dans le
 [README](README.md#correspondance-après-un-scan).
+
+`GET /pokemon` liste les espèces dont le catalogue officiel a au moins une carte
+active : les cartes locales et les cartes retirées ne comptent pas. Il accepte
+`name` (le nom contient le texte, sans casse ni accents : `flabebe` trouve
+Flabébé) et `nationalPokedexNumber` (numéro exact, de 1 à 2 147 483 647), combinés
+par ET. Une valeur vide, répétée ou invalide, et un paramètre inconnu, donnent
+`400 VALIDATION_FAILED`. Le numéro vient de `catalog.cards.pokedex_numbers`
+(RM-SCN-03 : il identifie une espèce). Le nom est le nom anglais de l'espèce
+(« Eevee », pas « Eevee ex ») : Cardex n'a aucune route d'espèces, les noms viennent
+de PokeAPI et sont versionnés dans `src/pokemon/species-names.ts`, généré par
+`scripts/generate-pokemon-species.mjs`. Un numéro du catalogue sans nom connu n'est
+jamais inventé : l'espèce est écartée et signalée dans le journal.
 
 `GET /sets` lit les extensions du catalogue local, y compris celles sans carte.
 `supported` vaut actuellement toujours `true` : cette valeur ne garantit pas
