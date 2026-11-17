@@ -86,7 +86,7 @@ export class ItemsController {
     return this.itemsService.update(session.userId, id, input);
   }
 
-  @Put(':id/photo')
+  @Put(':id')
   @UseInterceptors(
     FileInterceptor('photo', {
       limits: { fileSize: MAX_ITEM_PHOTO_BYTES + 1, fields: 0 },

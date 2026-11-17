@@ -16,7 +16,7 @@ Les trois champs sont optionnels, et un champ absent n'est pas envoyé :
 | `collectorNumber` | Le motif `133/165`, cherché d'abord dans le bas de la carte (à partir de 55 % de la hauteur), puis partout ailleurs. |
 | `pokedexNumber` | Un entier. Il vient du début de la ligne d'espèce « No. 133 », entre 1 et 1500. Seul ce champ n'est pas du texte. |
 
-Dans `CatalogRepositoryImpl.match` ([CatalogRepositoryImpl.kt:52](app/src/main/java/ca/cstjean/pokeledger/data/catalog/CatalogRepositoryImpl.kt:52)), `name` et `collectorNumber` sont passés par `trim()`, et une chaîne vide devient `null`.
+Dans `CatalogRepositoryImpl.match` du dépôt Android, `name` et `collectorNumber` sont passés par `trim()`, et une chaîne vide devient `null`.
 
 ## Comment
 
@@ -27,7 +27,9 @@ Dans `CatalogRepositoryImpl.match` ([CatalogRepositoryImpl.kt:52](app/src/main/j
 
 ## Ce qui n'est pas envoyé
 
-- La photo du scan reste en mémoire. Elle ne part que si l'utilisateur coche « Utiliser la photo du scan pour cette carte » à la confirmation, et passe alors par `PUT /collection/items/{id}/photo`.
+- La photo du scan reste en mémoire. Elle ne part que si l'utilisateur coche « Utiliser la photo du scan pour cette carte » à la confirmation, et passe alors par `PUT /collection/items/{id}`.
 - Rien n'est ajouté à la collection avant la confirmation sur l'écran d'ajout (RM-SCN-08).
 
 Le client Android doit utiliser ce contrat ; l'ancienne route POST n'est plus disponible.
+L'alias `GET /catalogue/cards/match` est également disponible. Voir
+[routes.md](../routes.md) pour l'ensemble des routes Core.

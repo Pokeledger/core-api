@@ -186,7 +186,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
 
       it('requires a session and writes only the authenticated user item', async () => {
         await request(app.getHttpServer())
-          .put('/collection/items/5/photo')
+          .put('/collection/items/5')
           .attach('photo', png, {
             filename: 'photo.png',
             contentType: 'image/png',
@@ -194,7 +194,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           .expect(401);
         prisma.item.updateMany.mockResolvedValue({ count: 1 });
         await request(app.getHttpServer())
-          .put('/collection/items/5/photo')
+          .put('/collection/items/5')
           .set(asA)
           .attach('photo', png, {
             filename: 'photo.png',
@@ -205,6 +205,18 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           where: { id: 5, userId: MOCK_USER_A_ID },
           data: { imageScanned: new Uint8Array(png) },
         });
+      });
+
+      it('does not expose the old photo upload route', async () => {
+        await request(app.getHttpServer())
+          .put('/collection/items/5/photo')
+          .set(asA)
+          .attach('photo', png, {
+            filename: 'photo.png',
+            contentType: 'image/png',
+          })
+          .expect(404);
+        expect(prisma.item.updateMany).not.toHaveBeenCalled();
       });
 
       it('returns the original image with private headers', async () => {
@@ -227,7 +239,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         png.copy(image);
         prisma.item.updateMany.mockResolvedValue({ count: 1 });
         await request(app.getHttpServer())
-          .put('/collection/items/5/photo')
+          .put('/collection/items/5')
           .set(asA)
           .attach('photo', image, {
             filename: 'photo.png',
@@ -248,7 +260,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           .set(asB)
           .expect(404);
         await request(app.getHttpServer())
-          .put('/collection/items/5/photo')
+          .put('/collection/items/5')
           .set(asB)
           .attach('photo', png, {
             filename: 'photo.png',
@@ -262,11 +274,11 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
 
       it('rejects missing, invalid, mislabeled and oversized photos', async () => {
         await request(app.getHttpServer())
-          .put('/collection/items/5/photo')
+          .put('/collection/items/5')
           .set(asA)
           .expect(400);
         await request(app.getHttpServer())
-          .put('/collection/items/5/photo')
+          .put('/collection/items/5')
           .set(asA)
           .attach('photo', Buffer.from('not an image'), {
             filename: 'x.png',
@@ -274,7 +286,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           })
           .expect(400);
         await request(app.getHttpServer())
-          .put('/collection/items/5/photo')
+          .put('/collection/items/5')
           .set(asA)
           .attach('photo', png, {
             filename: 'x.jpg',
@@ -282,7 +294,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           })
           .expect(400);
         await request(app.getHttpServer())
-          .put('/collection/items/5/photo')
+          .put('/collection/items/5')
           .set(asA)
           .attach('photo', Buffer.alloc(5 * 1024 * 1024 + 1), {
             filename: 'x.png',
