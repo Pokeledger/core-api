@@ -5,7 +5,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { buildCardWhere, escapeLike } from '../cards/card-criteria';
+import { escapeLike } from '../cards/card-criteria';
 import { CARD_WITH_SET, toCardView } from '../cards/card-view';
 import {
   cardNotFound,
@@ -20,6 +20,7 @@ import { withSerializableRetry } from '../prisma/serializable-retry';
 import { CatalogVerifier } from './catalog-verifier';
 import type { FinishName } from './finish';
 import { itemPhotoContentType } from './item-photo';
+import { buildItemWhere } from './item-where';
 import { sortItems } from './item-sort';
 import type {
   CreateItemInput,
@@ -28,9 +29,8 @@ import type {
   UpdateItemInput,
 } from './item-input.pipes';
 
-const WITH_CARD = { card: { include: CARD_WITH_SET } } as const;
-const WITHOUT_IMAGE = { imageScanned: true } as const;
-const MIN_QUANTITY_FOR_A_DOUBLE = 2;
+export const WITH_CARD = { card: { include: CARD_WITH_SET } } as const;
+export const WITHOUT_IMAGE = { imageScanned: true } as const;
 
 type ItemRow = Prisma.ItemGetPayload<{
   include: typeof WITH_CARD;
@@ -40,7 +40,7 @@ type ItemRow = Prisma.ItemGetPayload<{
 // Forme du contrat Android (docs/api/inventory.md) : `id` est un texte opaque, la carte
 // porte les noms d'Android. RM-INV-07 : `duplicates` = max(quantite - 1, 0), par carte ET
 // finition.
-function toView(row: ItemRow) {
+export function toView(row: ItemRow) {
   return {
     id: String(row.id),
     card: toCardView(row.card),
@@ -200,7 +200,7 @@ export class ItemsService {
   // (total par carte, rarete, extension) ne s'expriment pas en SQL simple : on trie les
   // possessions retenues du compte en memoire, puis on ne charge en entier que la page.
   async list(userId: string, filters: ItemFilters) {
-    const where = this.buildWhere(userId, filters);
+    const where = buildItemWhere(userId, filters);
     const light = await this.prisma.item.findMany({
       where,
       select: {
@@ -488,28 +488,5 @@ export class ItemsService {
       where: { id: cardId },
       select: CARD_RULE_FIELDS,
     });
-  }
-
-  private buildWhere(
-    userId: string,
-    filters: ItemFilters,
-  ): Prisma.ItemWhereInput {
-    const card = buildCardWhere(filters);
-    const minQuantity = filters.doublesOnly
-      ? Math.max(filters.minQuantity ?? 0, MIN_QUANTITY_FOR_A_DOUBLE)
-      : filters.minQuantity;
-    // Une quantite exacte et une quantite minimale se combinent : elles portent sur UNE
-    // possession (une carte, une finition), jamais sur le total de la carte.
-    const quantity: Prisma.IntFilter = {
-      ...(filters.quantity === undefined ? {} : { equals: filters.quantity }),
-      ...(minQuantity === undefined ? {} : { gte: minQuantity }),
-    };
-    return {
-      userId,
-      ...(filters.cardId === undefined ? {} : { cardId: filters.cardId }),
-      ...(filters.finish === undefined ? {} : { finish: filters.finish }),
-      ...(Object.keys(quantity).length === 0 ? {} : { quantity }),
-      ...(Object.keys(card).length === 0 ? {} : { card }),
-    };
   }
 }
