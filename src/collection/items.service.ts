@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ConflictException,
   Injectable,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { buildCardWhere, escapeLike } from '../cards/card-criteria';
@@ -18,6 +19,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
 import { CatalogVerifier } from './catalog-verifier';
 import type { FinishName } from './finish';
+import { itemPhotoContentType } from './item-photo';
 import { sortItems } from './item-sort';
 import type {
   CreateItemInput,
@@ -27,9 +29,13 @@ import type {
 } from './item-input.pipes';
 
 const WITH_CARD = { card: { include: CARD_WITH_SET } } as const;
+const WITHOUT_IMAGE = { imageScanned: true } as const;
 const MIN_QUANTITY_FOR_A_DOUBLE = 2;
 
-type ItemRow = Prisma.ItemGetPayload<{ include: typeof WITH_CARD }>;
+type ItemRow = Prisma.ItemGetPayload<{
+  include: typeof WITH_CARD;
+  omit: typeof WITHOUT_IMAGE;
+}>;
 
 // Forme du contrat Android (docs/api/inventory.md) : `id` est un texte opaque, la carte
 // porte les noms d'Android. RM-INV-07 : `duplicates` = max(quantite - 1, 0), par carte ET
@@ -223,6 +229,7 @@ export class ItemsService {
         : await this.prisma.item.findMany({
             where: { id: { in: pageIds }, userId },
             include: WITH_CARD,
+            omit: WITHOUT_IMAGE,
           });
     const byId = new Map(rows.map((row) => [row.id, row]));
     return {
@@ -244,6 +251,35 @@ export class ItemsService {
       ),
     );
     return toView(row);
+  }
+
+  async updatePhoto(userId: string, id: number, image: Uint8Array) {
+    const result = await this.prisma.item.updateMany({
+      where: { id, userId },
+      data: { imageScanned: new Uint8Array(image) },
+    });
+    if (result.count === 0) throw new NotFoundException('Item not found');
+    return { updated: true };
+  }
+
+  async getPhoto(userId: string, id: number) {
+    const item = await this.prisma.item.findFirst({
+      where: { id, userId },
+      select: { imageScanned: true },
+    });
+    if (!item?.imageScanned) throw new NotFoundException('Photo not found');
+    const contentType = itemPhotoContentType(item.imageScanned);
+    if (!contentType) throw new NotFoundException('Photo not found');
+    return { bytes: Buffer.from(item.imageScanned), contentType };
+  }
+
+  async removePhoto(userId: string, id: number) {
+    const result = await this.prisma.item.updateMany({
+      where: { id, userId },
+      data: { imageScanned: null },
+    });
+    if (result.count === 0) throw new NotFoundException('Item not found');
+    return { deleted: true };
   }
 
   // RM-INV-09 : les associations aux classeurs partent avec la possession
@@ -273,6 +309,7 @@ export class ItemsService {
         where: { id },
         data: { quantity, scanned },
         include: WITH_CARD,
+        omit: WITHOUT_IMAGE,
       });
     }
     const card = await tx.card.findUnique({
@@ -290,7 +327,13 @@ export class ItemsService {
         where: { id },
         data: { finish, quantity, scanned },
         include: WITH_CARD,
+        omit: WITHOUT_IMAGE,
       });
+    }
+    if (item.imageScanned && target.imageScanned) {
+      throw new ConflictException(
+        'Both items have a photo: remove one before merging',
+      );
     }
     // Contrat Android : la quantite saisie REMPLACE celle de la source, puis les deux lignes
     // sont fusionnees (2 holo + 4 reverse, saisie 3 reverse -> 7 reverse). Sans quantite,
@@ -303,6 +346,7 @@ export class ItemsService {
       target.id,
       quantity,
       scanned || target.scanned,
+      item.imageScanned,
     );
   }
 
@@ -314,6 +358,7 @@ export class ItemsService {
     targetId: number,
     quantity: number,
     scanned: boolean,
+    imageScanned: Uint8Array<ArrayBuffer> | null,
   ): Promise<ItemRow> {
     const sourceLinks = await tx.binderCard.findMany({
       where: { itemId: sourceId },
@@ -336,8 +381,13 @@ export class ItemsService {
     await tx.item.delete({ where: { id: sourceId } });
     return tx.item.update({
       where: { id: targetId },
-      data: { quantity: { increment: quantity }, scanned },
+      data: {
+        quantity: { increment: quantity },
+        scanned,
+        ...(imageScanned ? { imageScanned } : {}),
+      },
       include: WITH_CARD,
+      omit: WITHOUT_IMAGE,
     });
   }
 
@@ -371,6 +421,7 @@ export class ItemsService {
         scanned: input.scanned ? true : undefined,
       },
       include: WITH_CARD,
+      omit: WITHOUT_IMAGE,
     });
   }
 

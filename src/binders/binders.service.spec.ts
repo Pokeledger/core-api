@@ -143,7 +143,7 @@ describe('BindersService items in a binder', () => {
 
     expect(prisma.binderCard.findMany).toHaveBeenCalledWith({
       where: { binderId: 7 },
-      include: { item: { include: { card: true } } },
+      include: { item: { include: { card: true }, omit: { imageScanned: true } } },
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
     });
   });

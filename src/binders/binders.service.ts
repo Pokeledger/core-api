@@ -73,7 +73,7 @@ export class BindersService {
     await this.assertOwnsBinder(this.prisma, userId, binderId);
     return this.prisma.binderCard.findMany({
       where: { binderId },
-      include: { item: { include: { card: true } } },
+      include: { item: { include: { card: true }, omit: { imageScanned: true } } },
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
     });
   }
@@ -125,7 +125,8 @@ export class BindersService {
       where: { binderId, itemId },
       data: { position },
     });
-    if (result.count === 0) throw new NotFoundException('Item not found in binder');
+    if (result.count === 0)
+      throw new NotFoundException('Item not found in binder');
     const link = await this.prisma.binderCard.findFirst({
       where: { binderId, itemId },
     });

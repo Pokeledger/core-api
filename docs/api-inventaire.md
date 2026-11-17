@@ -21,8 +21,8 @@ Prose en français, champs en anglais.
 { "statusCode": 404, "code": "ITEM_NOT_FOUND", "message": "Item not found" }
 ```
 
-`message` est destiné au développeur, en anglais : l'application traduit `code`. Un `400` ajoute `errors`,
-un `{ "field", "code" }` par champ invalide (contrat Android, `docs/api/inventory.md` du frontend) :
+`message` est destiné au développeur, en anglais : l'application traduit `code`. Certains `400` ajoutent `errors`,
+un `{ "field", "code" }` pour certaines erreurs de champ (contrat Android, `docs/api/inventory.md` du frontend) :
 
 ```json
 { "statusCode": 400, "code": "VALIDATION_FAILED", "message": "quantity must be ...",
@@ -45,6 +45,7 @@ un `{ "field", "code" }` par champ invalide (contrat Android, `docs/api/inventor
 | `404` | `NOT_FOUND` | autre ressource absente (classeur, route inconnue) |
 | `409` | `QUANTITY_OVERFLOW` | le total d'une possession dépasserait 2 147 483 647 |
 | `409` | `CONFLICT` | carte retirée du catalogue ; carte locale qui existe déjà au catalogue |
+| `413` | `PAYLOAD_TOO_LARGE` | photo supérieure à 5 Mio |
 | `503` | `SERVICE_UNAVAILABLE` | vérification du catalogue impossible (panne, quota, délai de 3 s dépassé) |
 | `500` | `INTERNAL_ERROR` | erreur inattendue, sans détail |
 
@@ -80,8 +81,8 @@ Forme lue par l'application Android (`PossessionDto`) :
 }
 ```
 
-- `id` est un **texte** opaque (Android le lit comme tel), même s'il s'écrit avec des chiffres ; les
-  routes l'acceptent dans le chemin sans changement.
+- `id` est une chaîne décimale dans la réponse Android ; les routes de possession
+  interprètent ce même identifiant comme un entier dans le chemin.
 - `duplicates = max(quantity − 1, 0)`, par carte **et** finition (RM-INV-07).
 - La carte porte les noms d'Android : `number` (colonne `collection_number`), `nationalPokedexNumbers`
   (colonne `pokedex_numbers`), `setName` et `printedTotal` (table `catalog.sets`, `name` et `total`),
@@ -89,7 +90,8 @@ Forme lue par l'application Android (`PossessionDto`) :
   lit pas (`providerId`, `ownerId`, `imageLarge`, `isSecret`, `status`…) ne sont pas envoyées.
 - `availableFinishes` : les finitions dont le fournisseur n'a pas dit `false`. Quand il ne dit rien
   (`null`), les trois sont proposées (RM-INV-03).
-- Hors de ce PR : `photoUrl` et `cover` (routes de photo et de couverture, pas encore dans Core).
+- `photoUrl` et `cover` ne sont pas inclus dans cette réponse ; la photo personnelle
+  est accessible par les routes de photo ci-dessous, mais la couverture n'est pas encore dans Core.
 
 ## Inventaire
 
@@ -119,9 +121,10 @@ Ajoute une carte qui n'existe pas dans l'API (RM-CAT-12).
 ```
 
 `setId` ne sert qu'à vérifier l'absence : la carte créée n'est dans aucun set officiel.
-`name`, `number` et `setId` : texte non vide, 200 caractères au plus. Seul un verdict `absent` autorise
-la création ; `found` → `409`, `unavailable` → `503`. Refaire la même demande (nom et numéro)
-réutilise la carte du compte. `201` avec la possession.
+`name`, `number` et `setId` : texte non vide, 200 caractères au plus. Pour une nouvelle carte,
+seul un verdict `absent` autorise la création ; `found` → `409`, `unavailable` → `503`.
+Refaire la même demande (nom et numéro) réutilise la carte du compte sans nouvelle vérification.
+`201` avec la possession.
 
 ### `GET /collection/items`
 
@@ -178,6 +181,7 @@ Au moins un champ. `quantity`, si fournie, est le **total souhaité**, pas un in
 vers une finition déjà présente **fusionne** les deux lignes (RM-INV-08) ; les classeurs déjà liés à la cible
 gardent un seul lien. `400` (`finish` : `NOT_AVAILABLE`) si la finition n'existe pas pour la carte.
 `200` avec la possession résultante ; après une fusion, son `id` est celui de la possession conservée.
+Une possession déjà marquée `scanned: true` ne revient pas à `false`.
 
 **Finition et quantité ensemble** (l'écran d'édition d'Android envoie toujours les deux) : la quantité
 saisie **remplace** celle de la source *avant* la fusion, puis les quantités s'additionnent. Exemple : 2 holo
@@ -192,6 +196,26 @@ toute sa quantité. `409 QUANTITY_OVERFLOW` si le total fusionné dépasse 2 147
 Retire la possession et ses liens aux classeurs ; la carte du catalogue est conservée (RM-INV-09).
 `200` : `{ "id": "12" }` (l'identifiant retiré, que l'application exige comme acquittement) ; `404 ITEM_NOT_FOUND`
 si la possession est déjà retirée, inconnue ou d'un autre compte.
+
+### Photo d'une possession
+
+`PUT /collection/items/:id` remplace uniquement la photo personnelle avec un fichier
+`photo` en `multipart/form-data`. Formats JPEG et PNG uniquement, signature et
+type déclarés concordants, taille maximale 5 Mio. Réponse : `200 { "updated": true }`.
+La photo est enregistrée dans `collection.items."imageScanned"` (`BYTEA`), qui vaut `NULL` par défaut.
+
+`GET /collection/items/:id/photo` retourne les octets et leur type d'image, ou `404`
+si la possession ou la photo est absente. `DELETE /collection/items/:id/photo`
+supprime la photo : `200 { "deleted": true }`. Ces routes nécessitent une session
+et ne donnent accès qu'aux possessions de son utilisateur. Les réponses d'inventaire
+et de classeur ne contiennent pas les octets.
+
+Il n'existe pas de `PUT /collection/items/:id/photo` : l'envoi utilise le chemin
+sans `/photo`.
+
+Lors d'une fusion de finitions, la photo unique est conservée. Si les deux
+possessions ont une photo, la fusion est refusée (`409`) : il faut d'abord supprimer
+la photo que l'on ne souhaite pas garder.
 
 ## Classeurs
 

@@ -39,6 +39,7 @@ describe('CardsService', () => {
   const findMany = jest.fn();
   const findUnique = jest.fn();
   const count = jest.fn();
+  const queryRaw = jest.fn();
   const transaction = jest.fn((operations: Promise<unknown>[]) =>
     Promise.all(operations),
   );
@@ -47,6 +48,7 @@ describe('CardsService', () => {
     findMany.mockReset();
     findUnique.mockReset();
     count.mockReset().mockResolvedValue(0);
+    queryRaw.mockReset().mockResolvedValue([]);
     transaction.mockClear();
     const module = await Test.createTestingModule({
       providers: [
@@ -55,12 +57,94 @@ describe('CardsService', () => {
           provide: PrismaService,
           useValue: {
             card: { findMany, findUnique, count },
+            $queryRaw: queryRaw,
             $transaction: transaction,
           },
         },
       ],
     }).compile();
     service = module.get(CardsService);
+  });
+
+  it('loads only the ranked page and preserves its order and total', async () => {
+    queryRaw.mockResolvedValue([{ ids: ['fraction', 'set'], total: 5n }]);
+    findMany.mockResolvedValue([row('set'), row('fraction')]);
+
+    await expect(
+      service.match(
+        USER,
+        { name: 'Eevee', pokedexNumber: 133, collectorNumber: '0136/0201' },
+        { page: 2, pageSize: 2 },
+      ),
+    ).resolves.toEqual({
+      items: [
+        expect.objectContaining({
+          id: 'fraction',
+          setName: 'Base',
+          printedTotal: 102,
+        }),
+        expect.objectContaining({ id: 'set' }),
+      ],
+      page: 2,
+      pageSize: 2,
+      total: 5,
+    });
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['fraction', 'set'] },
+        status: 'active',
+        OR: visibility,
+      },
+      include: WITH_SET,
+    });
+    expect(queryRaw.mock.calls[0].slice(1)).toEqual([
+      'Eevee',
+      133,
+      '^0*136(/[0-9]+)?$',
+      '201',
+      USER,
+      2,
+      2,
+    ]);
+  });
+
+  it('normalizes zero-padded zero in the number query', async () => {
+    findMany.mockResolvedValue([row('b'), row('A')]);
+    queryRaw.mockResolvedValue([{ ids: ['A', 'b'], total: 2n }]);
+    await expect(
+      service.match(
+        USER,
+        { name: 'absent', collectorNumber: '00/000' },
+        { page: 1, pageSize: 10 },
+      ),
+    ).resolves.toEqual({
+      items: [
+        expect.objectContaining({ id: 'A' }),
+        expect.objectContaining({ id: 'b' }),
+      ],
+      page: 1,
+      pageSize: 10,
+      total: 2,
+    });
+    expect(queryRaw.mock.calls[0].slice(1, 5)).toEqual([
+      'absent',
+      null,
+      '^0*0(/[0-9]+)?$',
+      '0',
+    ]);
+  });
+
+  it('passes scan names as parameters and skips empty pages', async () => {
+    queryRaw.mockResolvedValue([{ ids: [], total: 7n }]);
+    await expect(
+      service.match(
+        USER,
+        { name: String.raw`a%_\b` },
+        { page: 1, pageSize: 10 },
+      ),
+    ).resolves.toEqual({ items: [], page: 1, pageSize: 10, total: 7 });
+    expect(queryRaw.mock.calls[0][1]).toBe(String.raw`a%_\b`);
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   const listCall = (where: unknown, extra: Record<string, unknown> = {}) => ({

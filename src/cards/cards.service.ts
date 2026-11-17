@@ -12,6 +12,14 @@ import {
 
 export interface CardFilters extends CardCriteria, Partial<Pagination> {
   type?: string;
+  collectorNumber?: string;
+  pokedexNumber?: number;
+}
+
+interface CardMatchInput {
+  name?: string;
+  collectorNumber?: string;
+  pokedexNumber?: number;
 }
 
 export interface CardPage {
@@ -25,8 +33,121 @@ export interface CardPage {
 export class CardsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async match(
+    userId: string,
+    input: CardMatchInput,
+    pagination: Pagination,
+  ): Promise<CardPage> {
+    const { page, pageSize } = pagination;
+    if (
+      !input.name &&
+      !input.collectorNumber &&
+      input.pokedexNumber === undefined
+    ) {
+      return { items: [], page, pageSize, total: 0 };
+    }
+
+    const [number, printedTotal] = input.collectorNumber
+      ? input.collectorNumber
+          .split('/')
+          .map((part) => part.replace(/^0+(?=\d)/, ''))
+      : [];
+    const offset = (page - 1) * pageSize;
+    const pattern = number === undefined ? null : `^0*${number}(/[0-9]+)?$`;
+    const [result] = await this.prisma.$queryRaw<
+      { ids: string[]; total: bigint }[]
+    >`
+      WITH params AS (
+        SELECT ${input.name ?? null}::text AS name,
+          ${input.pokedexNumber ?? null}::integer AS dex,
+          ${pattern}::text AS number_pattern,
+          ${printedTotal ?? null}::text AS printed_total
+      ),
+      scored AS (
+        SELECT c.id, c.name, p.name AS query_name,
+          COALESCE(p.dex = ANY(c.pokedex_numbers), false) AS dex_match,
+          COALESCE(c.collection_number ~ p.number_pattern, false) AS number_match,
+          COALESCE(strpos(lower(c.name), lower(p.name)) > 0, false) AS name_match,
+          COALESCE(lower(c.name) = lower(p.name), false) AS exact_name,
+          COALESCE(
+            c.collection_number ~ p.number_pattern
+            AND strpos(c.collection_number, '/') > 0
+            AND COALESCE(NULLIF(ltrim(split_part(c.collection_number, '/', 2), '0'), ''), '0') = p.printed_total,
+            false
+          ) AS fraction_match,
+          COALESCE(
+            c.collection_number ~ p.number_pattern
+            AND strpos(c.collection_number, '/') = 0
+            AND s.total::text = p.printed_total,
+            false
+          ) AS set_match
+        FROM catalog.cards c
+        CROSS JOIN params p
+        LEFT JOIN catalog.sets s ON s.id = c."setId"
+        WHERE c.status = 'active'
+          AND (c.owner_id IS NULL OR c.owner_id = ${userId})
+      ),
+      matching AS (
+        SELECT * FROM scored WHERE dex_match OR number_match OR name_match
+      ),
+      ranked AS (
+        SELECT m.*,
+          CASE WHEN m.query_name IS NULL THEN 0
+          ELSE 2.0 * (
+            SELECT count(*) FROM (
+              SELECT unnest(grams.card_grams)
+              INTERSECT
+              SELECT unnest(grams.query_grams)
+            ) shared
+          ) / NULLIF(cardinality(grams.card_grams) + cardinality(grams.query_grams), 0)
+          END AS name_similarity
+        FROM matching m
+        CROSS JOIN LATERAL (
+          SELECT
+            ARRAY(SELECT DISTINCT substr(lower(m.name), i, 2)
+              FROM generate_series(1, greatest(length(m.name) - 1, 1)) i) AS card_grams,
+            ARRAY(SELECT DISTINCT substr(lower(m.query_name), i, 2)
+              FROM generate_series(1, greatest(length(m.query_name) - 1, 1)) i) AS query_grams
+        ) grams
+      )
+      SELECT (SELECT count(*) FROM matching) AS total,
+        ARRAY(
+          SELECT id FROM ranked
+          ORDER BY number_match DESC, exact_name DESC, name_similarity DESC,
+            fraction_match DESC, set_match DESC, dex_match DESC, id COLLATE "C"
+          LIMIT ${pageSize} OFFSET ${offset}
+        ) AS ids
+    `;
+    const { ids } = result;
+    const rows = ids.length
+      ? await this.prisma.card.findMany({
+          where: {
+            id: { in: ids },
+            status: 'active',
+            OR: [{ ownerId: null }, { ownerId: userId }],
+          },
+          include: CARD_WITH_SET,
+        })
+      : [];
+    const cardsById = new Map(rows.map((card) => [card.id, card]));
+    const items = ids.flatMap((id) => {
+      const card = cardsById.get(id);
+      return card ? [toCardView(card)] : [];
+    });
+    return { items, page, pageSize, total: Number(result.total) };
+  }
+
   // Page du catalogue au format du contrat Android : `{ items, page, pageSize, total }`.
   async findAll(userId: string, filters: CardFilters = {}): Promise<CardPage> {
+    if (
+      filters.collectorNumber !== undefined ||
+      filters.pokedexNumber !== undefined
+    ) {
+      return this.match(userId, filters, {
+        page: filters.page ?? 1,
+        pageSize: filters.pageSize ?? DEFAULT_PAGE_SIZE,
+      });
+    }
     const visible: Prisma.CardWhereInput = {
       OR: [{ ownerId: null }, { ownerId: userId }],
     };
