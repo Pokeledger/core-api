@@ -48,6 +48,7 @@ export class CardFiltersPipe implements PipeTransform<
         );
       }
     }
+
     const collectorNumber =
       query.collectorNumber === undefined
         ? undefined
@@ -71,5 +72,18 @@ export class CardFiltersPipe implements PipeTransform<
             ),
           }),
     };
+  }
+}
+
+@Injectable()
+export class CardMatchPipe extends CardFiltersPipe {
+  transform(query: Record<string, unknown>): CardFilters {
+    rejectUnknownQuery(query, [
+      'name',
+      'collectorNumber',
+      'pokedexNumber',
+      ...PAGINATION_NAMES,
+    ]);
+    return super.transform(query);
   }
 }

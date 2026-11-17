@@ -1,4 +1,4 @@
-Après un scan, l'application doit envoyer **un seul appel** au backend : `GET /catalog/cards`. Seul le texte lu est envoyé, jamais la photo.
+Après un scan, l'application doit envoyer **un seul appel** au backend : `GET /catalog/cards/match`. Seul le texte lu est envoyé, jamais la photo.
 
 ## Ce qui est envoyé
 
@@ -20,10 +20,10 @@ Dans `CatalogRepositoryImpl.match` ([CatalogRepositoryImpl.kt:52](app/src/main/j
 
 ## Comment
 
-- **Requête** : `GET /catalog/cards?name=Eevee&collectorNumber=133%2F165&pokedexNumber=133&page=N&pageSize=10`. Le premier affichage montre au plus 10 candidats, puis « Plus… » demande la page suivante.
+- **Requête** : `GET /catalog/cards/match?name=Eevee&collectorNumber=133%2F165&pokedexNumber=133&page=N&pageSize=10`. Le premier affichage montre au plus 10 candidats, puis « Plus… » demande la page suivante.
 - **Réseau** : Retrofit et kotlinx.serialization, sur l'URL de base de Core (`CORE_BASE_URL`), avec le jeton de session de l'utilisateur. Il n'y a aucune reprise automatique du client Core.
-- **Garde-fou** : sans `name` ni `pokedexNumber`, l'application n'appelle pas le serveur. Elle renvoie directement « aucune correspondance ». Le `collectorNumber` seul ne suffit pas.
-- **Réponse** : une page de cartes du catalogue (`CatalogPageDto`, le même format que la recherche). Le serveur choisit les candidats. L'application ne fait aucun classement.
+- **Garde-fou de l'application** : sans `name` ni `pokedexNumber`, l'application n'appelle pas le serveur et renvoie directement « aucune correspondance », même si le serveur accepte `collectorNumber` seul.
+- **Réponse** : une page de cartes du catalogue (`CatalogPageDto`, le même format que la recherche). Le serveur classe d'abord les correspondances du numéro de collection, puis par similarité du nom. L'application ne fait aucun classement.
 
 ## Ce qui n'est pas envoyé
 

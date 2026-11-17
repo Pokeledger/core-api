@@ -130,7 +130,7 @@ describe('Cards routes (e2e)', () => {
 
   it('requires a valid session for scan search', async () => {
     await request(app.getHttpServer())
-      .get(LIST)
+      .get(`${LIST}/match`)
       .query({ name: 'Eevee', pokedexNumber: 133 })
       .expect(401);
     expect(queryRaw).not.toHaveBeenCalled();
@@ -384,58 +384,100 @@ describe('Cards routes (e2e)', () => {
     },
   );
 
-  it('matches scanned text and returns a page of complete cards', async () => {
-    await request(app.getHttpServer())
-      .get(LIST)
-      .set(asA)
-      .query({
-        name: ' Eevee ',
-        collectorNumber: '133/165',
-        pokedexNumber: 133,
-        page: 1,
-        pageSize: 10,
-      })
-      .expect(200)
-      .expect({
-        items: [cardView],
-        page: 1,
-        pageSize: 10,
-        total: 1,
+  it.each(['/catalog/cards/match', '/catalogue/cards/match'])(
+    'matches scanned text at %s and returns a page of complete cards',
+    async (path) => {
+      await request(app.getHttpServer())
+        .get(path)
+        .set(asA)
+        .query({
+          name: ' Eevee ',
+          collectorNumber: '133/165',
+          pokedexNumber: 133,
+          page: 1,
+          pageSize: 10,
+        })
+        .expect(200)
+        .expect({
+          items: [cardView],
+          page: 1,
+          pageSize: 10,
+          total: 1,
+        });
+
+      expect(queryRaw.mock.calls[0].slice(1)).toEqual([
+        'Eevee',
+        133,
+        '^0*133(/[0-9]+)?$',
+        '165',
+        MOCK_USER_A_ID,
+        10,
+        0,
+      ]);
+      expect(findMany).toHaveBeenCalledTimes(1);
+      expect(findMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: [card.id] },
+          status: 'active',
+          OR: visibility(MOCK_USER_A_ID),
+        },
+        include: WITH_SET,
       });
+    },
+  );
+
+  it('uses scan matching when only a name is supplied', async () => {
+    await request(app.getHttpServer())
+      .get(`${LIST}/match`)
+      .set(asA)
+      .query({ name: 'Eevee' })
+      .expect(200)
+      .expect({ items: [cardView], page: 1, pageSize: 20, total: 1 });
     expect(queryRaw.mock.calls[0].slice(1)).toEqual([
       'Eevee',
-      133,
-      '^0*133(/[0-9]+)?$',
-      '165',
+      null,
+      null,
+      null,
       MOCK_USER_A_ID,
-      10,
+      20,
       0,
     ]);
-    expect(findMany).toHaveBeenCalledTimes(1);
-    expect(findMany).toHaveBeenCalledWith({
-      where: {
-        id: { in: [card.id] },
-        status: 'active',
-        OR: visibility(MOCK_USER_A_ID),
-      },
-      include: WITH_SET,
-    });
+    expect(findUnique).not.toHaveBeenCalled();
   });
 
-  it('returns an empty page without querying for collector number alone', async () => {
+  it.each(['/catalog/cards/match', '/catalogue/cards/match', LIST])(
+    'accepts a collector number alone at %s',
+    async (path) => {
+      await request(app.getHttpServer())
+        .get(path)
+        .set(asA)
+        .query({ collectorNumber: '136/201', pageSize: 10 })
+        .expect(200)
+        .expect({ items: [cardView], page: 1, pageSize: 10, total: 1 });
+      expect(queryRaw.mock.calls[0].slice(1)).toEqual([
+        null,
+        null,
+        '^0*136(/[0-9]+)?$',
+        '201',
+        MOCK_USER_A_ID,
+        10,
+        0,
+      ]);
+    },
+  );
+
+  it('returns an empty page without querying when no scan criteria are supplied', async () => {
     await request(app.getHttpServer())
-      .get('/catalogue/cards')
+      .get(`${LIST}/match`)
       .set(asA)
-      .query({ collectorNumber: '136/201', pageSize: 10 })
       .expect(200)
-      .expect({ items: [], page: 1, pageSize: 10, total: 0 });
-    expect(findMany).not.toHaveBeenCalled();
+      .expect({ items: [], page: 1, pageSize: 20, total: 0 });
     expect(queryRaw).not.toHaveBeenCalled();
   });
 
   it('accepts a Pokédex number alone with the catalogue pagination default', async () => {
     await request(app.getHttpServer())
-      .get(LIST)
+      .get(`${LIST}/match`)
       .set(asA)
       .query({ pokedexNumber: 133 })
       .expect(200)
@@ -459,9 +501,11 @@ describe('Cards routes (e2e)', () => {
     'pokedexNumber=133&nationalPokedexNumber=133',
     'collectorNumber=133/165&type=fire',
     'pokedexNumber=133&pageSize=101',
+    'setId=sv1',
+    'unknown=value',
   ])('rejects invalid scan query %s', async (query) => {
     await request(app.getHttpServer())
-      .get(`/catalogue/cards?${query}`)
+      .get(`/catalogue/cards/match?${query}`)
       .set(asA)
       .expect(400);
     expect(findMany).not.toHaveBeenCalled();

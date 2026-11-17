@@ -4,7 +4,8 @@ import {
   SessionGuard,
   type AuthenticatedSession,
 } from '../auth-guard';
-import { CardFiltersPipe } from './card-filters.pipe';
+import { CardFiltersPipe, CardMatchPipe } from './card-filters.pipe';
+import { DEFAULT_PAGE_SIZE } from './card-criteria';
 import { CardsService } from './cards.service';
 import type { CardFilters } from './cards.service';
 
@@ -19,6 +20,17 @@ export class CardsController {
     @Query(CardFiltersPipe) filters: CardFilters,
   ) {
     return this.cardsService.findAll(session.userId, filters);
+  }
+
+  @Get('match')
+  match(
+    @CurrentSession() session: AuthenticatedSession,
+    @Query(CardMatchPipe) filters: CardFilters,
+  ) {
+    return this.cardsService.match(session.userId, filters, {
+      page: filters.page ?? 1,
+      pageSize: filters.pageSize ?? DEFAULT_PAGE_SIZE,
+    });
   }
 
   @Get(':id')

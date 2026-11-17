@@ -39,7 +39,11 @@ export class CardsService {
     pagination: Pagination,
   ): Promise<CardPage> {
     const { page, pageSize } = pagination;
-    if (!input.name && input.pokedexNumber === undefined) {
+    if (
+      !input.name &&
+      !input.collectorNumber &&
+      input.pokedexNumber === undefined
+    ) {
       return { items: [], page, pageSize, total: 0 };
     }
 
@@ -60,7 +64,7 @@ export class CardsService {
           ${printedTotal ?? null}::text AS printed_total
       ),
       scored AS (
-        SELECT c.id,
+        SELECT c.id, c.name, p.name AS query_name,
           COALESCE(p.dex = ANY(c.pokedex_numbers), false) AS dex_match,
           COALESCE(c.collection_number ~ p.number_pattern, false) AS number_match,
           COALESCE(strpos(lower(c.name), lower(p.name)) > 0, false) AS name_match,
@@ -85,12 +89,32 @@ export class CardsService {
       ),
       matching AS (
         SELECT * FROM scored WHERE dex_match OR number_match OR name_match
+      ),
+      ranked AS (
+        SELECT m.*,
+          CASE WHEN m.query_name IS NULL THEN 0
+          ELSE 2.0 * (
+            SELECT count(*) FROM (
+              SELECT unnest(grams.card_grams)
+              INTERSECT
+              SELECT unnest(grams.query_grams)
+            ) shared
+          ) / NULLIF(cardinality(grams.card_grams) + cardinality(grams.query_grams), 0)
+          END AS name_similarity
+        FROM matching m
+        CROSS JOIN LATERAL (
+          SELECT
+            ARRAY(SELECT DISTINCT substr(lower(m.name), i, 2)
+              FROM generate_series(1, greatest(length(m.name) - 1, 1)) i) AS card_grams,
+            ARRAY(SELECT DISTINCT substr(lower(m.query_name), i, 2)
+              FROM generate_series(1, greatest(length(m.query_name) - 1, 1)) i) AS query_grams
+        ) grams
       )
       SELECT (SELECT count(*) FROM matching) AS total,
         ARRAY(
-          SELECT id FROM matching
-          ORDER BY dex_match DESC, fraction_match DESC, set_match DESC,
-            number_match DESC, exact_name DESC, name_match DESC, id COLLATE "C"
+          SELECT id FROM ranked
+          ORDER BY number_match DESC, exact_name DESC, name_similarity DESC,
+            fraction_match DESC, set_match DESC, dex_match DESC, id COLLATE "C"
           LIMIT ${pageSize} OFFSET ${offset}
         ) AS ids
     `;

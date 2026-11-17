@@ -281,33 +281,33 @@ supposent que les colonnes correspondantes existent dans `catalog.cards`.
 
 ### Correspondance après un scan
 
-`GET /catalog/cards` accepte le texte reconnu dans les paramètres de requête :
+`GET /catalog/cards/match` accepte le texte reconnu dans les paramètres de requête :
 
 ```sh
-curl 'http://localhost:3000/catalog/cards?name=Eevee&collectorNumber=133%2F165&pokedexNumber=133&page=1&pageSize=10' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/catalog/cards/match?name=Eevee&collectorNumber=133%2F165&pokedexNumber=133&page=1&pageSize=10' -H "Authorization: Bearer $TOKEN"
 ```
 
 Les trois champs sont facultatifs. `name` et `collectorNumber` sont élagués ;
 `pokedexNumber` est un entier de 1 à 1500, et `collectorNumber` a le format
-`numéro/total`. Si `collectorNumber` ou `pokedexNumber` est présent, la recherche
-utilise le classement du scan décrit ci-dessous ; ces paramètres ne se combinent
-pas avec les autres filtres du catalogue (sauf `name`). Avec `collectorNumber`
-seul, le résultat est vide. Sans ces deux paramètres, la recherche habituelle
-du catalogue s'applique, y compris pour `name` seul. Un paramètre inconnu,
-incompatible ou invalide donne `400`. Pagination : page 1 et 20 cartes par défaut,
+`numéro/total`. `collectorNumber` peut être utilisé seul ; sans critère, le
+résultat est vide. Un paramètre inconnu ou invalide donne `400`. Pagination : page 1 et 20 cartes par défaut,
 100 au maximum ; la réponse utilise le même format que la recherche du catalogue :
 `{ "items": [/* cartes du catalogue */], "page": 1, "pageSize": 10, "total": 42 }`.
 
 La recherche lit uniquement le catalogue local et ne crée aucune possession.
 Elle propose les cartes actives officielles et locales du compte : les cartes
-avec le numéro Pokédex sont prioritaires, puis celles dont le numéro de
-collection correspond, même si leur nom diffère, puis celles dont le nom est
-exact ou partiel. Une fraction complète correspondante est classée avant une
-correspondance du numérateur seul ; les zéros initiaux sont ignorés. Si le
-catalogue ne contient que le numérateur, une carte dont le total du set
-correspond au dénominateur est favorisée. C'est une approximation : ce total
-ne garantit pas le nombre imprimé sur la carte. Les égalités sont départagées
-par identifiant et les impressions restent distinctes.
+dont le numéro de collection, le numéro Pokédex ou le nom correspond. Les
+correspondances du numérateur de `collectorNumber` sont prioritaires, même si
+leur nom diffère ; parmi elles, le nom exact puis la similarité du nom
+(paires de caractères, sans casse) déterminent l'ordre. Les zéros initiaux du
+numéro sont ignorés. À similarité égale, une fraction complète correspondante,
+puis le total de l'extension et le numéro Pokédex départagent les cartes. Le
+total de l'extension est une approximation : il ne garantit pas le nombre
+imprimé sur la carte. Les égalités restantes sont départagées par identifiant
+et les impressions restent distinctes.
+Pour compatibilité, `GET /catalog/cards` utilise aussi ce classement si
+`collectorNumber` ou `pokedexNumber` est fourni, sans les autres filtres du
+catalogue (sauf `name`). Avec `name` seul, il garde sa recherche habituelle.
 La photo et son téléversement ne sont pas pris en charge par cette route.
 La photo personnelle d'une possession est gérée séparément par
 `PUT`, `GET` et `DELETE /collection/items/:id/photo` ; voir

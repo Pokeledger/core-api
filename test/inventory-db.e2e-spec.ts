@@ -89,7 +89,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
     }
   });
 
-  it('ranks scan candidates by Pokédex and collection number, and paginates', async () => {
+  it('ranks scan candidates by collection number before Pokédex, and paginates', async () => {
     const user = randomUUID();
     const criteria = {
       name: 'Eevee',
@@ -114,6 +114,15 @@ describeDb('Inventory against a real PostgreSQL', () => {
       (
         await cards.match(
           user,
+          { pokedexNumber: 133 },
+          { page: 1, pageSize: 10 },
+        )
+      ).items.map((card) => card.id),
+    ).toEqual(['swsh3-136', 'swsh3-201']);
+    expect(
+      (
+        await cards.match(
+          user,
           {
             name: 'Bulbasaur',
             pokedexNumber: 999,
@@ -122,16 +131,90 @@ describeDb('Inventory against a real PostgreSQL', () => {
         )
       ).items.map((card) => card.id),
     ).toEqual(['sv1-1']);
-    const dexFirst = await cards.match(
+    const numberFirst = await cards.match(
       user,
       { name: 'Bulbasaur', pokedexNumber: 133, collectorNumber: '1/198' },
       { page: 1, pageSize: 10 },
     );
-    expect(dexFirst.items.map((card) => card.id)).toEqual([
+    expect(numberFirst.items.map((card) => card.id)).toEqual([
+      'sv1-1',
       'swsh3-136',
       'swsh3-201',
-      'sv1-1',
     ]);
+  });
+
+  it('ranks similar names among number matches before other criteria across pages', async () => {
+    const owner = randomUUID();
+    const other = randomUUID();
+    const prefix = randomUUID();
+    const number = BigInt(`0x${prefix.replace(/-/g, '')}`).toString();
+    const ids = [
+      'exact',
+      'similar',
+      'different',
+      'name',
+      'private',
+      'retired',
+    ].map((suffix) => `${prefix}-${suffix}`);
+    await prisma.card.createMany({
+      data: [
+        {
+          id: ids[0],
+          ownerId: owner,
+          name: 'Pikachu',
+          collectionNumber: number,
+        },
+        {
+          id: ids[1],
+          ownerId: owner,
+          name: 'Pikachv',
+          collectionNumber: number,
+        },
+        {
+          id: ids[2],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: `${number}/165`,
+          pokedexNumbers: [25],
+        },
+        {
+          id: ids[3],
+          ownerId: owner,
+          name: 'Pikachu',
+          collectionNumber: '42',
+          pokedexNumbers: [25],
+        },
+        {
+          id: ids[4],
+          ownerId: other,
+          name: 'Pikachu',
+          collectionNumber: number,
+        },
+        {
+          id: ids[5],
+          ownerId: owner,
+          name: 'Pikachu',
+          collectionNumber: number,
+          status: 'retired',
+        },
+      ],
+    });
+    try {
+      const input = {
+        name: 'pikachu',
+        collectorNumber: `${number}/165`,
+        pokedexNumber: 25,
+      };
+      const pages = await Promise.all(
+        [1, 2, 3, 4].map((page) =>
+          cards.match(owner, input, { page, pageSize: 1 }),
+        ),
+      );
+      expect(pages.map((page) => page.items[0].id)).toEqual(ids.slice(0, 4));
+      expect(pages.map((page) => page.total)).toEqual([4, 4, 4, 4]);
+    } finally {
+      await prisma.card.deleteMany({ where: { id: { in: ids } } });
+    }
   });
 
   it('finds number matches despite a different name and ranks them before name-only matches', async () => {
@@ -310,7 +393,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
       ],
     });
     try {
-      const input = { name, collectorNumber: `${number}/198` };
+      const input = { collectorNumber: `${number}/198` };
       const first = await cards.match(user, input, { page: 1, pageSize: 2 });
       const second = await cards.match(user, input, { page: 2, pageSize: 2 });
       expect(first.total).toBe(4);
