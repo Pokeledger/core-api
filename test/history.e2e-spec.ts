@@ -46,7 +46,10 @@ function eventRow(id: number, over: Record<string, unknown> = {}) {
 // Lecture de l'historique par HTTP, comme l'application Android (docs/api/history.md).
 describe('History over HTTP (e2e, mocked Prisma)', () => {
   let app: INestApplication<App>;
-  const prisma = { historyEvent: { findMany: jest.fn() } };
+  const prisma = {
+    movementEvent: { findMany: jest.fn() },
+    importEvent: { findMany: jest.fn() },
+  };
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
@@ -68,8 +71,10 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
   });
 
   beforeEach(() => {
-    prisma.historyEvent.findMany.mockReset();
-    prisma.historyEvent.findMany.mockResolvedValue([]);
+    prisma.movementEvent.findMany.mockReset();
+    prisma.movementEvent.findMany.mockResolvedValue([]);
+    prisma.importEvent.findMany.mockReset();
+    prisma.importEvent.findMany.mockResolvedValue([]);
   });
 
   it('answers 401 UNAUTHORIZED without a token', async () => {
@@ -90,7 +95,7 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
   });
 
   it('answers { items, nextCursor } with the events the Android app reads', async () => {
-    prisma.historyEvent.findMany.mockResolvedValue([eventRow(3), eventRow(2)]);
+    prisma.movementEvent.findMany.mockResolvedValue([eventRow(3), eventRow(2)]);
 
     const response = await request(app.getHttpServer())
       .get('/history/events?limit=1')
@@ -116,7 +121,7 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
   });
 
   it('continues from nextCursor without repeating or skipping an event', async () => {
-    prisma.historyEvent.findMany.mockResolvedValueOnce([
+    prisma.movementEvent.findMany.mockResolvedValueOnce([
       eventRow(3),
       eventRow(2),
     ]);
@@ -125,7 +130,7 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
       .set(asA)
       .expect(200);
 
-    prisma.historyEvent.findMany.mockResolvedValueOnce([eventRow(2)]);
+    prisma.movementEvent.findMany.mockResolvedValueOnce([eventRow(2)]);
     const second = await request(app.getHttpServer())
       .get(`/history/events?limit=1&cursor=${first.body.nextCursor}`)
       .set(asA)
@@ -135,10 +140,50 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
       2,
     ]);
     expect(second.body.nextCursor).toBeNull();
-    expect(prisma.historyEvent.findMany.mock.calls[1][0].where.OR).toEqual([
+    expect(prisma.movementEvent.findMany.mock.calls[1][0].where.OR).toEqual([
       { occurredAt: { lt: new Date('2026-11-10T14:22:03.000Z') } },
       { occurredAt: new Date('2026-11-10T14:22:03.000Z'), id: { lt: 3 } },
     ]);
+  });
+
+  it('answers an import with its summary next to the movements, in one flow', async () => {
+    const summary = {
+      copiesAdded: 214,
+      cardsCreated: 160,
+      cardsUpdated: 40,
+      unrecognized: 3,
+    };
+    prisma.movementEvent.findMany.mockResolvedValue([eventRow(2)]);
+    prisma.importEvent.findMany.mockResolvedValue([
+      {
+        id: 3,
+        userId: MOCK_USER_A_ID,
+        importId: 'b5a41f12-0000-4000-8000-000000000001',
+        occurredAt: new Date('2026-11-10T14:22:03.000Z'),
+        summary,
+      },
+    ]);
+
+    const response = await request(app.getHttpServer())
+      .get('/history/events')
+      .set(asA)
+      .expect(200);
+
+    expect(
+      response.body.items.map((item: { id: number; type: string }) => [
+        item.id,
+        item.type,
+      ]),
+    ).toEqual([
+      [3, 'import'],
+      [2, 'acquisition'],
+    ]);
+    expect(response.body.items[0]).toEqual({
+      id: 3,
+      type: 'import',
+      occurredAt: '2026-11-10T14:22:03.000Z',
+      summary,
+    });
   });
 
   it('only reads the events of the account behind the token', async () => {
@@ -147,7 +192,7 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
       .set(asB)
       .expect(200);
 
-    expect(prisma.historyEvent.findMany.mock.calls[0][0].where).toMatchObject({
+    expect(prisma.movementEvent.findMany.mock.calls[0][0].where).toMatchObject({
       userId: MOCK_USER_B_ID,
     });
   });
@@ -158,7 +203,7 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
       .set(asA)
       .expect(200);
 
-    expect(prisma.historyEvent.findMany).toHaveBeenCalledWith(
+    expect(prisma.movementEvent.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ type: 'removal' }),
         orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
@@ -178,7 +223,7 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
         statusCode: 400,
         code: 'INVALID_QUERY',
       });
-      expect(prisma.historyEvent.findMany).not.toHaveBeenCalled();
+      expect(prisma.movementEvent.findMany).not.toHaveBeenCalled();
     },
   );
 
@@ -189,7 +234,7 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
       .expect(400);
 
     expect(response.body).toMatchObject({ code: 'INVALID_CURSOR' });
-    expect(prisma.historyEvent.findMany).not.toHaveBeenCalled();
+    expect(prisma.movementEvent.findMany).not.toHaveBeenCalled();
   });
 
   it.each(['post', 'put', 'patch', 'delete'] as const)(

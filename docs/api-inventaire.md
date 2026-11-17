@@ -239,3 +239,87 @@ que le classeur (`404` sinon). Un corps qui contient une `quantity` est refusé 
 ```json
 { "id": 3, "binderId": 7, "itemId": 12, "position": 0 }
 ```
+# Aperçu d’import CSV
+
+`POST /collection/imports/preview` attend une session Bearer et un formulaire
+`multipart/form-data` avec `file` et `format=pokeledger_csv_v1`. Le serveur accepte
+un CSV UTF-8 de 1 Mio au maximum et jusqu’à 10 000 lignes de données.
+
+Les colonnes d’identité acceptées sont `pokeledger_card_id` ou `cardex_id`.
+Sans identifiant, `set_name`, `number` (ou `collector_number`) et `name` (ou
+`product_name`) doivent identifier une seule carte officielle. Une carte privée
+est reconnue par son identifiant et uniquement pour son propriétaire.
+`finish` (ou `printing_variance`) et `quantity` sont obligatoires.
+
+La réponse 201 contient `id`, `revision`, `expiresAt`, `rows` et `summary`.
+Chaque ligne contient `line`, `card`, `finish`, `quantity`, `existingQuantity`,
+`resultingQuantity`, `status` et `reasonCode`. Les lignes reconnues pour la même
+carte et finition affichent la même quantité finale, calculée après regroupement.
+Le résumé contient `validRows`, `unrecognized`, `invalidRows` et `copiesToAdd`.
+L’aperçu expire après 15 minutes et ne modifie pas les possessions.
+
+Les erreurs de requête incluent `400 INVALID_IMPORT`, `413 IMPORT_TOO_LARGE`
+et `415 UNSUPPORTED_IMPORT_FORMAT`.
+
+## Confirmation d’import
+
+`POST /collection/imports/{importId}/confirm`, Bearer du propriétaire, corps
+JSON strict `{ "previewRevision": 1 }`. Réponse 200 :
+
+```json
+{"id":"UUID du lot","status":"completed","summary":{"copiesAdded":8,"cardsCreated":2,"cardsUpdated":1,"unrecognized":0}}
+```
+
+La quantité finale est `existant + somme importée` par carte/finition. Les autres
+possessions restent intactes. `cardsCreated`/`cardsUpdated` comptent les possessions
+carte/finition distinctes, pas les lignes CSV ; `unrecognized` compte toutes les
+lignes ignorées, invalides incluses. Aucun remplacement global n’est possible.
+
+La confirmation relit les possessions et la disponibilité des finitions dans une
+transaction sérialisable. Un stock différent de l’aperçu ou une révision différente
+donne `409 IMPORT_PREVIEW_STALE` : demander un nouvel aperçu. Un lot non confirmé
+expiré donne `410 IMPORT_PREVIEW_EXPIRED`. Lot inconnu ou d’autrui :
+`404 IMPORT_NOT_FOUND` ; session absente : 401 ; corps invalide :
+`400 VALIDATION_FAILED`. Les conflits de concurrence entraînent une reprise
+contrôlée ou un refus sans écriture partielle.
+
+Mutation de stock, résultat persistant et événement Import sont atomiques.
+Une confirmation répétée avec la même révision retourne exactement le résultat
+déjà enregistré, même après expiration, sans ajout ni événement supplémentaire.
+Un lot sans ligne applicable donne un résultat nul sans événement, car aucun
+stock ne change. Abandonner l’aperçu suffit pour annuler : aucune route d’annulation
+ni écriture de stock implicite. Les snapshots expirés ne sont pas appliqués.
+
+## Historique des imports
+
+`GET /history/events?type=import&order=desc&limit=20&cursor=...` retourne
+`{items:[{id,type:"import",occurredAt,summary}],nextCursor}`. Bearer obligatoire,
+compte courant uniquement ; `limit` 1–50 ; ordre `asc|desc`, date puis id.
+Un curseur illisible donne `400 INVALID_CURSOR`. Un événement contient le bilan, sans carte,
+finition ou delta. La même route sert aussi les acquisitions, retraits et corrections
+(`type=acquisition|removal|correction`, ou sans `type` pour tout le flux) : voir
+`routes.md`, section Historique.
+
+## Format commun avec l’export
+
+`GET /collection/export`, sans filtre ni pagination, renvoie tout l’inventaire du
+compte en `text/csv; charset=utf-8`, pièce jointe `pokeledger-inventory.csv`.
+UTF-8 sans BOM, virgules, CRLF, guillemets échappés ; inventaire vide = en-tête seul :
+
+```csv
+pokeledger_card_id,finish,quantity,set_name,number,name,variant,language,game
+```
+
+Ni classeurs, ni objectifs, ni secrets ou événements. `variant`, `language`, `game`
+sont vides à l’export car non portés par les possessions. Les cartes personnelles
+gardent leur identifiant privé, reconnu uniquement pour leur propriétaire.
+À l’import, les alias CollectHolo `product_name`, `collector_number`,
+`printing_variance`, `holofoil` et `reverseHolofoil` sont acceptés.
+Une langue explicite autre que `en`, un jeu autre que Pokémon, une variante externe,
+une carte gradée ou un produit scellé ne sont pas substitués à une carte officielle :
+`UNSUPPORTED_CARD_REPRESENTATION` ou autre motif de validation de ligne.
+Les métadonnées commerciales supplémentaires (prix, boutique, état) ne sont pas
+importées. Sans identifiant local, la correspondance descriptive est exacte sans
+casse, sur extension/numéro/nom ; zéro ou plusieurs correspondances sont signalées.
+
+Preuves, scénarios et limites de compatibilité : [validation de l’import](import-validation.md).

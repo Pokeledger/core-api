@@ -17,8 +17,8 @@ export interface MovementEvent {
 }
 
 export function recordMovement(
-  tx: Pick<Prisma.TransactionClient, 'historyEvent'>,
+  tx: Pick<Prisma.TransactionClient, 'movementEvent'>,
   event: MovementEvent,
 ) {
-  return tx.historyEvent.create({ data: event });
+  return tx.movementEvent.create({ data: event });
 }

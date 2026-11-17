@@ -68,13 +68,15 @@ Do not treat planned features as already implemented.
   **with the `core_svc` role** (the workers' privileges rely on `DEFAULT PRIVILEGES FOR ROLE core_svc`).
   The Prisma schema holds a COPY of the catalog models of the catalog-sync repository (`Card`,
   `CatalogSet`, `CatalogSyncRun`: keep it identical, `prisma migrate diff` must stay empty; catalog-sync
-  maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder`, `BinderCard` and
-  `HistoryEvent`. `collection.items` holds the single quantity, one row per (user, card, finish)
+  maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder`, `BinderCard` and `InventoryImport`, plus the
+  `history` models `ImportEvent` and `MovementEvent`. `collection.items` holds the single quantity, one row per (user, card, finish)
   (RM-INV-01, RM-BND-10); `binder_cards` is only a link plus a `position`. The inventory is the
-  virtual default binder (RM-BND-09): it has no row in `Binder`. `collection.history_events` holds one
+  virtual default binder (RM-BND-09): it has no row in `Binder`. `history.movement_events` holds one
   event per validated acquisition, removal or correction, written in the same transaction as the
-  mutation (RM-HIS-03); it lives in `collection` until the `history` schema exists in the shared
-  database, and the contract is the frontend's `docs/api/history.md` (`GET /history/events`).
+  mutation (RM-HIS-03), and `history.import_events` one per confirmed import (RM-HIS-02). Both take
+  their `id` from the same sequence `history.event_id_seq`, so an id is never shared and the order
+  (date, then id) stays total. `GET /history/events` (one controller, `src/history/`) reads both as one
+  flow; the contract is the frontend's `docs/api/history.md`.
   Migrations run with
   `npm run migrate:deploy` (Docker target `migrate`) as `core_svc`, after catalog-sync's. The journal
   lives in schema `collection` and is created first by `prisma/init-migration-journal.sql`

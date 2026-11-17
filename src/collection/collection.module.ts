@@ -5,12 +5,16 @@ import { CatalogVerifier } from './catalog-verifier';
 import { createCatalogVerifier } from './catalog-verifier.provider';
 import { ItemsController } from './items.controller';
 import { ItemsService } from './items.service';
+import { ImportsController } from './imports.controller';
+import { ImportsService } from './imports.service';
+import { InventoryExportController } from './inventory-export.controller';
 
 @Module({
   imports: [PrismaModule, AuthGuardModule],
-  controllers: [ItemsController],
+  controllers: [ItemsController, ImportsController, InventoryExportController],
   providers: [
     ItemsService,
+    ImportsService,
     {
       provide: CatalogVerifier,
       useFactory: () => createCatalogVerifier(process.env),

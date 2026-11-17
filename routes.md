@@ -106,10 +106,13 @@ finition, `previousFinish` (la `quantityDelta` est alors la quantité déplacée
 L'ordre est `occurredAt` puis `id`, dans le sens de `order` ; `nextCursor` est `null` sur la
 dernière page. Le curseur est opaque et ne vaut que pour le `type` et l'`order` de la
 requête qui l'a donné. Une modification qui ne change ni la quantité ni la finition (par exemple `scanned` seul) n'écrit
-aucun événement. L'événement `import` (un seul par import confirmé, avec son bilan `summary`)
-est prévu par le contrat et lu par la route, mais aucune route d'import ne l'écrit encore.
-Les événements sont dans la table `collection.history_events` (le schéma `history` de
-l'architecture n'existe pas encore dans la base partagée).
+aucun événement. L'événement `import` (un seul par import confirmé, avec son bilan `summary`,
+écrit par la confirmation de `POST /collection/imports/:importId/confirm`) est dans le même flux, sans
+carte, finition ni variation. Les événements sont dans deux tables du schéma `history` :
+`movement_events` (acquisition, retrait, correction) et `import_events`, qui partagent une même
+séquence d'identifiants (`history.event_id_seq`) : un `id` n'appartient qu'à un événement et l'ordre
+(date, puis `id`) reste total. `type=import` ne lit que les imports ; un autre `type` ne lit que les
+mouvements.
 Contrat : `docs/api/history.md` du dépôt `pokeledger-frontend`, adopté tel quel par Core.
 
 ## Classeurs

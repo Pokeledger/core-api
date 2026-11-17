@@ -2,6 +2,7 @@
 // Ignore tant que TEST_DATABASE_URL n'est pas defini.
 //
 // Preparer une base jetable, dans cet ordre :
+//   0. CREATE SCHEMA catalog; CREATE SCHEMA collection; CREATE SCHEMA history;
 //   1. catalog-sync : prisma/migrations/0_init_catalog/migration.sql
 //   2. test/db/catalog-seed.sql
 //   3. prisma/migrations/*/migration.sql de ce depot
@@ -774,7 +775,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
   describe('history (docs/api/history.md)', () => {
     const everything = { limit: 50, order: 'desc', type: undefined } as const;
     const cleanUp = async (user: string) => {
-      await prisma.historyEvent.deleteMany({ where: { userId: user } });
+      await prisma.movementEvent.deleteMany({ where: { userId: user } });
       await prisma.item.deleteMany({ where: { userId: user } });
     };
 
@@ -889,6 +890,81 @@ describeDb('Inventory against a real PostgreSQL', () => {
           ),
         ).toBe(5);
       } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('reads imports and movements as one flow: no shared id, one total order, pages continue across both', async () => {
+      const user = randomUUID();
+      const summary = {
+        copiesAdded: 5,
+        cardsCreated: 2,
+        cardsUpdated: 1,
+        unrecognized: 0,
+      };
+      const confirmImport = async () => {
+        const batch = await prisma.inventoryImport.create({
+          data: {
+            userId: user,
+            expiresAt: new Date(Date.now() + 60_000),
+            snapshot: {},
+          },
+        });
+        return prisma.importEvent.create({
+          data: { userId: user, importId: batch.id, summary },
+        });
+      };
+      try {
+        await add(user, 'swsh3-136', 'holo', 2);
+        const firstImport = await confirmImport();
+        await add(user, 'sv1-1', 'normal', 1);
+        const secondImport = await confirmImport();
+        await add(user, 'sv1-190', 'normal', 1);
+
+        const all = await history.list(user, everything);
+        const ids = all.items.map((event) => event.id);
+
+        expect(all.items.map((event) => event.type)).toEqual([
+          'acquisition',
+          'import',
+          'acquisition',
+          'import',
+          'acquisition',
+        ]);
+        expect(new Set(ids).size).toBe(5);
+        expect(ids).toContain(firstImport.id);
+        expect(ids).toContain(secondImport.id);
+        expect(all.items[1]).toMatchObject({ type: 'import', summary });
+
+        const walked: number[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await history.list(user, {
+            ...everything,
+            limit: 2,
+            cursor,
+          });
+          walked.push(...page.items.map((event) => event.id));
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor);
+        expect(walked).toEqual(ids);
+
+        const imports = await history.list(user, {
+          ...everything,
+          type: 'import',
+        });
+        expect(imports.items.map((event) => event.id)).toEqual([
+          secondImport.id,
+          firstImport.id,
+        ]);
+        const movements = await history.list(user, {
+          ...everything,
+          type: 'acquisition',
+        });
+        expect(movements.items).toHaveLength(3);
+      } finally {
+        await prisma.importEvent.deleteMany({ where: { userId: user } });
+        await prisma.inventoryImport.deleteMany({ where: { userId: user } });
         await cleanUp(user);
       }
     });

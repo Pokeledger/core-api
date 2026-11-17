@@ -97,7 +97,7 @@ function setup(verdict: VerificationResult = { status: 'absent' }) {
       deleteMany: jest.fn(),
     },
     binderCard: { findMany: jest.fn(), updateMany: jest.fn() },
-    historyEvent: { create: jest.fn().mockResolvedValue({ id: 1 }) },
+    movementEvent: { create: jest.fn().mockResolvedValue({ id: 1 }) },
     $transaction: jest.fn(),
   };
   prisma.$transaction.mockImplementation((arg: unknown) =>
@@ -991,7 +991,7 @@ describe('ItemsService.remove', () => {
     const failure = await service.remove(USER_A, 1).catch((error) => error);
 
     expect(failure).toBeInstanceOf(NotFoundException);
-    expect(prisma.historyEvent.create).not.toHaveBeenCalled();
+    expect(prisma.movementEvent.create).not.toHaveBeenCalled();
   });
 
   it('answers 404 and removes nothing for an item of another user', async () => {
@@ -1003,7 +1003,7 @@ describe('ItemsService.remove', () => {
     expect(failure).toBeInstanceOf(NotFoundException);
     expect(failure.getResponse()).toMatchObject({ code: 'ITEM_NOT_FOUND' });
     expect(prisma.item.deleteMany).not.toHaveBeenCalled();
-    expect(prisma.historyEvent.create).not.toHaveBeenCalled();
+    expect(prisma.movementEvent.create).not.toHaveBeenCalled();
   });
 });
 
@@ -1021,8 +1021,8 @@ describe('ItemsService history events (docs/api/history.md)', () => {
     });
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(prisma.historyEvent.create).toHaveBeenCalledTimes(1);
-    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+    expect(prisma.movementEvent.create).toHaveBeenCalledTimes(1);
+    expect(prisma.movementEvent.create).toHaveBeenCalledWith({
       data: {
         userId: USER_A,
         type: 'acquisition',
@@ -1046,12 +1046,12 @@ describe('ItemsService history events (docs/api/history.md)', () => {
       })
       .catch(() => undefined);
 
-    expect(prisma.historyEvent.create).not.toHaveBeenCalled();
+    expect(prisma.movementEvent.create).not.toHaveBeenCalled();
   });
 
   it('does not answer success when the event cannot be written (the add is rolled back with it)', async () => {
     const { prisma, service } = setup();
-    prisma.historyEvent.create.mockRejectedValue(new Error('history down'));
+    prisma.movementEvent.create.mockRejectedValue(new Error('history down'));
 
     await expect(
       service.add(USER_A, {
@@ -1077,7 +1077,7 @@ describe('ItemsService history events (docs/api/history.md)', () => {
       scanned: false,
     } as never);
 
-    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+    expect(prisma.movementEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         userId: USER_A,
         type: 'acquisition',
@@ -1095,7 +1095,7 @@ describe('ItemsService history events (docs/api/history.md)', () => {
 
     await service.update(USER_A, 1, { quantity: 7 });
 
-    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+    expect(prisma.movementEvent.create).toHaveBeenCalledWith({
       data: {
         userId: USER_A,
         type: 'correction',
@@ -1113,7 +1113,7 @@ describe('ItemsService history events (docs/api/history.md)', () => {
 
     await service.update(USER_A, 1, { quantity: 1 });
 
-    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+    expect(prisma.movementEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ type: 'correction', quantityDelta: -2 }),
     });
   });
@@ -1125,7 +1125,7 @@ describe('ItemsService history events (docs/api/history.md)', () => {
 
     await service.update(USER_A, 1, { scanned: true });
 
-    expect(prisma.historyEvent.create).not.toHaveBeenCalled();
+    expect(prisma.movementEvent.create).not.toHaveBeenCalled();
   });
 
   it('records a finish correction with previousFinish and the quantity moved (positive)', async () => {
@@ -1141,7 +1141,7 @@ describe('ItemsService history events (docs/api/history.md)', () => {
 
     await service.update(USER_A, 1, { finish: 'reverse' });
 
-    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+    expect(prisma.movementEvent.create).toHaveBeenCalledWith({
       data: {
         userId: USER_A,
         type: 'correction',
@@ -1168,7 +1168,7 @@ describe('ItemsService history events (docs/api/history.md)', () => {
 
     await service.update(USER_A, 1, { finish: 'reverse', quantity: 3 });
 
-    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+    expect(prisma.movementEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         type: 'correction',
         finish: 'reverse',
@@ -1184,7 +1184,7 @@ describe('ItemsService history events (docs/api/history.md)', () => {
 
     await service.update(USER_B, 1, { quantity: 2 }).catch(() => undefined);
 
-    expect(prisma.historyEvent.create).not.toHaveBeenCalled();
+    expect(prisma.movementEvent.create).not.toHaveBeenCalled();
   });
 
   it('records a removal with the negative quantity that left the collection', async () => {
@@ -1194,7 +1194,7 @@ describe('ItemsService history events (docs/api/history.md)', () => {
 
     await service.remove(USER_A, 1);
 
-    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+    expect(prisma.movementEvent.create).toHaveBeenCalledWith({
       data: {
         userId: USER_A,
         type: 'removal',

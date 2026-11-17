@@ -5,7 +5,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  schemas  = ["catalog", "collection"]
+  schemas  = ["catalog", "collection", "history"]
 }
 
 // RM-INV-03 : trois finitions seulement (decision client, pas de promo).
@@ -93,7 +93,7 @@ model Card {
 
   // Cote Core : les possessions et les evenements d'historique qui pointent vers cette carte.
   items         Item[]
-  historyEvents HistoryEvent[]
+  movementEvents MovementEvent[]
 
   @@index([setId, collectionNumber], map: "cards_set_number_idx")
   @@index([ownerId, id], map: "cards_owner_id_idx")
@@ -140,37 +140,68 @@ model Item {
   @@schema("collection")
 }
 
-// RM-HIS-01 a 07 : historique de collection, lecture seule pour l'application
-// (docs/api/history.md du frontend). Un evenement est ecrit dans la MEME transaction
-// que la mutation de l'inventaire (RM-HIS-03). `import` = un seul evenement par import
-// confirme, avec son bilan dans `summary` (RM-HIS-02). `userId` vient de la session,
-// sans cle etrangere vers auth.users. Si la carte disparait, l'evenement reste (SetNull).
-enum HistoryEventType {
-  acquisition
-  removal
-  correction
-  import
+model InventoryImport {
+  id        String       @id @default(uuid()) @db.Uuid
+  userId    String       @db.Uuid
+  revision  Int          @default(1)
+  expiresAt DateTime     @db.Timestamptz(3)
+  snapshot  Json
+  result    Json?
+  event     ImportEvent?
 
+  @@index([expiresAt])
+  @@map("inventory_imports")
   @@schema("collection")
 }
 
-model HistoryEvent {
-  id             Int              @id @default(autoincrement())
-  userId         String           @db.Uuid
-  type           HistoryEventType
-  occurredAt     DateTime         @default(now()) @db.Timestamptz(3)
+// RM-HIS-01 a 07 : l'historique de collection est lu par `GET /history/events` (docs/api/history.md
+// du frontend), en lecture seule. Deux tables du schema `history`, UN seul flux : `import_events`
+// (un evenement par import confirme, RM-HIS-02) et `movement_events` (une acquisition, un retrait ou
+// une correction valide, RM-HIS-01). Les deux prennent leur `id` dans la MEME sequence
+// `history.event_id_seq` (migration 20261117090000 ; Prisma la lit comme `autoincrement()`) : un
+// identifiant n'est donc jamais partage par deux evenements, et l'ordre (date, puis id) reste
+// total sur les deux tables. `userId` vient de la session, sans cle etrangere vers auth.users.
+
+// One immutable history event per confirmed import batch, in the same transaction.
+model ImportEvent {
+  id         Int             @id @default(autoincrement())
+  userId     String          @db.Uuid
+  importId   String          @unique @db.Uuid
+  occurredAt DateTime        @default(now()) @db.Timestamptz(3)
+  summary    Json
+  batch      InventoryImport @relation(fields: [importId], references: [id], onDelete: Restrict)
+
+  @@index([userId, occurredAt, id], map: "import_events_userid_occurredat_id_idx")
+  @@map("import_events")
+  @@schema("history")
+}
+
+enum MovementType {
+  acquisition
+  removal
+  correction
+
+  @@schema("history")
+}
+
+// Un evenement par acquisition, retrait ou correction valide, ecrit dans la MEME transaction que la
+// mutation de l'inventaire (RM-HIS-03). Si la carte disparait, l'evenement reste (SetNull).
+model MovementEvent {
+  id             Int          @id @default(autoincrement())
+  userId         String       @db.Uuid
+  type           MovementType
+  occurredAt     DateTime     @default(now()) @db.Timestamptz(3)
   cardId         String?
   finish         Finish?
   previousFinish Finish?
   quantityDelta  Int?
-  summary        Json?
 
   card Card? @relation(fields: [cardId], references: [id], onDelete: SetNull)
 
   @@index([userId, occurredAt, id])
   @@index([userId, type, occurredAt, id])
-  @@map("history_events")
-  @@schema("collection")
+  @@map("movement_events")
+  @@schema("history")
 }
 
 model Binder {

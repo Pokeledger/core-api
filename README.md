@@ -6,9 +6,9 @@ d'authentification et les workers sont des services distincts.
 
 > **État du projet : en développement.** Le catalogue, l'inventaire, les classeurs,
 > les sessions et l'intégration avec le worker `catalog-sync` sont implémentés.
-> L'historique de la collection est lisible (`GET /history/events`, lecture seule) : il couvre les
-> acquisitions, retraits et corrections. Les objectifs, les statistiques et l'import/export restent à
-> faire ; l'événement d'import de l'historique viendra avec l'import.
+> L'historique de la collection est lisible (`GET /history/events`, lecture seule) : un seul flux pour
+> les acquisitions, retraits, corrections et imports confirmés. Les objectifs et les statistiques restent
+> à faire.
 
 ## Architecture cible
 
@@ -45,13 +45,16 @@ gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
 Le schéma Prisma de ce dépôt décrit les cartes du catalogue et les modèles
-`Item`, `Binder`, `BinderCard` et `HistoryEvent` du schéma `collection`. `collection.items` porte
+`Item`, `Binder` et `BinderCard` du schéma `collection`, et `InventoryImport`, `ImportEvent` et
+`MovementEvent` des schémas `collection` et `history`. `collection.items` porte
 la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
 qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
-défaut, virtuel : il n'a aucune ligne dans `Binder`. `collection.history_events` garde un
-événement par acquisition, retrait ou correction validé, écrit dans la même transaction que la
-mutation ; il vit dans `collection` tant que le schéma `history` de l'architecture n'existe pas
-dans la base partagée. Les autres champs
+défaut, virtuel : il n'a aucune ligne dans `Binder`. L'historique vit dans le
+schéma `history` : `history.movement_events` garde un événement par acquisition, retrait ou
+correction validé, écrit dans la même transaction que la mutation ; `history.import_events` garde
+un événement par import confirmé. Les deux prennent leur `id` dans la même séquence
+(`history.event_id_seq`), pour qu'un identifiant ne soit jamais partagé et que l'ordre reste total.
+Les autres champs
 indicatifs issus d'un exemple JSON restent ignorés par le client. Les migrations
 se lancent avec `npm run migrate:deploy` (ou l'image Docker cible `migrate`), avec la
 connexion `core_svc`, **après** les migrations du catalogue (repo catalog-sync). Ne lancez
@@ -361,6 +364,7 @@ npm run lint                     # Analyse statique
 npm test -- --runInBand          # Tests unitaires
 npm run test:e2e -- --runInBand  # Tests HTTP de bout en bout
 npm run test:db                  # Tests contre un vrai PostgreSQL (TEST_DATABASE_URL)
+npm run test:import:api          # API réelle + PostgreSQL, stack locale pokeledger-import56 active
 npm run format                   # Formater les fichiers TypeScript
 ```
 
@@ -386,16 +390,19 @@ doit rendre une migration vide.
 
 ## Fonctionnalités prévues pour le MVP
 
+L’import CSV avec aperçu, confirmation atomique/idempotente, historique d’import
+et export partagé est disponible sur cette branche. Contrats et preuves :
+[API inventaire](docs/api-inventaire.md) et [validation P2A26E1-56](docs/import-validation.md).
+
 - Catalogue local synchronisé depuis Cardex (cartes anglaises) ; les identifiants
   de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
   classeurs. Finitions : `normal`, `holo` et `reverse`.
 - Objectifs, progression et statistiques.
-- Historique de la collection : livré pour les acquisitions, retraits et corrections ;
-  l'événement `import` (un seul par import confirmé) attend le module d'import.
-- Import/export (module de Core, requêtes synchrones) : prévisualisation de
-  l'import, confirmation, puis application par fusion ; format de fichier à
-  prouver sur une application externe.
+- Historique de la collection (`GET /history/events`, lecture seule) : acquisitions, retraits,
+  corrections et imports confirmés.
+- Compatibilité d’échange complète avec une application externe à démontrer
+  au-delà des tests du modèle CSV officiel et du format partagé livré ici.
 - File `catalog-sync`, avec les travaux `sync` et `verify`.
 
 Les prix, les amis, la restauration de l'historique et les notifications push

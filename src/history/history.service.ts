@@ -1,7 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { decodeCursor, encodeCursor } from './history-cursor';
+import {
+  decodeCursor,
+  encodeCursor,
+  type HistoryPosition,
+} from './history-cursor';
 import type { HistoryQuery } from './history-query';
 
 const WITH_CARD = {
@@ -13,21 +17,27 @@ const WITH_CARD = {
       set: { select: { name: true } },
     },
   },
-} as const satisfies Prisma.HistoryEventInclude;
+} as const satisfies Prisma.MovementEventInclude;
 
-type EventRow = Prisma.HistoryEventGetPayload<{ include: typeof WITH_CARD }>;
+type MovementRow = Prisma.MovementEventGetPayload<{
+  include: typeof WITH_CARD;
+}>;
+type ImportRow = Prisma.ImportEventGetPayload<object>;
+
+// Une ligne de l'un ou l'autre flux, avec ce qu'il faut pour les ordonner.
+type Row =
+  { kind: 'movement'; row: MovementRow } | { kind: 'import'; row: ImportRow };
 
 // Forme du contrat (docs/api/history.md, `HistoryEventDto` du frontend) : un champ sans
 // valeur est absent, jamais null. `import` n'a ni carte, ni finition, ni variation.
-function toEvent(row: EventRow) {
+function toEvent(entry: Row) {
   const base = {
-    id: row.id,
-    type: row.type,
-    occurredAt: row.occurredAt.toISOString(),
+    id: entry.row.id,
+    type: entry.kind === 'import' ? 'import' : entry.row.type,
+    occurredAt: entry.row.occurredAt.toISOString(),
   };
-  if (row.type === 'import') {
-    return { ...base, ...(row.summary ? { summary: row.summary } : {}) };
-  }
+  if (entry.kind === 'import') return { ...base, summary: entry.row.summary };
+  const row = entry.row;
   return {
     ...base,
     ...(row.card
@@ -52,47 +62,70 @@ function toEvent(row: EventRow) {
 export class HistoryService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // RM-HIS-05 : ordre total (date, puis id) et lecture par curseur. On lit une ligne de
-  // plus que `limit` : s'il y en a une, il y a une page suivante (et seulement alors).
+  // RM-HIS-05 : UN flux, deux tables. Les mouvements (acquisition, retrait, correction) et
+  // les imports confirmes prennent leur `id` dans la meme sequence, donc l'ordre (date, puis id)
+  // est total. Chaque table donne ses `limit + 1` premieres lignes apres le curseur ; les
+  // `limit` premieres de leur union sont forcement parmi elles. S'il en reste une de plus,
+  // il y a une page suivante (et seulement alors).
   async list(userId: string, query: HistoryQuery) {
-    const where = this.whereOf(userId, query);
-    const rows = await this.prisma.historyEvent.findMany({
-      where,
-      include: WITH_CARD,
-      orderBy: [{ occurredAt: query.order }, { id: query.order }],
-      take: query.limit + 1,
-    });
-    const page = rows.slice(0, query.limit);
+    const position = query.cursor ? decodeCursor(query.cursor) : undefined;
+    const after = this.afterOf(position, query.order);
+    const orderBy = [{ occurredAt: query.order }, { id: query.order }];
+    const take = query.limit + 1;
+    const [movements, imports] = await Promise.all([
+      query.type === 'import'
+        ? []
+        : this.prisma.movementEvent.findMany({
+            where: {
+              userId,
+              ...(query.type ? { type: query.type } : {}),
+              ...after,
+            },
+            include: WITH_CARD,
+            orderBy,
+            take,
+          }),
+      query.type === undefined || query.type === 'import'
+        ? this.prisma.importEvent.findMany({
+            where: { userId, ...after },
+            orderBy,
+            take,
+          })
+        : [],
+    ]);
+    const sign = query.order === 'desc' ? -1 : 1;
+    const merged: Row[] = [
+      ...movements.map((row): Row => ({ kind: 'movement', row })),
+      ...imports.map((row): Row => ({ kind: 'import', row })),
+    ].sort(
+      (a, b) =>
+        sign *
+        (a.row.occurredAt.getTime() - b.row.occurredAt.getTime() ||
+          a.row.id - b.row.id),
+    );
+    const page = merged.slice(0, query.limit);
     const last = page.at(-1);
     return {
       items: page.map(toEvent),
       nextCursor:
-        rows.length > query.limit && last
-          ? encodeCursor({ occurredAt: last.occurredAt, id: last.id })
+        merged.length > query.limit && last
+          ? encodeCursor({ occurredAt: last.row.occurredAt, id: last.row.id })
           : null,
     };
   }
 
-  private whereOf(
-    userId: string,
-    { type, cursor, order }: HistoryQuery,
-  ): Prisma.HistoryEventWhereInput {
-    const after = order === 'desc' ? 'lt' : 'gt';
-    const position = cursor ? decodeCursor(cursor) : undefined;
+  // Strictement apres la position du curseur, dans le sens de la requete.
+  private afterOf(
+    position: HistoryPosition | undefined,
+    order: 'asc' | 'desc',
+  ) {
+    if (!position) return {};
+    const side = order === 'desc' ? 'lt' : 'gt';
     return {
-      userId,
-      ...(type ? { type } : {}),
-      ...(position
-        ? {
-            OR: [
-              { occurredAt: { [after]: position.occurredAt } },
-              {
-                occurredAt: position.occurredAt,
-                id: { [after]: position.id },
-              },
-            ],
-          }
-        : {}),
+      OR: [
+        { occurredAt: { [side]: position.occurredAt } },
+        { occurredAt: position.occurredAt, id: { [side]: position.id } },
+      ],
     };
   }
 }
