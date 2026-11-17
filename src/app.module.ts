@@ -9,6 +9,7 @@ import { CatalogSyncModule } from './catalog/catalog-sync.module';
 import { CatalogSyncScheduler } from './catalog/catalog-sync-scheduler.service';
 import { BindersModule } from './binders/binders.module';
 import { CollectionModule } from './collection/collection.module';
+import { HistoryModule } from './history/history.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
@@ -18,6 +19,7 @@ import { PrismaModule } from './prisma/prisma.module';
     CardsModule,
     BindersModule,
     CollectionModule,
+    HistoryModule,
     CatalogSyncModule,
   ],
   controllers: [AppController],

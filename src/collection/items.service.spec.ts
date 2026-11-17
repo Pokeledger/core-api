@@ -97,6 +97,7 @@ function setup(verdict: VerificationResult = { status: 'absent' }) {
       deleteMany: jest.fn(),
     },
     binderCard: { findMany: jest.fn(), updateMany: jest.fn() },
+    historyEvent: { create: jest.fn().mockResolvedValue({ id: 1 }) },
     $transaction: jest.fn(),
   };
   prisma.$transaction.mockImplementation((arg: unknown) =>
@@ -804,7 +805,9 @@ describe('ItemsService.update merge keeps photos', () => {
     const { prisma, service } = setup();
     const image = new Uint8Array([1, 2, 3]);
     prisma.item.findFirst.mockResolvedValue(row({ imageScanned: image }));
-    prisma.item.findUnique.mockResolvedValue(row({ id: 2, imageScanned: null }));
+    prisma.item.findUnique.mockResolvedValue(
+      row({ id: 2, imageScanned: null }),
+    );
     prisma.binderCard.findMany.mockResolvedValue([]);
     prisma.item.update.mockResolvedValue(row({ id: 2 }));
 
@@ -821,7 +824,9 @@ describe('ItemsService.update merge keeps photos', () => {
     const { prisma, service } = setup();
     const image = new Uint8Array([1, 2, 3]);
     prisma.item.findFirst.mockResolvedValue(row({ imageScanned: image }));
-    prisma.item.findUnique.mockResolvedValue(row({ id: 2, imageScanned: null }));
+    prisma.item.findUnique.mockResolvedValue(
+      row({ id: 2, imageScanned: null }),
+    );
     prisma.binderCard.findMany.mockResolvedValue([]);
     prisma.item.update.mockResolvedValue(row({ id: 2 }));
 
@@ -964,24 +969,240 @@ describe('ItemsService.update finish and quantity together', () => {
 });
 
 describe('ItemsService.remove', () => {
-  it('removes the item of the session user', async () => {
+  it('removes the item of the session user and answers its id (contract Android)', async () => {
     const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row());
     prisma.item.deleteMany.mockResolvedValue({ count: 1 });
 
     await expect(service.remove(USER_A, 1)).resolves.toEqual({ id: '1' });
+    expect(prisma.item.findFirst).toHaveBeenCalledWith({
+      where: { id: 1, userId: USER_A },
+    });
     expect(prisma.item.deleteMany).toHaveBeenCalledWith({
       where: { id: 1, userId: USER_A },
     });
   });
 
+  it('answers 404 and records nothing when a concurrent removal got there first', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row());
+    prisma.item.deleteMany.mockResolvedValue({ count: 0 });
+
+    const failure = await service.remove(USER_A, 1).catch((error) => error);
+
+    expect(failure).toBeInstanceOf(NotFoundException);
+    expect(prisma.historyEvent.create).not.toHaveBeenCalled();
+  });
+
   it('answers 404 and removes nothing for an item of another user', async () => {
     const { prisma, service } = setup();
-    prisma.item.deleteMany.mockResolvedValue({ count: 0 });
+    prisma.item.findFirst.mockResolvedValue(null);
 
     const failure = await service.remove(USER_B, 1).catch((error) => error);
 
     expect(failure).toBeInstanceOf(NotFoundException);
     expect(failure.getResponse()).toMatchObject({ code: 'ITEM_NOT_FOUND' });
+    expect(prisma.item.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.historyEvent.create).not.toHaveBeenCalled();
+  });
+});
+
+// RM-HIS-01 / RM-HIS-03 : chaque acquisition, retrait ou correction valide ecrit UN
+// evenement, dans la MEME transaction que la mutation ; une operation refusee n'en ecrit aucun.
+describe('ItemsService history events (docs/api/history.md)', () => {
+  it('records an acquisition with the quantity added, in the transaction of the add', async () => {
+    const { prisma, service } = setup();
+
+    await service.add(USER_A, {
+      cardId: CARD.id,
+      finish: 'holo',
+      quantity: 2,
+      scanned: false,
+    });
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.historyEvent.create).toHaveBeenCalledTimes(1);
+    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+      data: {
+        userId: USER_A,
+        type: 'acquisition',
+        cardId: CARD.id,
+        finish: 'holo',
+        quantityDelta: 2,
+      },
+    });
+  });
+
+  it('writes no event when the add is refused (card absent from the catalog)', async () => {
+    const { prisma, service } = setup({ status: 'absent' });
+    prisma.card.findUnique.mockResolvedValue(null);
+
+    await service
+      .add(USER_A, {
+        cardId: 'zzz-1',
+        finish: 'holo',
+        quantity: 1,
+        scanned: false,
+      })
+      .catch(() => undefined);
+
+    expect(prisma.historyEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('does not answer success when the event cannot be written (the add is rolled back with it)', async () => {
+    const { prisma, service } = setup();
+    prisma.historyEvent.create.mockRejectedValue(new Error('history down'));
+
+    await expect(
+      service.add(USER_A, {
+        cardId: CARD.id,
+        finish: 'holo',
+        quantity: 1,
+        scanned: false,
+      }),
+    ).rejects.toThrow('history down');
+  });
+
+  it('records an acquisition for a local card, new or already owned', async () => {
+    const { prisma, service } = setup();
+    prisma.card.findFirst.mockResolvedValue({ id: 'local-1' });
+    prisma.item.upsert.mockResolvedValue(row({ cardId: 'local-1' }));
+
+    await service.addLocal(USER_A, {
+      name: 'Ma carte',
+      number: '1',
+      setId: undefined,
+      finish: 'normal',
+      quantity: 3,
+      scanned: false,
+    } as never);
+
+    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId: USER_A,
+        type: 'acquisition',
+        cardId: 'local-1',
+        finish: 'normal',
+        quantityDelta: 3,
+      }),
+    });
+  });
+
+  it('records a correction with the signed change when only the quantity changes', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row({ quantity: 3 }));
+    prisma.item.update.mockResolvedValue(row({ quantity: 7 }));
+
+    await service.update(USER_A, 1, { quantity: 7 });
+
+    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+      data: {
+        userId: USER_A,
+        type: 'correction',
+        cardId: CARD.id,
+        finish: 'holo',
+        quantityDelta: 4,
+      },
+    });
+  });
+
+  it('records a negative correction when the quantity goes down', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row({ quantity: 3 }));
+    prisma.item.update.mockResolvedValue(row({ quantity: 1 }));
+
+    await service.update(USER_A, 1, { quantity: 1 });
+
+    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'correction', quantityDelta: -2 }),
+    });
+  });
+
+  it('records nothing when the update changes neither quantity nor finish (scanned only)', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row({ quantity: 3 }));
+    prisma.item.update.mockResolvedValue(row({ quantity: 3, scanned: true }));
+
+    await service.update(USER_A, 1, { scanned: true });
+
+    expect(prisma.historyEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('records a finish correction with previousFinish and the quantity moved (positive)', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(
+      row({ finish: 'normal', quantity: 3 }),
+    );
+    prisma.card.findUnique.mockResolvedValue(CATALOG_CARD);
+    prisma.item.findUnique.mockResolvedValue(null);
+    prisma.item.update.mockResolvedValue(
+      row({ finish: 'reverse', quantity: 3 }),
+    );
+
+    await service.update(USER_A, 1, { finish: 'reverse' });
+
+    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+      data: {
+        userId: USER_A,
+        type: 'correction',
+        cardId: CARD.id,
+        finish: 'reverse',
+        previousFinish: 'normal',
+        quantityDelta: 3,
+      },
+    });
+  });
+
+  it('records a merge as a finish correction carrying the quantity typed (3 reverse)', async () => {
+    const { prisma, service } = setup();
+    const source = row({ id: 1, finish: 'holo', quantity: 2 });
+    const target = row({ id: 2, finish: 'reverse', quantity: 4 });
+    prisma.item.findFirst.mockResolvedValue(source);
+    prisma.card.findUnique.mockResolvedValue(CATALOG_CARD);
+    prisma.item.findUnique.mockResolvedValue(target);
+    prisma.binderCard.findMany.mockResolvedValue([]);
+    prisma.item.delete.mockResolvedValue(source);
+    prisma.item.update.mockResolvedValue(
+      row({ id: 2, finish: 'reverse', quantity: 7 }),
+    );
+
+    await service.update(USER_A, 1, { finish: 'reverse', quantity: 3 });
+
+    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        type: 'correction',
+        finish: 'reverse',
+        previousFinish: 'holo',
+        quantityDelta: 3,
+      }),
+    });
+  });
+
+  it('writes no event for an update of an item of another user', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(null);
+
+    await service.update(USER_B, 1, { quantity: 2 }).catch(() => undefined);
+
+    expect(prisma.historyEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('records a removal with the negative quantity that left the collection', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row({ quantity: 4 }));
+    prisma.item.deleteMany.mockResolvedValue({ count: 1 });
+
+    await service.remove(USER_A, 1);
+
+    expect(prisma.historyEvent.create).toHaveBeenCalledWith({
+      data: {
+        userId: USER_A,
+        type: 'removal',
+        cardId: CARD.id,
+        finish: 'holo',
+        quantityDelta: -4,
+      },
+    });
   });
 });
 

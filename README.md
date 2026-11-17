@@ -6,7 +6,9 @@ d'authentification et les workers sont des services distincts.
 
 > **État du projet : en développement.** Le catalogue, l'inventaire, les classeurs,
 > les sessions et l'intégration avec le worker `catalog-sync` sont implémentés.
-> Les objectifs, l'historique, les statistiques et l'import/export restent à faire.
+> L'historique de la collection est lisible (`GET /history/events`, lecture seule) : il couvre les
+> acquisitions, retraits et corrections. Les objectifs, les statistiques et l'import/export restent à
+> faire ; l'événement d'import de l'historique viendra avec l'import.
 
 ## Architecture cible
 
@@ -43,10 +45,13 @@ gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
 Le schéma Prisma de ce dépôt décrit les cartes du catalogue et les modèles
-`Item`, `Binder` et `BinderCard` du schéma `collection`. `collection.items` porte
+`Item`, `Binder`, `BinderCard` et `HistoryEvent` du schéma `collection`. `collection.items` porte
 la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
 qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
-défaut, virtuel : il n'a aucune ligne dans `Binder`. Les autres champs
+défaut, virtuel : il n'a aucune ligne dans `Binder`. `collection.history_events` garde un
+événement par acquisition, retrait ou correction validé, écrit dans la même transaction que la
+mutation ; il vit dans `collection` tant que le schéma `history` de l'architecture n'existe pas
+dans la base partagée. Les autres champs
 indicatifs issus d'un exemple JSON restent ignorés par le client. Les migrations
 se lancent avec `npm run migrate:deploy` (ou l'image Docker cible `migrate`), avec la
 connexion `core_svc`, **après** les migrations du catalogue (repo catalog-sync). Ne lancez
@@ -175,6 +180,7 @@ existante.
 | `GET /collection/items/:id/photo` | Récupère la photo personnelle | Session |
 | `DELETE /collection/items/:id/photo` | Supprime la photo personnelle | Session |
 | `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
+| `GET /history/events` | Historique de la collection par curseur (`limit`, `cursor`, `type`, `order`) : `{ items, nextCursor }` ; lecture seule | Session |
 | `GET /binders?name=...` | Liste les classeurs de l'utilisateur | Session |
 | `POST /binders` | Crée un classeur (`name`, `complete`) | Session |
 | `GET /binders/:binderId` | Détail d'un classeur | Session |
@@ -384,7 +390,9 @@ doit rendre une migration vide.
   de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
   classeurs. Finitions : `normal`, `holo` et `reverse`.
-- Objectifs, progression, historique et statistiques.
+- Objectifs, progression et statistiques.
+- Historique de la collection : livré pour les acquisitions, retraits et corrections ;
+  l'événement `import` (un seul par import confirmé) attend le module d'import.
 - Import/export (module de Core, requêtes synchrones) : prévisualisation de
   l'import, confirmation, puis application par fusion ; format de fichier à
   prouver sur une application externe.

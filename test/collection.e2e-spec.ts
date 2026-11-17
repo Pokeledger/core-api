@@ -80,6 +80,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       aggregate: jest.fn(),
       create: jest.fn(),
     },
+    historyEvent: { create: jest.fn(), findMany: jest.fn() },
     $transaction: jest.fn(),
   };
 
@@ -110,6 +111,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       prisma.item,
       prisma.binder,
       prisma.binderCard,
+      prisma.historyEvent,
     ]) {
       for (const method of Object.values(model)) method.mockReset();
     }
@@ -122,6 +124,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     prisma.card.findUnique.mockResolvedValue(CATALOG_CARD);
     prisma.item.findMany.mockResolvedValue([]);
     prisma.item.count.mockResolvedValue(0);
+    prisma.historyEvent.create.mockResolvedValue({ id: 1 });
   });
 
   describe('session protection', () => {
@@ -338,16 +341,18 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     });
 
     it("answers 404 and deletes nothing for another user's item", async () => {
-      prisma.item.deleteMany.mockResolvedValue({ count: 0 });
+      prisma.item.findFirst.mockResolvedValue(null);
 
       await request(app.getHttpServer())
         .delete('/collection/items/5')
         .set(asB)
         .expect(404);
 
-      expect(prisma.item.deleteMany).toHaveBeenCalledWith({
+      expect(prisma.item.findFirst).toHaveBeenCalledWith({
         where: { id: 5, userId: MOCK_USER_B_ID },
       });
+      expect(prisma.item.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.historyEvent.create).not.toHaveBeenCalled();
     });
 
     it("answers 404 for another user's binder, on every binder route", async () => {

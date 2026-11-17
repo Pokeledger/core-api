@@ -1,7 +1,7 @@
 # Routes HTTP de Core
 
 Routes effectivement enregistrées par `AppModule`, sans préfixe global. Les
-objectifs, l'historique, les statistiques et l'import/export n'ont pas encore
+objectifs, les statistiques et l'import/export n'ont pas encore
 de routes dans ce dépôt. Il n'y a pas de route `/auth/*`.
 
 ## Accès et conventions
@@ -89,6 +89,28 @@ utilise les mêmes valeurs par défaut et limites que le catalogue.
 La photo est envoyée à `PUT /collection/items/:id`, **pas** à
 `PUT /collection/items/:id/photo`. Pour les règles de fusion, les filtres,
 réponses et erreurs détaillés, voir le [contrat d'inventaire](docs/api-inventaire.md).
+
+## Historique
+
+Lecture seule : aucune route n'écrit, ne restaure ni ne supprime un événement (RM-HIS-06).
+Chaque ajout, retrait ou correction validé écrit un événement dans la même transaction que
+la mutation (RM-HIS-03). Un compte ne voit que ses événements.
+
+| Méthode et route | Paramètres | Réponse |
+| --- | --- | --- |
+| `GET /history/events` | `limit` (1 à 50, défaut 20), `cursor`, `type` (`acquisition`, `removal`, `correction`, `import`), `order` (`desc` par défaut, ou `asc`) | `200` : `{ items, nextCursor }` ; `400 INVALID_QUERY` ; `400 INVALID_CURSOR` |
+
+Un événement porte `id`, `type`, `occurredAt` (ISO 8601 UTC), `card` (`id`, `name`,
+`setName`, `number`), `finish`, `quantityDelta` (signée) et, pour une correction de
+finition, `previousFinish` (la `quantityDelta` est alors la quantité déplacée, positive).
+L'ordre est `occurredAt` puis `id`, dans le sens de `order` ; `nextCursor` est `null` sur la
+dernière page. Le curseur est opaque et ne vaut que pour le `type` et l'`order` de la
+requête qui l'a donné. Une modification qui ne change ni la quantité ni la finition (par exemple `scanned` seul) n'écrit
+aucun événement. L'événement `import` (un seul par import confirmé, avec son bilan `summary`)
+est prévu par le contrat et lu par la route, mais aucune route d'import ne l'écrit encore.
+Les événements sont dans la table `collection.history_events` (le schéma `history` de
+l'architecture n'existe pas encore dans la base partagée).
+Contrat : `docs/api/history.md` du dépôt `pokeledger-frontend`, adopté tel quel par Core.
 
 ## Classeurs
 
