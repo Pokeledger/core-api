@@ -983,6 +983,18 @@ describe('ItemsService.remove', () => {
     });
   });
 
+  it('runs in a serializable transaction, so the removed quantity cannot be stale', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row({ quantity: 4 }));
+    prisma.item.deleteMany.mockResolvedValue({ count: 1 });
+
+    await service.remove(USER_A, 1);
+
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'Serializable',
+    });
+  });
+
   it('answers 404 and records nothing when a concurrent removal got there first', async () => {
     const { prisma, service } = setup();
     prisma.item.findFirst.mockResolvedValue(row());
@@ -1104,6 +1116,16 @@ describe('ItemsService history events (docs/api/history.md)', () => {
         quantityDelta: 4,
       },
     });
+  });
+
+  it('reads the possession only once, whatever the update', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(row({ quantity: 3 }));
+    prisma.item.update.mockResolvedValue(row({ quantity: 7 }));
+
+    await service.update(USER_A, 1, { quantity: 7 });
+
+    expect(prisma.item.findFirst).toHaveBeenCalledTimes(1);
   });
 
   it('records a negative correction when the quantity goes down', async () => {

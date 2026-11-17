@@ -14,7 +14,7 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const DIGITS = /^\d+$/;
 
-const invalidCursor = () =>
+export const invalidCursor = () =>
   new BadRequestException({
     code: 'INVALID_CURSOR',
     message: 'The cursor cannot be read',
@@ -38,7 +38,13 @@ export function decodeCursor(cursor: string): HistoryPosition {
   }
   const occurredAt = new Date(date);
   const position = Number(id);
-  if (Number.isNaN(occurredAt.getTime()) || position > MAX_INT4) {
+  // Un identifiant de serie commence a 1 : avec `id = 0`, `id < 0` ne serait jamais vrai et les
+  // evenements de la date exacte du curseur seraient sautes en silence.
+  if (
+    Number.isNaN(occurredAt.getTime()) ||
+    position < 1 ||
+    position > MAX_INT4
+  ) {
     throw invalidCursor();
   }
   return { occurredAt, id: position };

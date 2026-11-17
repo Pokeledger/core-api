@@ -11,7 +11,11 @@ import { InventoryExportController } from './inventory-export.controller';
 
 @Module({
   imports: [PrismaModule, AuthGuardModule],
-  controllers: [ItemsController, ImportsController, InventoryExportController],
+  controllers: [
+    ItemsController,
+    ImportsController,
+    InventoryExportController,
+  ],
   providers: [
     ItemsService,
     ImportsService,

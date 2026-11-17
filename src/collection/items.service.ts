@@ -301,7 +301,7 @@ export class ItemsService {
         async (tx) => {
           const before = await tx.item.findFirst({ where: { id, userId } });
           if (!before) throw itemNotFound();
-          const updated = await this.applyUpdate(tx, userId, id, input);
+          const updated = await this.applyUpdate(tx, userId, before, input);
           const event = correctionOf(before, updated, input);
           if (event) await recordMovement(tx, { userId, ...event });
           return updated;
@@ -343,34 +343,39 @@ export class ItemsService {
 
   // RM-INV-09 : les associations aux classeurs partent avec la possession
   // (suppression en cascade) ; le catalogue et les objectifs ne bougent pas.
-  // RM-HIS-01 : le retrait et son evenement partent dans la meme transaction.
+  // RM-HIS-01 : le retrait et son evenement partent dans la meme transaction. Comme `update`,
+  // elle est serialisable : si une modification concurrente passe entre la lecture et la
+  // suppression, la transaction est rejouee et l'evenement porte la quantite reellement retiree.
   async remove(userId: string, id: number) {
-    await this.prisma.$transaction(async (tx) => {
-      const item = await tx.item.findFirst({ where: { id, userId } });
-      if (!item) throw itemNotFound();
-      const result = await tx.item.deleteMany({ where: { id, userId } });
-      // Un retrait concurrent est passe avant : rien n'est retire, donc aucun evenement.
-      if (result.count === 0) throw itemNotFound();
-      await recordMovement(tx, {
-        userId,
-        type: 'removal',
-        cardId: item.cardId,
-        finish: item.finish,
-        quantityDelta: -item.quantity,
-      });
-    });
+    await withSerializableRetry(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const item = await tx.item.findFirst({ where: { id, userId } });
+          if (!item) throw itemNotFound();
+          const result = await tx.item.deleteMany({ where: { id, userId } });
+          // Un retrait concurrent est passe avant : rien n'est retire, donc aucun evenement.
+          if (result.count === 0) throw itemNotFound();
+          await recordMovement(tx, {
+            userId,
+            type: 'removal',
+            cardId: item.cardId,
+            finish: item.finish,
+            quantityDelta: -item.quantity,
+          });
+        },
+        { isolationLevel: 'Serializable' },
+      ),
+    );
     return { id: String(id) };
   }
 
+  // `item` est la possession deja lue par l'appelant, dans la meme transaction.
   private async applyUpdate(
     tx: Prisma.TransactionClient,
     userId: string,
-    id: number,
+    item: Prisma.ItemGetPayload<object>,
     input: UpdateItemInput,
   ): Promise<ItemRow> {
-    const item = await tx.item.findFirst({ where: { id, userId } });
-    if (!item) throw itemNotFound();
-
     const finish = input.finish ?? item.finish;
     const quantity = input.quantity ?? item.quantity;
     // « scanned » ne revient jamais a false (comme a l'ajout et a la fusion).
@@ -378,7 +383,7 @@ export class ItemsService {
 
     if (finish === item.finish) {
       return tx.item.update({
-        where: { id },
+        where: { id: item.id },
         data: { quantity, scanned },
         include: WITH_CARD,
         omit: WITHOUT_IMAGE,
@@ -396,7 +401,7 @@ export class ItemsService {
     });
     if (!target) {
       return tx.item.update({
-        where: { id },
+        where: { id: item.id },
         data: { finish, quantity, scanned },
         include: WITH_CARD,
         omit: WITHOUT_IMAGE,

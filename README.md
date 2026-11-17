@@ -377,10 +377,12 @@ refuse de remplacer des valeurs texte ou des photos contradictoires : elles doiv
 alors être réconciliées manuellement sans perte de données. Utiliser `npm run
 migrate:deploy`, pas `migrate dev` ni une remise à zéro de cette base.
 
-`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` contre un vrai
+`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` et
+`test/history-db.e2e-spec.ts` contre un vrai
 PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.
 Il est ignoré tant que `TEST_DATABASE_URL` n'est pas défini. Préparer une base
-jetable dans cet ordre : (1) la migration `0_init_catalog` du dépôt catalog-sync,
+jetable dans cet ordre : (0) les schémas `catalog`, `collection` et `history`,
+(1) la migration `0_init_catalog` du dépôt catalog-sync,
 (2) `test/db/catalog-seed.sql`, (3) les `prisma/migrations/*/migration.sql` de ce
 dépôt. Les migrations du catalogue appartiennent à catalog-sync
 (`docs/migrations-catalogue.md` chez eux) et passent avant celles de Core.

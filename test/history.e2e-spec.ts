@@ -227,6 +227,15 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
     },
   );
 
+  it('answers 400 INVALID_CURSOR for an empty cursor (?cursor=)', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/history/events?cursor=')
+      .set(asA)
+      .expect(400);
+
+    expect(response.body).toMatchObject({ code: 'INVALID_CURSOR' });
+  });
+
   it('answers 400 INVALID_CURSOR for an unreadable cursor', async () => {
     const response = await request(app.getHttpServer())
       .get('/history/events?cursor=***')

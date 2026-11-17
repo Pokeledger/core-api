@@ -39,6 +39,10 @@ describe('history cursor', () => {
       'an id beyond 32 bits',
       Buffer.from('2026-11-08T20:01:30.000Z|2147483648').toString('base64url'),
     ],
+    [
+      'an id of zero (no event has it)',
+      Buffer.from('2026-11-08T20:01:30.000Z|0').toString('base64url'),
+    ],
     ['an empty text', ''],
   ])('answers 400 INVALID_CURSOR for %s', (_label, text) => {
     const failure = (() => {

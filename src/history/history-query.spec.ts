@@ -56,6 +56,16 @@ describe('parseHistoryQuery (docs/api/history.md)', () => {
     expect(failure?.getResponse()).toMatchObject({ code: 'INVALID_QUERY' });
   });
 
+  it.each(['', '   '])(
+    'answers 400 INVALID_CURSOR, not INVALID_QUERY, for an empty cursor (%j)',
+    (cursor) => {
+      const failure = failureOf({ cursor });
+
+      expect(failure).toBeInstanceOf(BadRequestException);
+      expect(failure?.getResponse()).toMatchObject({ code: 'INVALID_CURSOR' });
+    },
+  );
+
   it('names the guilty parameter in errors', () => {
     expect(failureOf({ limit: '99' })?.getResponse()).toMatchObject({
       errors: [{ field: 'limit', code: 'INVALID' }],

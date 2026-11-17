@@ -3,6 +3,7 @@ import {
   Injectable,
   type PipeTransform,
 } from '@nestjs/common';
+import { invalidCursor } from './history-cursor';
 
 // Parametres de `GET /history/events` (docs/api/history.md). Une valeur absente prend le
 // defaut ; une valeur presente mais invalide, inconnue ou repetee est refusee
@@ -44,6 +45,14 @@ function textOf(query: Record<string, unknown>, field: string) {
   return value;
 }
 
+// Un curseur present mais vide est illisible : `INVALID_CURSOR`, pas `INVALID_QUERY` (un curseur
+// repete reste une requete invalide).
+function cursorOf(query: Record<string, unknown>) {
+  const value = query.cursor;
+  if (typeof value === 'string' && !value.trim()) throw invalidCursor();
+  return textOf(query, 'cursor');
+}
+
 function choiceOf<T extends string>(
   query: Record<string, unknown>,
   field: string,
@@ -76,7 +85,7 @@ export function parseHistoryQuery(
     limit: limitOf(query),
     order: choiceOf(query, 'order', HISTORY_ORDERS) ?? 'desc',
     type: choiceOf(query, 'type', HISTORY_TYPES),
-    cursor: textOf(query, 'cursor'),
+    cursor: cursorOf(query),
   };
 }
 
