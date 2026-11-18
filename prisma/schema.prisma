@@ -8,6 +8,28 @@ datasource db {
   schemas  = ["catalog", "collection", "goals", "history"]
 }
 
+enum ProfileVisibility {
+  public
+  private
+
+  @@map("profile_visibility")
+  @@schema("collection")
+}
+
+model Profile {
+  id             String            @id @db.Uuid
+  username       String            @db.VarChar(20)
+  displayName    String            @map("display_name") @db.VarChar(20)
+  visibility     ProfileVisibility @default(private)
+  contactMessage String?           @map("contact_message") @db.VarChar(500)
+  revision       Int               @default(0)
+  avatarId       String?           @unique @map("avatar_id") @db.Uuid
+  avatarBytes    Bytes?            @map("avatar_bytes")
+
+  @@map("profiles")
+  @@schema("collection")
+}
+
 // RM-INV-03 : trois finitions seulement (decision client, pas de promo).
 enum Finish {
   normal
