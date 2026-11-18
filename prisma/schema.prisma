@@ -162,6 +162,7 @@ model Item {
   binderCards BinderCard[]
 
   @@unique([userId, cardId, finish])
+  @@unique([id, cardId])
   @@index([userId])
   @@map("items")
   @@schema("collection")
@@ -237,6 +238,7 @@ model Binder {
   name     String
   revision Int          @default(0)
   complete Boolean
+  color    String?
   cards    BinderCard[]
 
   @@index([userId])
@@ -250,12 +252,14 @@ model BinderCard {
   id       Int @id @default(autoincrement())
   binderId Int
   itemId   Int
+  cardId   String
   position Int @default(0)
 
   binder Binder @relation(fields: [binderId], references: [id], onDelete: Cascade)
-  item   Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item   Item   @relation(fields: [itemId, cardId], references: [id, cardId], onDelete: Cascade)
 
-  @@unique([binderId, itemId])
+  @@unique([binderId, cardId])
+  @@index([itemId, cardId])
   @@map("binder_cards")
   @@schema("collection")
 }
