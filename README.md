@@ -177,6 +177,7 @@ existante.
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
 | `POST /collection/items/local` | Crée ou réutilise une carte locale et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) | Session |
 | `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `supported`) | Session |
+| `GET /pokemon` | Espèces Pokémon du catalogue (`nationalPokedexNumber`, `name`), filtres `name` et `nationalPokedexNumber`, non paginée ; détail dans [routes.md](routes.md) | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
 | `GET /collection/sets` | Inventaire par extension : une ligne par extension, paginée, avec ses premières cartes | Session |
 | `GET /collection/summary` | Totaux de la collection filtrée : exemplaires, cartes différentes, doubles | Session |
