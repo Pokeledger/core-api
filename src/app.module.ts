@@ -8,6 +8,7 @@ import { CardsModule } from './cards/cards.module';
 import { CatalogSyncModule } from './catalog/catalog-sync.module';
 import { CatalogSyncScheduler } from './catalog/catalog-sync-scheduler.service';
 import { BindersModule } from './binders/binders.module';
+import { TradeOffersModule } from './trade-offers/trade-offers.module';
 import { StatisticsModule } from './statistics/statistics.module';
 import { CollectionModule } from './collection/collection.module';
 import { GoalsModule } from './goals/goals.module';
@@ -21,6 +22,7 @@ import { PrismaModule } from './prisma/prisma.module';
     PrismaModule,
     CardsModule,
     BindersModule,
+    TradeOffersModule,
     StatisticsModule,
     CollectionModule,
     GoalsModule,

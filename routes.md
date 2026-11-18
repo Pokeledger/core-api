@@ -209,6 +209,29 @@ ou l'extension est absente. La lecture d'un travail retourne `id`, `mode`,
 `status`, `created_at`, `started_at`, `finished_at`, `counters`, `error` et
 `checkpoint`. Les routes administrateur exigent le rôle `admin`.
 
+## Cartes à l'échange (P2A26E1-163)
+
+Le côté propriétaire de `trade-offers` du frontend : déclarer qu'on offre des copies d'une
+de **ses** possessions. Une offre ne modifie jamais le stock. Une seule offre active par
+possession. Les offres des autres comptes (consultation) arrivent avec P2A26E1-164.
+
+| Méthode et route | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `POST /trade-offers` | `{ "itemId": "12", "quantity": 2 }` (`itemId` texte ou entier) | `201` : `OfferDto` |
+| `GET /trade-offers` | `page`, `pageSize`, `ownerId` facultatif (doit être le compte lui-même) | `200` : `{ items, page, pageSize, total }`, offres actives du compte |
+| `GET /trade-offers/:id` | — | `200` : `OfferDto` |
+| `PATCH /trade-offers/:id` | `{ "quantity": 3, "expectedRevision": 1 }` | `200` : `OfferDto` (`revision` + 1) |
+| `DELETE /trade-offers/:id?expectedRevision=2` | — | `200` : `{ "id": "…" }` (offre retirée) |
+
+`OfferDto` : `id`, `owner { id }`, `offeredCard { card, finish }`, `quantity`, `status`
+(`active`, `withdrawn` ou `unavailable` quand le stock est tombé sous la quantité offerte),
+`revision`. Erreurs : `400 VALIDATION_FAILED` (dont `LOCAL_CARD_NOT_ALLOWED` : carte
+personnelle refusée), `404 ITEM_NOT_FOUND` (possession d'un autre compte ou absente),
+`404 OFFER_NOT_FOUND`, `409 OFFER_UNAVAILABLE` (quantité > stock, offre déjà active, offre
+retirée), `409 REVISION_CONFLICT`. Une offre retirée n'est plus visible : `GET /trade-offers/:id` et la liste
+répondent `404 OFFER_NOT_FOUND` / ne la montrent pas (le `DELETE` répond déjà `{ id }`). Écart connu : `owner` ne porte que l'`id` ; le pseudo
+viendra de `auth.sessions.username` quand le ticket 11 (profil) sera fusionné.
+
 ## Statistiques de la collection
 
 Contrat lu par l'application : `docs/api/collection-tools-contract.md` du dépôt

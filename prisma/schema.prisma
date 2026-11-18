@@ -138,11 +138,41 @@ model Item {
 
   card        Card         @relation(fields: [cardId], references: [id])
   binderCards BinderCard[]
+  tradeOffers TradeOffer[]
 
   @@unique([userId, cardId, finish])
   @@unique([id, cardId])
   @@index([userId])
   @@map("items")
+  @@schema("collection")
+}
+
+// P2A26E1-163 : une carte declaree disponible a l'echange. Le proprietaire est celui de la
+// possession (`item.userId`), la quantite offerte ne depasse pas le stock, une seule offre
+// active par possession (index partiel dans la migration). `revision` protege des
+// modifications faites depuis deux telephones. Contrat : `trade-offers` du frontend.
+enum TradeOfferStatus {
+  active
+  withdrawn
+
+  @@map("trade_offer_status")
+  @@schema("collection")
+}
+
+model TradeOffer {
+  id        String           @id @default(uuid()) @db.Uuid
+  itemId    Int              @map("item_id")
+  quantity  Int
+  revision  Int              @default(1)
+  status    TradeOfferStatus @default(active)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  item Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([itemId])
+  @@index([status, createdAt, id])
+  @@map("trade_offers")
   @@schema("collection")
 }
 
