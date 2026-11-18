@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { PgSessionLookup, type SessionRow } from './pg-session.lookup';
 
 const USER_ID = '33333333-3333-4333-8333-333333333333';
@@ -5,8 +6,8 @@ const HASH = 'a'.repeat(64);
 
 const row = (overrides: Partial<SessionRow> = {}): SessionRow => ({
   user_id: USER_ID,
+  username: 'TrainerA',
   role: 'user',
-  expires_at: new Date('2026-11-09T12:00:00.000Z'),
   ...overrides,
 });
 
@@ -22,6 +23,7 @@ describe('PgSessionLookup', () => {
 
     await expect(lookup.find(HASH)).resolves.toEqual({
       userId: USER_ID,
+      username: 'TrainerA',
       role: 'user',
     });
   });
@@ -31,6 +33,7 @@ describe('PgSessionLookup', () => {
 
     await expect(lookup.find(HASH)).resolves.toEqual({
       userId: USER_ID,
+      username: 'TrainerA',
       role: 'admin',
     });
   });
@@ -69,5 +72,34 @@ describe('PgSessionLookup', () => {
     });
 
     await expect(failing.find(HASH)).rejects.toThrow('db down');
+  });
+
+  describe('startup check', () => {
+    it('refuses to start when auth.sessions has no username column', async () => {
+      const { lookup } = lookupReturning([]);
+
+      await expect(lookup.onModuleInit()).rejects.toThrow(
+        '20261118110000_session_username',
+      );
+    });
+
+    it('starts when the column exists', async () => {
+      const { lookup } = lookupReturning([{ found: 1 } as never]);
+
+      await expect(lookup.onModuleInit()).resolves.toBeUndefined();
+    });
+
+    it('does not throw when the database cannot be queried', async () => {
+      const error = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const lookup = new PgSessionLookup({
+        $queryRaw: jest.fn().mockRejectedValue(new Error('down')),
+      });
+
+      await expect(lookup.onModuleInit()).resolves.toBeUndefined();
+      expect(error).toHaveBeenCalled();
+      error.mockRestore();
+    });
   });
 });

@@ -15,11 +15,13 @@ import { GoalsModule } from './goals/goals.module';
 import { HistoryModule } from './history/history.module';
 import { PokemonModule } from './pokemon/pokemon.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ProfilesModule } from './profiles/profiles.module';
 
 @Module({
   imports: [
     ScheduleModule.forRoot(),
     PrismaModule,
+    ProfilesModule,
     CardsModule,
     BindersModule,
     TradeOffersModule,

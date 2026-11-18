@@ -4,5 +4,6 @@ export type Role = 'user' | 'admin';
 
 export interface AuthenticatedSession {
   userId: string;
+  username: string;
   role: Role;
 }
