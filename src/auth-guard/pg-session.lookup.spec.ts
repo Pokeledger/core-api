@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { PgSessionLookup, type SessionRow } from './pg-session.lookup';
 
 const USER_ID = '33333333-3333-4333-8333-333333333333';
@@ -71,5 +72,33 @@ describe('PgSessionLookup', () => {
     });
 
     await expect(failing.find(HASH)).rejects.toThrow('db down');
+  });
+
+  describe('startup check', () => {
+    it('logs an error when auth.sessions has no username column', async () => {
+      const { lookup } = lookupReturning([]);
+      const error = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+
+      await lookup.onModuleInit();
+
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('20261118110000_session_username'),
+      );
+      error.mockRestore();
+    });
+
+    it('stays quiet when the column exists', async () => {
+      const { lookup } = lookupReturning([{ found: 1 } as never]);
+      const error = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+
+      await lookup.onModuleInit();
+
+      expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
+    });
   });
 });
