@@ -62,6 +62,40 @@ describeDb('Inventory against a real PostgreSQL', () => {
       .add(user, { cardId, finish, quantity, scanned: false })
       .then((result) => result.item);
 
+  it('stores binder color and accepts only one concurrent finish per card and binder', async () => {
+    const user = randomUUID();
+    const normal = await add(user, 'swsh3-136', 'normal');
+    const holo = await add(user, 'swsh3-136', 'holo');
+    const first = await binders.create(user, {
+      name: 'First',
+      complete: false,
+      color: '#123ABC',
+    });
+    const second = await binders.create(user, {
+      name: 'Second',
+      complete: false,
+    });
+
+    const results = await Promise.allSettled([
+      binders.linkItem(user, first.id, Number(normal.id)),
+      binders.linkItem(user, first.id, Number(holo.id)),
+    ]);
+    expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(
+      1,
+    );
+    expect(results.find(({ status }) => status === 'rejected')).toMatchObject({
+      reason: expect.any(ConflictException),
+    });
+    const [linked] = await binders.listItems(user, first.id);
+    expect(await binders.listItems(user, first.id)).toHaveLength(1);
+    await binders.linkItem(user, second.id, linked.itemId);
+    expect(await binders.listItems(user, second.id)).toHaveLength(1);
+    expect(await binders.findById(user, first.id)).toMatchObject({
+      color: '#123ABC',
+    });
+    expect((await items.list(user, filters)).items).toHaveLength(2);
+  });
+
   it('stores photos privately, excludes them from lists and preserves them on merge', async () => {
     const user = randomUUID();
     const other = randomUUID();

@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { escapeLike } from '../cards/card-criteria';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -23,7 +27,9 @@ export class BindersService {
         userId,
         ...(filters.name === undefined
           ? {}
-          : { name: { contains: escapeLike(filters.name), mode: 'insensitive' } }),
+          : {
+              name: { contains: escapeLike(filters.name), mode: 'insensitive' },
+            }),
       },
       orderBy: { id: 'asc' },
     });
@@ -39,7 +45,7 @@ export class BindersService {
 
   create(userId: string, input: CreateBinderInput) {
     return this.prisma.binder.create({
-      data: { userId, name: input.name, complete: input.complete },
+      data: { userId, ...input },
     });
   }
 
@@ -73,7 +79,9 @@ export class BindersService {
     await this.assertOwnsBinder(this.prisma, userId, binderId);
     return this.prisma.binderCard.findMany({
       where: { binderId },
-      include: { item: { include: { card: true }, omit: { imageScanned: true } } },
+      include: {
+        item: { include: { card: true }, omit: { imageScanned: true } },
+      },
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
     });
   }
@@ -87,14 +95,20 @@ export class BindersService {
             await this.assertOwnsBinder(tx, userId, binderId);
             const item = await tx.item.findFirst({
               where: { id: itemId, userId },
-              select: { id: true },
+              select: { cardId: true },
             });
             if (!item) throw new NotFoundException('Item not found');
 
             const existing = await tx.binderCard.findFirst({
-              where: { binderId, itemId },
+              where: { binderId, cardId: item.cardId },
             });
-            if (existing) return existing;
+            if (existing) {
+              if (existing.itemId === itemId) return existing;
+              throw new ConflictException({
+                code: 'CARD_ALREADY_IN_BINDER',
+                message: 'Card already in binder',
+              });
+            }
 
             const last = await tx.binderCard.aggregate({
               where: { binderId },
@@ -102,7 +116,7 @@ export class BindersService {
             });
             const position = (last._max.position ?? -1) + 1;
             return tx.binderCard.create({
-              data: { binderId, itemId, position },
+              data: { binderId, itemId, cardId: item.cardId, position },
             });
           },
           { isolationLevel: 'Serializable' },

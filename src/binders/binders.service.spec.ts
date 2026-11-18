@@ -143,7 +143,9 @@ describe('BindersService items in a binder', () => {
 
     expect(prisma.binderCard.findMany).toHaveBeenCalledWith({
       where: { binderId: 7 },
-      include: { item: { include: { card: true }, omit: { imageScanned: true } } },
+      include: {
+        item: { include: { card: true }, omit: { imageScanned: true } },
+      },
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
     });
   });
@@ -151,7 +153,7 @@ describe('BindersService items in a binder', () => {
   it('links an item of the same user at the end of the binder', async () => {
     const { prisma, service } = setup();
     prisma.binder.findFirst.mockResolvedValue({ id: 7 });
-    prisma.item.findFirst.mockResolvedValue({ id: 3 });
+    prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
     prisma.binderCard.findFirst.mockResolvedValue(null);
     prisma.binderCard.aggregate.mockResolvedValue({ _max: { position: 4 } });
     prisma.binderCard.create.mockResolvedValue({ id: 1 });
@@ -160,31 +162,31 @@ describe('BindersService items in a binder', () => {
 
     expect(prisma.item.findFirst).toHaveBeenCalledWith({
       where: { id: 3, userId: USER_A },
-      select: { id: true },
+      select: { cardId: true },
     });
     expect(prisma.binderCard.create).toHaveBeenCalledWith({
-      data: { binderId: 7, itemId: 3, position: 5 },
+      data: { binderId: 7, itemId: 3, cardId: 'card-1', position: 5 },
     });
   });
 
   it('puts the first item of an empty binder at position 0', async () => {
     const { prisma, service } = setup();
     prisma.binder.findFirst.mockResolvedValue({ id: 7 });
-    prisma.item.findFirst.mockResolvedValue({ id: 3 });
+    prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
     prisma.binderCard.findFirst.mockResolvedValue(null);
     prisma.binderCard.aggregate.mockResolvedValue({ _max: { position: null } });
 
     await service.linkItem(USER_A, 7, 3);
 
     expect(prisma.binderCard.create).toHaveBeenCalledWith({
-      data: { binderId: 7, itemId: 3, position: 0 },
+      data: { binderId: 7, itemId: 3, cardId: 'card-1', position: 0 },
     });
   });
 
   it('does not duplicate a link that already exists (RM-BND-04)', async () => {
     const { prisma, service } = setup();
     prisma.binder.findFirst.mockResolvedValue({ id: 7 });
-    prisma.item.findFirst.mockResolvedValue({ id: 3 });
+    prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
     prisma.binderCard.findFirst.mockResolvedValue({
       id: 9,
       binderId: 7,
