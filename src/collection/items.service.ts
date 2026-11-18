@@ -492,6 +492,7 @@ export class ItemsService {
         data: { itemId: targetId },
       });
     }
+    // Delete the source first to release its slot in the unique cover index.
     await tx.item.delete({ where: { id: sourceId } });
     return tx.item.update({
       where: { id: targetId },

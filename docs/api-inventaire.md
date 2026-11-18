@@ -77,7 +77,8 @@ Forme lue par l'application Android (`PossessionDto`) :
   "finish": "holo",
   "quantity": 5,
   "duplicates": 4,
-  "scanned": false
+  "scanned": false,
+  "cover": false
 }
 ```
 
