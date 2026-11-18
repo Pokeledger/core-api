@@ -14,6 +14,7 @@ import { GoalsModule } from './goals/goals.module';
 import { HistoryModule } from './history/history.module';
 import { PokemonModule } from './pokemon/pokemon.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ExchangesModule } from './exchanges/exchanges.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { PrismaModule } from './prisma/prisma.module';
     HistoryModule,
     PokemonModule,
     CatalogSyncModule,
+    ExchangesModule,
   ],
   controllers: [AppController],
   providers: [

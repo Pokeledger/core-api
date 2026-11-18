@@ -238,6 +238,7 @@ model BinderCard {
   @@schema("collection")
 }
 
+<<<<<<< Updated upstream
 // ---------------------------------------------------------------------------
 // Objectifs et wishlist (RM-GOL-01 a 12). Contrat : docs/api/goals-contract.md du
 // frontend. Une wishlist est un objectif de type `wishlist` : un seul stock de cartes
@@ -293,4 +294,32 @@ model ObjectiveCard {
   @@index([cardId])
   @@map("objective_cards")
   @@schema("goals")
+=======
+
+// Proposition d'echange : seuls les participants authentifies peuvent consulter les contacts
+// et uniquement apres acceptation. Les identifiants utilisateur appartiennent au service Auth.
+enum ExchangeProposalStatus {
+  pending
+  accepted
+  rejected
+  cancelled
+  completed
+
+  @@map("exchange_proposal_status")
+  @@schema("collection")
+}
+
+model ExchangeProposal {
+  id          String                @id @default(uuid()) @db.Uuid
+  proposerId  String                @map("proposer_id") @db.Uuid
+  recipientId String                @map("recipient_id") @db.Uuid
+  status      ExchangeProposalStatus @default(pending)
+  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([proposerId, status])
+  @@index([recipientId, status])
+  @@map("exchange_proposals")
+  @@schema("collection")
+>>>>>>> Stashed changes
 }
