@@ -228,7 +228,8 @@ possession. Les offres des autres comptes (consultation) arrivent avec P2A26E1-1
 `revision`. Erreurs : `400 VALIDATION_FAILED` (dont `LOCAL_CARD_NOT_ALLOWED` : carte
 personnelle refusée), `404 ITEM_NOT_FOUND` (possession d'un autre compte ou absente),
 `404 OFFER_NOT_FOUND`, `409 OFFER_UNAVAILABLE` (quantité > stock, offre déjà active, offre
-retirée), `409 REVISION_CONFLICT`. Écart connu : `owner` ne porte que l'`id` ; le pseudo
+retirée), `409 REVISION_CONFLICT`. Une offre retirée n'est plus visible : `GET /trade-offers/:id` et la liste
+répondent `404 OFFER_NOT_FOUND` / ne la montrent pas (le `DELETE` répond déjà `{ id }`). Écart connu : `owner` ne porte que l'`id` ; le pseudo
 viendra de `auth.sessions.username` quand le ticket 11 (profil) sera fusionné.
 
 ## Statistiques de la collection
