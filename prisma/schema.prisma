@@ -99,10 +99,29 @@ model Card {
   movementEvents MovementEvent[]
   objectiveCards ObjectiveCard[]
 
+  // Copie du modele de catalog-sync : prix de reference, ecrits par le worker, lus par Core.
+  prices CardPrice[]
+
   @@index([setId, collectionNumber], map: "cards_set_number_idx")
   @@index([ownerId, id], map: "cards_owner_id_idx")
   @@index([pokedexNumbers], type: Gin, map: "cards_pokedex_idx")
   @@map("cards")
+  @@schema("catalog")
+}
+
+// COPIE du modele de catalog-sync (migration `20261118130000_card_prices`) : Core le lit, ne l'ecrit jamais.
+// Montant = prix « market » TCGplayer en USD, par carte et par finition.
+model CardPrice {
+  cardId       String   @map("card_id")
+  card         Card     @relation(fields: [cardId], references: [id], onDelete: Cascade, onUpdate: Cascade, map: "card_prices_card_id_fkey")
+  finish       String
+  amount       Decimal  @db.Decimal(12, 2)
+  currency     String   @default("USD")
+  source       String   @default("TCGplayer")
+  referencedAt DateTime @map("referenced_at") @db.Timestamptz(3)
+
+  @@id([cardId, finish], map: "card_prices_pkey")
+  @@map("card_prices")
   @@schema("catalog")
 }
 

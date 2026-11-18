@@ -67,7 +67,7 @@ Do not treat planned features as already implemented.
 - Core **owns** the `catalog`, `collection`, `goals` and `history` schemas and runs their migrations
   **with the `core_svc` role** (the workers' privileges rely on `DEFAULT PRIVILEGES FOR ROLE core_svc`).
   The Prisma schema holds a COPY of the catalog models of the catalog-sync repository (`Card`,
-  `CatalogSet`, `CatalogSyncRun`: keep it identical, `prisma migrate diff` must stay empty; catalog-sync
+  `CatalogSet`, `CardPrice`, `CatalogSyncRun`: keep it identical, `prisma migrate diff` must stay empty; catalog-sync
   maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder`, `BinderCard` and `InventoryImport`, the
   `history` models `ImportEvent` and `MovementEvent`, and the `goals` models `Objective` and `ObjectiveCard` (a wishlist is an objective of kind
   `wishlist`; progress is never stored, it is computed at every read). `collection.items` holds the single quantity, one row per (user, card, finish)
@@ -100,7 +100,9 @@ Do not treat planned features as already implemented.
   confirmed idempotent apply; merge only (never overwrite). The file format is still to be proven
   against an external app (see infra docs, RM-IMX-02). The only queue is `catalog-sync`
   (jobs `sync`, `verify`).
-- Prices, friends, history restore and push notifications are outside the MVP.
+- Friends, history restore and push notifications are outside the MVP. Prices exist only to estimate
+  the collection (`GET /collection/valuation`): Core reads `catalog.card_prices` (TCGplayer `market`,
+  USD, per finish, written by catalog-sync), never Cardex; no price tracking or history.
   Consult the architecture document before implementing new behavior.
 
 ## Development
