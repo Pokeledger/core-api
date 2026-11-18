@@ -4,12 +4,20 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import {
+  CatalogVerifier,
+  StubCatalogVerifier,
+} from '../src/collection/catalog-verifier';
+import {
   MOCK_TOKEN_USER_A,
   MOCK_TOKEN_USER_B,
   MOCK_USER_A_ID,
   MOCK_USER_B_ID,
 } from '../src/auth-guard/mock-session.lookup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import {
+  CATALOG_QUEUE_EVENTS_TOKEN,
+  CATALOG_QUEUE_TOKEN,
+} from '../src/catalog/catalog-queue.service';
 
 const CARD = {
   id: 'swsh3-136',
@@ -54,6 +62,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       upsert: jest.fn(),
       findMany: jest.fn(),
       findFirst: jest.fn(),
+      updateMany: jest.fn(),
       findUnique: jest.fn(),
       count: jest.fn(),
       deleteMany: jest.fn(),
@@ -71,6 +80,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       aggregate: jest.fn(),
       create: jest.fn(),
     },
+    movementEvent: { create: jest.fn(), findMany: jest.fn() },
     $transaction: jest.fn(),
     $executeRaw: jest.fn(),
   };
@@ -81,6 +91,12 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(prisma)
+      .overrideProvider(CatalogVerifier)
+      .useClass(StubCatalogVerifier)
+      .overrideProvider(CATALOG_QUEUE_TOKEN)
+      .useValue(null)
+      .overrideProvider(CATALOG_QUEUE_EVENTS_TOKEN)
+      .useValue(null)
       .compile();
     app = module.createNestApplication();
     await app.init();
@@ -96,6 +112,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       prisma.item,
       prisma.binder,
       prisma.binderCard,
+      prisma.movementEvent,
     ]) {
       for (const method of Object.values(model)) method.mockReset();
     }
@@ -109,6 +126,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     prisma.card.findUnique.mockResolvedValue(CATALOG_CARD);
     prisma.item.findMany.mockResolvedValue([]);
     prisma.item.count.mockResolvedValue(0);
+    prisma.movementEvent.create.mockResolvedValue({ id: 1 });
   });
 
   describe('session protection', () => {
@@ -165,6 +183,150 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       );
     });
 
+    describe('item photos', () => {
+      const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lFcAAAAASUVORK5CYII=',
+        'base64',
+      );
+
+      it('requires a session and writes only the authenticated user item', async () => {
+        await request(app.getHttpServer())
+          .put('/collection/items/5')
+          .attach('photo', png, {
+            filename: 'photo.png',
+            contentType: 'image/png',
+          })
+          .expect(401);
+        prisma.item.updateMany.mockResolvedValue({ count: 1 });
+        await request(app.getHttpServer())
+          .put('/collection/items/5')
+          .set(asA)
+          .attach('photo', png, {
+            filename: 'photo.png',
+            contentType: 'image/png',
+          })
+          .expect(200, { updated: true });
+        expect(prisma.item.updateMany).toHaveBeenCalledWith({
+          where: { id: 5, userId: MOCK_USER_A_ID },
+          data: { imageScanned: new Uint8Array(png) },
+        });
+      });
+
+      it('does not expose the old photo upload route', async () => {
+        await request(app.getHttpServer())
+          .put('/collection/items/5/photo')
+          .set(asA)
+          .attach('photo', png, {
+            filename: 'photo.png',
+            contentType: 'image/png',
+          })
+          .expect(404);
+        expect(prisma.item.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('returns the original image with private headers', async () => {
+        prisma.item.findFirst.mockResolvedValue({ imageScanned: png });
+        const response = await request(app.getHttpServer())
+          .get('/collection/items/5/photo')
+          .set(asA)
+          .expect('Content-Type', 'image/png')
+          .expect('Cache-Control', 'private, no-store')
+          .expect(200);
+        expect(response.body).toEqual(png);
+        expect(prisma.item.findFirst).toHaveBeenCalledWith({
+          where: { id: 5, userId: MOCK_USER_A_ID },
+          select: { imageScanned: true },
+        });
+      });
+
+      it('accepts a photo exactly at the size limit', async () => {
+        const image = Buffer.alloc(5 * 1024 * 1024);
+        png.copy(image);
+        prisma.item.updateMany.mockResolvedValue({ count: 1 });
+        await request(app.getHttpServer())
+          .put('/collection/items/5')
+          .set(asA)
+          .attach('photo', image, {
+            filename: 'photo.png',
+            contentType: 'image/png',
+          })
+          .expect(200);
+      });
+
+      it('does not expose or modify another user photo', async () => {
+        prisma.item.findFirst.mockResolvedValue(null);
+        prisma.item.updateMany.mockResolvedValue({ count: 0 });
+        await request(app.getHttpServer())
+          .get('/collection/items/5/photo')
+          .set(asB)
+          .expect(404);
+        await request(app.getHttpServer())
+          .delete('/collection/items/5/photo')
+          .set(asB)
+          .expect(404);
+        await request(app.getHttpServer())
+          .put('/collection/items/5')
+          .set(asB)
+          .attach('photo', png, {
+            filename: 'photo.png',
+            contentType: 'image/png',
+          })
+          .expect(404);
+        expect(prisma.item.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { id: 5, userId: MOCK_USER_B_ID } }),
+        );
+      });
+
+      it('rejects missing, invalid, mislabeled and oversized photos', async () => {
+        await request(app.getHttpServer())
+          .put('/collection/items/5')
+          .set(asA)
+          .expect(400);
+        await request(app.getHttpServer())
+          .put('/collection/items/5')
+          .set(asA)
+          .attach('photo', Buffer.from('not an image'), {
+            filename: 'x.png',
+            contentType: 'image/png',
+          })
+          .expect(400);
+        await request(app.getHttpServer())
+          .put('/collection/items/5')
+          .set(asA)
+          .attach('photo', png, {
+            filename: 'x.jpg',
+            contentType: 'image/jpeg',
+          })
+          .expect(400);
+        await request(app.getHttpServer())
+          .put('/collection/items/5')
+          .set(asA)
+          .attach('photo', Buffer.alloc(5 * 1024 * 1024 + 1), {
+            filename: 'x.png',
+            contentType: 'image/png',
+          })
+          .expect(413);
+        expect(prisma.item.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('clears a photo and returns 404 when no photo exists', async () => {
+        prisma.item.updateMany.mockResolvedValue({ count: 1 });
+        prisma.item.findFirst.mockResolvedValue({ imageScanned: null });
+        await request(app.getHttpServer())
+          .delete('/collection/items/5/photo')
+          .set(asA)
+          .expect(200, { deleted: true });
+        await request(app.getHttpServer())
+          .get('/collection/items/5/photo')
+          .set(asA)
+          .expect(404);
+        expect(prisma.item.updateMany).toHaveBeenCalledWith({
+          where: { id: 5, userId: MOCK_USER_A_ID },
+          data: { imageScanned: null },
+        });
+      });
+    });
+
     it('rejects a user id sent in the body instead of trusting it', async () => {
       await request(app.getHttpServer())
         .post('/collection/items')
@@ -181,16 +343,18 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     });
 
     it("answers 404 and deletes nothing for another user's item", async () => {
-      prisma.item.deleteMany.mockResolvedValue({ count: 0 });
+      prisma.item.findFirst.mockResolvedValue(null);
 
       await request(app.getHttpServer())
         .delete('/collection/items/5')
         .set(asB)
         .expect(404);
 
-      expect(prisma.item.deleteMany).toHaveBeenCalledWith({
+      expect(prisma.item.findFirst).toHaveBeenCalledWith({
         where: { id: 5, userId: MOCK_USER_B_ID },
       });
+      expect(prisma.item.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.movementEvent.create).not.toHaveBeenCalled();
     });
 
     it("answers 404 for another user's binder, on every binder route", async () => {

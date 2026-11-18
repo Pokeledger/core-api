@@ -4,9 +4,11 @@ API métier de PokeLedger, une application Android de gestion de collections de
 cartes Pokémon. Ce dépôt contient le socle NestJS de l'API Core ; le service
 d'authentification et les workers sont des services distincts.
 
-> **État du projet : fondation en développement.** Les fonctionnalités
-> métier, la protection par session, Redis et les workers ne sont pas encore
-> implémentés. Cette API n'est pas prête à être exposée en production.
+> **État du projet : en développement.** Le catalogue, l'inventaire, les classeurs,
+> les sessions et l'intégration avec le worker `catalog-sync` sont implémentés.
+> L'historique de la collection est lisible (`GET /history/events`, lecture seule) : un seul flux pour
+> les acquisitions, retraits, corrections et imports confirmés. Les objectifs et les statistiques restent
+> à faire.
 
 ## Architecture cible
 
@@ -26,10 +28,10 @@ asynchrones (synchronisation) seront suivis par interrogation de leur statut (*p
 Core ne parle jamais à Cardex : il lit le catalogue dans la base locale.
 Redis n'est pas utilisé par Auth.
 
-Core ne modifie jamais le schéma `auth` et lit seulement `auth.sessions`. Les futures routes métier
-vérifieront le token reçu dans cette table (hash du token) et utiliseront son `user_id` comme
-identifiant utilisateur, sans clé étrangère SQL vers `auth.users`. Contrat : docs/03 §6 du repo d'infra.
-Le guard reste à implémenter.
+Core ne modifie jamais le schéma `auth` et lit seulement `auth.sessions`. Les routes métier
+utilisent l'identifiant de la session, sans clé étrangère SQL vers `auth.users`.
+En production, le jeton est vérifié dans `auth.sessions` à partir de son hash.
+Contrat : docs/03 §6 du repo d'infra.
 
 Voir [l'architecture backend](docs/PokeLedger-Architecture-Backend.pdf) pour
 la description complète. Le [dossier de démarrage](docs/02%20-%20Dossier%20de%20d%C3%A9marrage%281%29.docx)
@@ -43,10 +45,16 @@ gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
 Le schéma Prisma de ce dépôt décrit les cartes du catalogue et les modèles
-`Item`, `Binder` et `BinderCard` du schéma `collection`. `collection.items` porte
+`Item`, `Binder` et `BinderCard` du schéma `collection`, et `InventoryImport`, `ImportEvent` et
+`MovementEvent` des schémas `collection` et `history`. `collection.items` porte
 la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
 qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
-défaut, virtuel : il n'a aucune ligne dans `Binder`. Les autres champs
+défaut, virtuel : il n'a aucune ligne dans `Binder`. L'historique vit dans le
+schéma `history` : `history.movement_events` garde un événement par acquisition, retrait ou
+correction validé, écrit dans la même transaction que la mutation ; `history.import_events` garde
+un événement par import confirmé. Les deux prennent leur `id` dans la même séquence
+(`history.event_id_seq`), pour qu'un identifiant ne soit jamais partagé et que l'ordre reste total.
+Les autres champs
 indicatifs issus d'un exemple JSON restent ignorés par le client. Les migrations
 se lancent avec `npm run migrate:deploy` (ou l'image Docker cible `migrate`), avec la
 connexion `core_svc`, **après** les migrations du catalogue (repo catalog-sync). Ne lancez
@@ -160,14 +168,24 @@ existante.
 
 | Méthode et route | Réponse | Portée |
 | --- | --- | --- |
-| `GET /` | `Hello World!` | Route initiale du squelette |
-| `GET /health/live` | `{"status":"ok"}` | Vérifie que le processus répond, pas la disponibilité de PostgreSQL |
+| `GET /` | `Hello World!` | Public |
+| `GET /health/live` | `{"status":"ok"}` ; vérifie le processus, pas PostgreSQL | Public |
+| `GET /catalog/cards` | Liste paginée de cartes | Session |
+| `GET /catalog/cards/match` | Correspondance des textes d'un scan, paginée | Session |
+| `GET /catalog/cards/:id` | Détail d'une carte | Session |
+| `GET /catalogue/cards`, `/catalogue/cards/match`, `/catalogue/cards/:id` | Alias des trois routes de catalogue ci-dessus | Session |
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
-| `POST /collection/items/local` | Crée une carte locale (hors catalogue) et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) ; refusée si catalog-sync la trouve | Session |
+| `POST /collection/items/local` | Crée ou réutilise une carte locale et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) | Session |
 | `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `supported`) | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
+| `GET /collection/sets` | Inventaire par extension : une ligne par extension, paginée, avec ses premières cartes | Session |
+| `GET /collection/summary` | Totaux de la collection filtrée : exemplaires, cartes différentes, doubles | Session |
 | `PATCH /collection/items/:id` | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte | Session |
+| `PUT /collection/items/:id` | Remplace la photo personnelle (`multipart/form-data`, champ `photo`) | Session |
+| `GET /collection/items/:id/photo` | Récupère la photo personnelle | Session |
+| `DELETE /collection/items/:id/photo` | Supprime la photo personnelle | Session |
 | `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
+| `GET /history/events` | Historique de la collection par curseur (`limit`, `cursor`, `type`, `order`) : `{ items, nextCursor }` ; lecture seule | Session |
 | `GET /binders?name=...` | Liste les classeurs de l'utilisateur | Session |
 | `POST /binders` | Crée un classeur (`name`, `complete`) | Session |
 | `GET /binders/:binderId` | Détail d'un classeur | Session |
@@ -177,17 +195,25 @@ existante.
 | `POST /binders/:binderId/items` | Lie une possession (`itemId`) à la fin du classeur, sans doublon | Session |
 | `PUT /binders/:binderId/items/:itemId` | Change la position (`position`) | Session |
 | `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
+| `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
+| `POST /catalog/verify` | Vérifie une carte ou une extension auprès de catalog-sync | Session en base |
+| `POST /admin/catalog/sync` | Lance une synchronisation | Session en base, rôle `admin` |
+| `GET /admin/catalog/sync/:id` | Consulte la synchronisation identifiée par `runId` | Session en base, rôle `admin` |
 
-Ces routes exigent `Authorization: Bearer <jeton>`. Sans jeton valide, la réponse
+Les routes non publiques exigent `Authorization: Bearer <jeton>`. Sans jeton valide, la réponse
 est `401 UNAUTHORIZED`. L'identifiant de l'utilisateur vient toujours de la session
 et jamais de l'adresse ni du corps de la requête ; la ressource d'un autre
-utilisateur répond `404`. En production (`NODE_ENV=production`), les sessions sont
-lues en lecture seule dans `auth.sessions` (`PgSessionLookup`) : la table doit
-exister, donc Auth (migration des sessions) doit avoir tourné avant. Hors production,
-un faux fournisseur (`MockSessionLookup`) reste utilisé : le jeton `mock-token-user-a`
-donne l'utilisateur A et `mock-token-user-b` l'utilisateur B. Le choix se fait dans
-`src/auth-guard/auth-guard.module.ts`.
+utilisateur répond `404`. Pour le catalogue, les extensions, l'inventaire et les classeurs,
+les sessions sont lues en production dans `auth.sessions` (`PgSessionLookup`) ; hors
+production, `MockSessionLookup` accepte `mock-token-user-a` et `mock-token-user-b`.
+Les trois routes de vérification et de synchronisation utilisent une garde distincte
+qui lit **toujours** `auth.sessions`, même hors production : les jetons fictifs ne
+suffisent donc pas sans session correspondante en base. Auth doit avoir appliqué sa
+migration et accordé l'accès en lecture.
 Par défaut, aucune route `/auth/*` n'est disponible.
+
+Le détail de chaque route, de ses paramètres et des statuts se trouve dans
+[routes.md](routes.md).
 
 Finitions : `normal`, `holo` et `reverse` seulement. Quantité : entier supérieur
 ou égal à 1. Une finition dont la colonne `has_normal`, `has_holo` ou
@@ -195,20 +221,20 @@ ou égal à 1. Une finition dont la colonne `has_normal`, `has_holo` ou
 accepte les trois finitions. Une carte retirée du catalogue (`status = retired`)
 répond `409`. La carte locale d'un autre compte répond `404`.
 
-Une carte absente de la base locale déclenche une vérification auprès de
+Lors d'un ajout à l'inventaire, une carte absente de la base locale déclenche une vérification auprès de
 catalog-sync par Redis (job `verify`, trois secondes au plus) : `absent` donne
 `404`, `unavailable` (panne, quota, délai dépassé) donne `503`. La file et les
 messages sont ceux du worker de catalog-sync. `REDIS_URL` est obligatoire en
 production ; hors production, sans `REDIS_URL`, une doublure répond toujours
 `absent` (`StubCatalogVerifier`) et un avertissement est journalisé.
 
-Carte locale (RM-CAT-12) : `POST /collection/items/local` demande à catalog-sync de
-chercher la carte par `setId`, `name` et `number`. Seul `absent` autorise la
-création : `found` répond `409` (utiliser l'identifiant de la carte), `unavailable`
+Carte locale (RM-CAT-12) : pour une nouvelle carte, `POST /collection/items/local`
+demande à catalog-sync de chercher par `setId`, `name` et `number`. Seul `absent` autorise la
+création : `found` répond `409` (ajouter la carte du catalogue), `unavailable`
 répond `503`. La carte créée appartient au compte, n'a ni identifiant fournisseur ni
 set officiel (`setId` ne sert qu'à la vérification) et ne compte jamais dans la
 complétion d'un set. Recréer la même carte (nom et numéro) réutilise la carte
-existante du compte.
+existante du compte sans nouvelle vérification.
 
 Filtres de `GET /collection/items`, tous combinables : `name`, `setId`,
 `supertype`, `rarity`, `number` (numéro de collection), `nationalPokedexNumber` (numéro national),
@@ -220,25 +246,26 @@ possessions d'une même carte restent ensemble. Pagination : `page` (1 par défa
 
 Toutes les erreurs ont le même format que les autres services :
 `{ "statusCode": 404, "code": "NOT_FOUND", "message": "..." }`. Les codes sont
-`VALIDATION_FAILED` (400, avec `errors` : un `{ field, code }` par champ), `UNAUTHORIZED` (401),
+`VALIDATION_FAILED` (400), `UNAUTHORIZED` (401),
 `FORBIDDEN` (403), `NOT_FOUND` (404), `CARD_NOT_FOUND` et `ITEM_NOT_FOUND` (404, lus par Android),
-`CONFLICT` (409), `QUANTITY_OVERFLOW` (409), `SERVICE_UNAVAILABLE` (503) et `INTERNAL_ERROR` (500, sans détail).
+`CONFLICT` (409), `QUANTITY_OVERFLOW` (409), `PAYLOAD_TOO_LARGE` (413),
+`SERVICE_UNAVAILABLE` (503) et `INTERNAL_ERROR` (500, sans détail). Le tableau `errors`
+est facultatif et apparaît pour certaines erreurs de validation.
 Le contrat complet, avec des exemples, est dans
 [docs/api-inventaire.md](docs/api-inventaire.md).
 
-Les paramètres `id`, `binderId` et `itemId` doivent être des entiers. Le filtre
+Les identifiants de possession (`id` dans `/collection/items`), `binderId` et `itemId`
+doivent être des entiers ; l'identifiant d'une carte est une chaîne opaque. Le filtre
 `name` de `GET /binders` cherche dans le nom du classeur ; dans l'inventaire il
 cherche dans le nom de la carte du catalogue. La recherche de nom est partielle
 et insensible à la casse.
 
-Les routes `GET /sets`, `GET /catalog/cards` et `GET /catalog/cards/:id` exigent une session valide.
-L'ancien chemin `GET /cards` n'existe plus. La liste répond `{ "items", "page", "pageSize", "total" }` ;
+Les routes `GET /sets` et du catalogue exigent une session valide.
+L'ancien chemin `GET /cards` n'existe plus. La liste de cartes répond `{ "items", "page", "pageSize", "total" }` ;
 chaque carte a la forme lue par Android (voir `docs/api-inventaire.md`) ; une carte inconnue donne
 `404 CARD_NOT_FOUND`.
 Elles donnent accès aux cartes officielles et aux cartes locales appartenant
-à l'utilisateur. Une carte absente ou appartenant à un autre compte donne
-`404`. La liste contient uniquement les identifiants, triés par `id` ;
-le détail contient toutes les colonnes de la carte :
+à l'utilisateur. Les chemins `/catalogue/cards` restent disponibles comme alias.
 
 ```sh
 curl 'http://localhost:3000/catalog/cards' -H "Authorization: Bearer $TOKEN"
@@ -264,7 +291,7 @@ L'identifiant `id` de chaque extension est la valeur exacte de `CatalogSet.id`
 et peut être passé comme `setId` au catalogue de cartes.
 
 La liste utilise `page` (entier à partir de 1, défaut 1) et `pageSize` (entier
-de 1 à 100, défaut 20). Les pages au-delà des résultats retournent `[]`.
+de 1 à 100, défaut 20). Les pages au-delà des résultats contiennent `items: []`.
 
 Les critères de carte de `GET /catalog/cards` sont **les mêmes** que ceux de `GET /collection/items`
 (code commun : `src/cards/card-criteria.ts`) : `name` (contient, sans casse),
@@ -279,11 +306,39 @@ paramètres inconnus ; les filtres de possession (`finish`, `minQuantity`,
 `doublesOnly`) n'existent que pour l'inventaire. Les requêtes filtrées
 supposent que les colonnes correspondantes existent dans `catalog.cards`.
 
-Exemple de réponse pour la liste : `[{"id":"swsh3-136"}]`.
-Le détail retourne les champs `id`, `providerId`, `ownerId`, `setId`, `name`,
-`collectionNumber`, `pokedexNumbers`, `rarity`, `supertype`, `types`, `subtypes`,
-`evolvesFrom`, `imageSmall`, `imageLarge`, `isSecret`, `hasNormal`, `hasHolo`,
-`hasReverse`, `status` et `updatedAt`. Les données inconnues restent `null`.
+### Correspondance après un scan
+
+`GET /catalog/cards/match` accepte le texte reconnu dans les paramètres de requête :
+
+```sh
+curl 'http://localhost:3000/catalog/cards/match?name=Eevee&collectorNumber=133%2F165&pokedexNumber=133&page=1&pageSize=10' -H "Authorization: Bearer $TOKEN"
+```
+
+Les trois champs sont facultatifs. `name` et `collectorNumber` sont élagués ;
+`pokedexNumber` est un entier de 1 à 1500, et `collectorNumber` a le format
+`numéro/total`. `collectorNumber` peut être utilisé seul ; sans critère, le
+résultat est vide. Un paramètre inconnu ou invalide donne `400`. Pagination : page 1 et 20 cartes par défaut,
+100 au maximum ; la réponse utilise le même format que la recherche du catalogue :
+`{ "items": [/* cartes du catalogue */], "page": 1, "pageSize": 10, "total": 42 }`.
+
+La recherche lit uniquement le catalogue local et ne crée aucune possession.
+Elle propose les cartes actives officielles et locales du compte : les cartes
+dont le numéro de collection, le numéro Pokédex ou le nom correspond. Les
+correspondances du numérateur de `collectorNumber` sont prioritaires, même si
+leur nom diffère ; parmi elles, le nom exact puis la similarité du nom
+(paires de caractères, sans casse) déterminent l'ordre. Les zéros initiaux du
+numéro sont ignorés. À similarité égale, une fraction complète correspondante,
+puis le total de l'extension et le numéro Pokédex départagent les cartes. Le
+total de l'extension est une approximation : il ne garantit pas le nombre
+imprimé sur la carte. Les égalités restantes sont départagées par identifiant
+et les impressions restent distinctes.
+Pour compatibilité, `GET /catalog/cards` utilise aussi ce classement si
+`collectorNumber` ou `pokedexNumber` est fourni, sans les autres filtres du
+catalogue (sauf `name`). Avec `name` seul, il garde sa recherche habituelle.
+La photo et son téléversement ne sont pas pris en charge par cette route.
+La photo personnelle d'une possession est gérée par `PUT /collection/items/:id`,
+et par `GET` et `DELETE /collection/items/:id/photo` ; voir
+[le contrat d'inventaire](docs/api-inventaire.md#photo-dune-possession).
 
 ### Synchronisation du catalogue
 
@@ -293,9 +348,9 @@ travaux dans Redis pour le worker `catalog-sync` et permettent de suivre le mêm
 
 | Méthode et route | Réponse | Portée |
 | --- | --- | --- |
-| `POST /catalog/verify` | `found`, `absent` ou `unavailable` | Session Bearer requise |
-| `POST /admin/catalog/sync` | `{ "runId": "..." }` | Session Bearer avec rôle `admin`; `mode`: `full` ou `incremental` |
-| `GET /admin/catalog/sync/:runId` | État, bilan, erreurs et point de reprise | Session Bearer avec rôle `admin` |
+| `POST /catalog/verify` | `201` avec `{ "status": "found", "id": "..." }`, `{ "status": "absent" }` ou `{ "status": "unavailable" }` | Session en base |
+| `POST /admin/catalog/sync` | `202` avec `{ "runId": "..." }` | Session en base avec rôle `admin`; `mode`: `full` ou `incremental` |
+| `GET /admin/catalog/sync/:id` | État, bilan, erreurs et point de reprise du `runId` | Session Bearer avec rôle `admin` |
 
 Le déclenchement automatique lance une synchronisation `incremental` à 03:00 UTC
 chaque jour. Il est activé par défaut et peut être désactivé avec
@@ -312,6 +367,7 @@ npm run lint                     # Analyse statique
 npm test -- --runInBand          # Tests unitaires
 npm run test:e2e -- --runInBand  # Tests HTTP de bout en bout
 npm run test:db                  # Tests contre un vrai PostgreSQL (TEST_DATABASE_URL)
+npm run test:import:api          # API réelle + PostgreSQL, stack locale pokeledger-import56 active
 npm run format                   # Formater les fichiers TypeScript
 ```
 
@@ -319,10 +375,17 @@ npm run format                   # Formater les fichiers TypeScript
 client Prisma dans `src/generated/prisma/`, un répertoire non versionné. Ces
 tests simulent Prisma et ne nécessitent pas de serveur PostgreSQL.
 
-`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` contre un vrai
+Les photos binaires sont stockées dans `imageScanned`. La migration de réconciliation
+refuse de remplacer des valeurs texte ou des photos contradictoires : elles doivent
+alors être réconciliées manuellement sans perte de données. Utiliser `npm run
+migrate:deploy`, pas `migrate dev` ni une remise à zéro de cette base.
+
+`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` et
+`test/history-db.e2e-spec.ts` contre un vrai
 PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.
 Il est ignoré tant que `TEST_DATABASE_URL` n'est pas défini. Préparer une base
-jetable dans cet ordre : (1) la migration `0_init_catalog` du dépôt catalog-sync,
+jetable dans cet ordre : (0) les schémas `catalog`, `collection` et `history`,
+(1) la migration `0_init_catalog` du dépôt catalog-sync,
 (2) `test/db/catalog-seed.sql`, (3) les `prisma/migrations/*/migration.sql` de ce
 dépôt. Les migrations du catalogue appartiennent à catalog-sync
 (`docs/migrations-catalogue.md` chez eux) et passent avant celles de Core.
@@ -332,14 +395,19 @@ doit rendre une migration vide.
 
 ## Fonctionnalités prévues pour le MVP
 
+L’import CSV avec aperçu, confirmation atomique/idempotente, historique d’import
+et export partagé est disponible sur cette branche. Contrats et preuves :
+[API inventaire](docs/api-inventaire.md) et [validation P2A26E1-56](docs/import-validation.md).
+
 - Catalogue local synchronisé depuis Cardex (cartes anglaises) ; les identifiants
   de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
   classeurs. Finitions : `normal`, `holo` et `reverse`.
-- Objectifs, progression, historique et statistiques.
-- Import/export (module de Core, requêtes synchrones) : prévisualisation de
-  l'import, confirmation, puis application par fusion ; format de fichier à
-  prouver sur une application externe.
+- Objectifs, progression et statistiques.
+- Historique de la collection (`GET /history/events`, lecture seule) : acquisitions, retraits,
+  corrections et imports confirmés.
+- Compatibilité d’échange complète avec une application externe à démontrer
+  au-delà des tests du modèle CSV officiel et du format partagé livré ici.
 - File `catalog-sync`, avec les travaux `sync` et `verify`.
 
 Les prix, les amis, la restauration de l'historique et les notifications push

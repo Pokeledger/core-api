@@ -46,6 +46,7 @@ pipelines:
                   npm run lint             # vérifie que le code est propre
                   npm run build            # vérifie que le code se compile
                   npm test                 # lance les tests
+                  REDIS_URL='' CATALOG_SYNC_SCHEDULE_ENABLED=false npm run test:e2e -- --runInBand
 
           - step:
               name: Claude review

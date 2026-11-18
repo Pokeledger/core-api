@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import {
   ConflictException,
   Injectable,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { buildCardWhere, escapeLike } from '../cards/card-criteria';
+import { escapeLike } from '../cards/card-criteria';
 import { CARD_WITH_SET, toCardView } from '../cards/card-view';
 import {
   cardNotFound,
@@ -16,8 +17,11 @@ import {
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
+import { recordMovement } from '../history/history-recorder';
 import { CatalogVerifier } from './catalog-verifier';
 import type { FinishName } from './finish';
+import { itemPhotoContentType } from './item-photo';
+import { buildItemWhere } from './item-where';
 import { sortItems } from './item-sort';
 import type {
   CreateItemInput,
@@ -26,15 +30,18 @@ import type {
   UpdateItemInput,
 } from './item-input.pipes';
 
-const WITH_CARD = { card: { include: CARD_WITH_SET } } as const;
-const MIN_QUANTITY_FOR_A_DOUBLE = 2;
+export const WITH_CARD = { card: { include: CARD_WITH_SET } } as const;
+export const WITHOUT_IMAGE = { imageScanned: true } as const;
 
-type ItemRow = Prisma.ItemGetPayload<{ include: typeof WITH_CARD }>;
+type ItemRow = Prisma.ItemGetPayload<{
+  include: typeof WITH_CARD;
+  omit: typeof WITHOUT_IMAGE;
+}>;
 
 // Forme du contrat Android (docs/api/inventory.md) : `id` est un texte opaque, la carte
 // porte les noms d'Android. RM-INV-07 : `duplicates` = max(quantite - 1, 0), par carte ET
 // finition.
-function toView(row: ItemRow) {
+export function toView(row: ItemRow) {
   return {
     id: String(row.id),
     card: toCardView(row.card),
@@ -43,6 +50,30 @@ function toView(row: ItemRow) {
     duplicates: Math.max(row.quantity - 1, 0),
     scanned: row.scanned,
   };
+}
+
+// Evenement `correction` d'une modification (docs/api/history.md). Un changement de
+// finition porte la quantite DEPLACEE, positive (fusion comprise : la quantite saisie
+// remplace celle de la source) et `previousFinish` ; sinon la variation signee de la
+// quantite. Rien ne change (ex. `scanned` seul) : aucun evenement.
+function correctionOf(
+  before: { cardId: string; finish: FinishName; quantity: number },
+  after: { finish: FinishName; quantity: number },
+  input: UpdateItemInput,
+) {
+  const base = { type: 'correction', cardId: before.cardId } as const;
+  if (after.finish !== before.finish) {
+    return {
+      ...base,
+      finish: after.finish,
+      previousFinish: before.finish,
+      quantityDelta: input.quantity ?? before.quantity,
+    };
+  }
+  const quantityDelta = after.quantity - before.quantity;
+  return quantityDelta === 0
+    ? undefined
+    : { ...base, finish: after.finish, quantityDelta };
 }
 
 // PostgreSQL refuse un entier 32 bits trop grand : Prisma rend `P2020`, et l'erreur d'origine du
@@ -116,11 +147,27 @@ export class ItemsService {
   async add(userId: string, input: CreateItemInput) {
     await this.ensureCardUsable(userId, input.cardId, input.finish);
     const row = await this.guardOverflow(() =>
-      withSerializableRetry(() => this.upsertItem(this.prisma, userId, input), {
+      withSerializableRetry(() => this.addWithHistory(userId, input), {
         retryUniqueConflict: true,
       }),
     );
     return { item: toView(row), created: row.quantity === input.quantity };
+  }
+
+  // RM-HIS-03 : le cumul et son evenement sont ecrits dans la meme transaction. Le cumul reste
+  // un upsert atomique (isolation par defaut) : plusieurs ajouts simultanes ne se rejouent pas.
+  private addWithHistory(userId: string, input: CreateItemInput) {
+    return this.prisma.$transaction(async (tx) => {
+      const row = await this.upsertItem(tx, userId, input);
+      await recordMovement(tx, {
+        userId,
+        type: 'acquisition',
+        cardId: input.cardId,
+        finish: input.finish,
+        quantityDelta: input.quantity,
+      });
+      return row;
+    });
   }
 
   // Le total d'une possession tient dans un entier 32 bits : au-dela, 409 et non 500.
@@ -141,8 +188,7 @@ export class ItemsService {
     const existing = await this.findOwnLocalCard(this.prisma, userId, input);
     if (existing) {
       const row = await withSerializableRetry(
-        () =>
-          this.upsertItem(this.prisma, userId, this.asItem(existing.id, input)),
+        () => this.addWithHistory(userId, this.asItem(existing.id, input)),
         { retryUniqueConflict: true },
       );
       return toView(row);
@@ -167,7 +213,19 @@ export class ItemsService {
               },
             });
           }
-          return this.upsertItem(tx, userId, this.asItem(cardId, input));
+          const saved = await this.upsertItem(
+            tx,
+            userId,
+            this.asItem(cardId, input),
+          );
+          await recordMovement(tx, {
+            userId,
+            type: 'acquisition',
+            cardId,
+            finish: input.finish,
+            quantityDelta: input.quantity,
+          });
+          return saved;
         },
         { isolationLevel: 'Serializable' },
       ),
@@ -194,7 +252,7 @@ export class ItemsService {
   // (total par carte, rarete, extension) ne s'expriment pas en SQL simple : on trie les
   // possessions retenues du compte en memoire, puis on ne charge en entier que la page.
   async list(userId: string, filters: ItemFilters) {
-    const where = this.buildWhere(userId, filters);
+    const where = buildItemWhere(userId, filters);
     const light = await this.prisma.item.findMany({
       where,
       select: {
@@ -223,6 +281,7 @@ export class ItemsService {
         : await this.prisma.item.findMany({
             where: { id: { in: pageIds }, userId },
             include: WITH_CARD,
+            omit: WITHOUT_IMAGE,
           });
     const byId = new Map(rows.map((row) => [row.id, row]));
     return {
@@ -239,30 +298,84 @@ export class ItemsService {
   async update(userId: string, id: number, input: UpdateItemInput) {
     const row = await withSerializableRetry(() =>
       this.prisma.$transaction(
-        (tx) => this.applyUpdate(tx, userId, id, input),
+        async (tx) => {
+          const before = await tx.item.findFirst({ where: { id, userId } });
+          if (!before) throw itemNotFound();
+          const updated = await this.applyUpdate(tx, userId, before, input);
+          const event = correctionOf(before, updated, input);
+          if (event) await recordMovement(tx, { userId, ...event });
+          return updated;
+        },
         { isolationLevel: 'Serializable' },
       ),
     );
     return toView(row);
   }
 
+  async updatePhoto(userId: string, id: number, image: Uint8Array) {
+    const result = await this.prisma.item.updateMany({
+      where: { id, userId },
+      data: { imageScanned: new Uint8Array(image) },
+    });
+    if (result.count === 0) throw new NotFoundException('Item not found');
+    return { updated: true };
+  }
+
+  async getPhoto(userId: string, id: number) {
+    const item = await this.prisma.item.findFirst({
+      where: { id, userId },
+      select: { imageScanned: true },
+    });
+    if (!item?.imageScanned) throw new NotFoundException('Photo not found');
+    const contentType = itemPhotoContentType(item.imageScanned);
+    if (!contentType) throw new NotFoundException('Photo not found');
+    return { bytes: Buffer.from(item.imageScanned), contentType };
+  }
+
+  async removePhoto(userId: string, id: number) {
+    const result = await this.prisma.item.updateMany({
+      where: { id, userId },
+      data: { imageScanned: null },
+    });
+    if (result.count === 0) throw new NotFoundException('Item not found');
+    return { deleted: true };
+  }
+
   // RM-INV-09 : les associations aux classeurs partent avec la possession
   // (suppression en cascade) ; le catalogue et les objectifs ne bougent pas.
+  // RM-HIS-01 : le retrait et son evenement partent dans la meme transaction. Comme `update`,
+  // elle est serialisable : si une modification concurrente passe entre la lecture et la
+  // suppression, la transaction est rejouee et l'evenement porte la quantite reellement retiree.
   async remove(userId: string, id: number) {
-    const result = await this.prisma.item.deleteMany({ where: { id, userId } });
-    if (result.count === 0) throw itemNotFound();
+    await withSerializableRetry(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const item = await tx.item.findFirst({ where: { id, userId } });
+          if (!item) throw itemNotFound();
+          const result = await tx.item.deleteMany({ where: { id, userId } });
+          // Un retrait concurrent est passe avant : rien n'est retire, donc aucun evenement.
+          if (result.count === 0) throw itemNotFound();
+          await recordMovement(tx, {
+            userId,
+            type: 'removal',
+            cardId: item.cardId,
+            finish: item.finish,
+            quantityDelta: -item.quantity,
+          });
+        },
+        { isolationLevel: 'Serializable' },
+      ),
+    );
     return { id: String(id) };
   }
 
+  // `item` est la possession deja lue par l'appelant, dans la meme transaction.
   private async applyUpdate(
     tx: Prisma.TransactionClient,
     userId: string,
-    id: number,
+    item: Prisma.ItemGetPayload<object>,
     input: UpdateItemInput,
   ): Promise<ItemRow> {
-    const item = await tx.item.findFirst({ where: { id, userId } });
-    if (!item) throw itemNotFound();
-
     const finish = input.finish ?? item.finish;
     const quantity = input.quantity ?? item.quantity;
     // « scanned » ne revient jamais a false (comme a l'ajout et a la fusion).
@@ -270,9 +383,10 @@ export class ItemsService {
 
     if (finish === item.finish) {
       return tx.item.update({
-        where: { id },
+        where: { id: item.id },
         data: { quantity, scanned },
         include: WITH_CARD,
+        omit: WITHOUT_IMAGE,
       });
     }
     const card = await tx.card.findUnique({
@@ -287,10 +401,16 @@ export class ItemsService {
     });
     if (!target) {
       return tx.item.update({
-        where: { id },
+        where: { id: item.id },
         data: { finish, quantity, scanned },
         include: WITH_CARD,
+        omit: WITHOUT_IMAGE,
       });
+    }
+    if (item.imageScanned && target.imageScanned) {
+      throw new ConflictException(
+        'Both items have a photo: remove one before merging',
+      );
     }
     // Contrat Android : la quantite saisie REMPLACE celle de la source, puis les deux lignes
     // sont fusionnees (2 holo + 4 reverse, saisie 3 reverse -> 7 reverse). Sans quantite,
@@ -303,6 +423,7 @@ export class ItemsService {
       target.id,
       quantity,
       scanned || target.scanned,
+      item.imageScanned,
     );
   }
 
@@ -314,6 +435,7 @@ export class ItemsService {
     targetId: number,
     quantity: number,
     scanned: boolean,
+    imageScanned: Uint8Array<ArrayBuffer> | null,
   ): Promise<ItemRow> {
     const sourceLinks = await tx.binderCard.findMany({
       where: { itemId: sourceId },
@@ -336,8 +458,13 @@ export class ItemsService {
     await tx.item.delete({ where: { id: sourceId } });
     return tx.item.update({
       where: { id: targetId },
-      data: { quantity: { increment: quantity }, scanned },
+      data: {
+        quantity: { increment: quantity },
+        scanned,
+        ...(imageScanned ? { imageScanned } : {}),
+      },
       include: WITH_CARD,
+      omit: WITHOUT_IMAGE,
     });
   }
 
@@ -371,6 +498,7 @@ export class ItemsService {
         scanned: input.scanned ? true : undefined,
       },
       include: WITH_CARD,
+      omit: WITHOUT_IMAGE,
     });
   }
 
@@ -437,28 +565,5 @@ export class ItemsService {
       where: { id: cardId },
       select: CARD_RULE_FIELDS,
     });
-  }
-
-  private buildWhere(
-    userId: string,
-    filters: ItemFilters,
-  ): Prisma.ItemWhereInput {
-    const card = buildCardWhere(filters);
-    const minQuantity = filters.doublesOnly
-      ? Math.max(filters.minQuantity ?? 0, MIN_QUANTITY_FOR_A_DOUBLE)
-      : filters.minQuantity;
-    // Une quantite exacte et une quantite minimale se combinent : elles portent sur UNE
-    // possession (une carte, une finition), jamais sur le total de la carte.
-    const quantity: Prisma.IntFilter = {
-      ...(filters.quantity === undefined ? {} : { equals: filters.quantity }),
-      ...(minQuantity === undefined ? {} : { gte: minQuantity }),
-    };
-    return {
-      userId,
-      ...(filters.cardId === undefined ? {} : { cardId: filters.cardId }),
-      ...(filters.finish === undefined ? {} : { finish: filters.finish }),
-      ...(Object.keys(quantity).length === 0 ? {} : { quantity }),
-      ...(Object.keys(card).length === 0 ? {} : { card }),
-    };
   }
 }

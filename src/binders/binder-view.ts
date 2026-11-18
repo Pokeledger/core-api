@@ -2,6 +2,7 @@ import type { Prisma } from '../generated/prisma/client';
 import { CARD_WITH_SET, toCardView } from '../cards/card-view';
 import { rarityRank } from '../cards/rarity-rank';
 import { FINISHES } from '../collection/finish';
+import { WITHOUT_IMAGE } from '../collection/items.service';
 
 export const BINDER_SORTS = [
   'custom',
@@ -16,7 +17,9 @@ export const BINDER_SORTS = [
 export type BinderSort = (typeof BINDER_SORTS)[number];
 
 export const BINDER_ENTRIES = {
-  include: { item: { include: { card: { include: CARD_WITH_SET } } } },
+  include: {
+    item: { include: { card: { include: CARD_WITH_SET } }, omit: WITHOUT_IMAGE },
+  },
 } as const satisfies Prisma.Binder$cardsArgs;
 
 type Entry = Prisma.BinderCardGetPayload<typeof BINDER_ENTRIES>;

@@ -1,0 +1,191 @@
+# Routes HTTP de Core
+
+Routes effectivement enregistrées par `AppModule`, sans préfixe global. Les
+objectifs, les statistiques et l'import/export n'ont pas encore
+de routes dans ce dépôt. Il n'y a pas de route `/auth/*`.
+
+## Accès et conventions
+
+`GET /` et `GET /health/live` sont publics. Toutes les autres routes demandent
+`Authorization: Bearer <jeton>`. L'utilisateur des routes métier vient de la
+session, jamais de l'URL ou du corps.
+
+Pour les cartes, extensions, possessions et classeurs, Core utilise
+`PgSessionLookup` en production et `MockSessionLookup` hors production
+(`mock-token-user-a`, `mock-token-user-b`). Pour `POST /catalog/verify` et les
+routes `/admin/catalog/sync`, une garde distincte lit `auth.sessions` dans tous
+les environnements ; les routes `/admin/*` exigent en outre le rôle `admin`.
+Les jetons fictifs ne fonctionnent donc pas automatiquement pour ces routes.
+
+Une session invalide donne `401`, un rôle insuffisant `403`. Les erreurs ont la
+forme `{ "statusCode": 400, "code": "VALIDATION_FAILED", "message": "..." }` ;
+`errors` peut préciser certains champs invalides. Une ressource appartenant à un
+autre utilisateur est masquée par un `404`.
+
+Les identifiants de carte sont des chaînes opaques, par exemple `swsh3-136`.
+Les identifiants de possession et de classeur dans les chemins sont des entiers ;
+les possessions exposent leur `id` sous forme de chaîne dans les réponses.
+
+## Public
+
+| Méthode et route | Réponse |
+| --- | --- |
+| `GET /` | `200` : `Hello World!` |
+| `GET /health/live` | `200` : `{ "status": "ok" }` ; ne vérifie pas PostgreSQL |
+
+## Catalogue et scan
+
+Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
+
+| Méthode et route | Réponse |
+| --- | --- |
+| `GET /catalog/cards` | `200` : page `{ items, page, pageSize, total }` |
+| `GET /catalog/cards/match` | `200` : page de correspondances du scan |
+| `GET /catalog/cards/:id` | `200` : carte ; `404 CARD_NOT_FOUND` si absente ou inaccessible |
+| `GET /catalogue/cards` | Alias de la liste de cartes |
+| `GET /catalogue/cards/match` | Alias de la correspondance du scan |
+| `GET /catalogue/cards/:id` | Alias du détail d'une carte |
+| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, supported }] }`, sans pagination |
+
+La liste des cartes accepte `name`, `setId`, `supertype`, `rarity`, `number`,
+`nationalPokedexNumber`, `secret`, `type`, `page` et `pageSize`. Les critères
+sont combinés ; la pagination vaut par défaut `page=1`, `pageSize=20`, avec un
+maximum de 100 éléments par page. `setId=personal` cible les cartes locales.
+
+`GET /catalog/cards/match` accepte uniquement `name`, `collectorNumber`
+(`numéro/total`), `pokedexNumber` (entier de 1 à 1500), `page` et `pageSize`.
+Sans critère, la page est vide. Le numéro de collection et le numéro Pokédex
+sont distincts. Pour compatibilité, `GET /catalog/cards` accepte aussi
+`collectorNumber` et `pokedexNumber` ; avec ces paramètres, seuls `name` et la
+pagination peuvent les accompagner. Voir les détails de classement dans le
+[README](README.md#correspondance-après-un-scan).
+
+`GET /sets` lit les extensions du catalogue local, y compris celles sans carte.
+`supported` vaut actuellement toujours `true` : cette valeur ne garantit pas
+que toutes les cartes de l'extension sont disponibles.
+
+## Inventaire et photos
+
+Une possession correspond à une carte et une finition (`normal`, `holo` ou
+`reverse`). Les quantités sont des entiers de 1 à 2 147 483 647.
+
+| Méthode et route | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `POST /collection/items` | `cardId`, `finish`, `quantity` ; `scanned` facultatif | `201` si créée, `200` si cumulée ; possession résultante |
+| `POST /collection/items/local` | `name`, `number`, `setId`, `finish`, `quantity` ; `scanned` facultatif | `201` : possession locale ; nouvelle carte créée uniquement après confirmation d'absence par catalog-sync, carte existante réutilisée sans vérification |
+| `GET /collection/items` | Filtres et pagination ci-dessous | `200` : `{ items, page, pageSize, total }` |
+| `GET /collection/sets` | `page`, `pageSize` ; filtres `name`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` ; `sort` (`name`, `cards`, `cards_asc`) | `200` : `{ items, page, pageSize, total }`, une ligne par extension |
+| `GET /collection/summary` | Filtres `name`, `setId`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` | `200` : `{ copies, distinctCards, duplicates }` |
+| `PATCH /collection/items/:id` | Au moins un de `quantity`, `finish`, `scanned` | `200` : possession résultante ; les finitions identiques sont fusionnées |
+| `PUT /collection/items/:id` | `multipart/form-data`, fichier `photo` JPEG ou PNG, 5 Mio maximum | `200` : `{ "updated": true }` |
+| `GET /collection/items/:id/photo` | — | `200` : octets de l'image ; `404` si absente ou inaccessible |
+| `DELETE /collection/items/:id/photo` | — | `200` : `{ "deleted": true }` |
+| `DELETE /collection/items/:id` | — | `200` : `{ "id": "12" }` ; retire aussi les liens aux classeurs |
+
+La liste accepte `name`, `setId`, `supertype`, `rarity`, `number`,
+`nationalPokedexNumber`, `secret`, `cardId`, `finish`, `quantity`, `minQuantity`,
+`doublesOnly`, `sort`, `page` et `pageSize`. Le tri vaut `name` par défaut et
+accepte aussi `set`, `rarity`, `quantity` et `quantity_asc`. La pagination
+utilise les mêmes valeurs par défaut et limites que le catalogue.
+
+`GET /collection/sets` répond une ligne par extension (`setId` et `setName` absents pour les cartes
+personnelles, placées en dernier), paginée **par extension**, avec `cardCount` (cartes, pas possessions) et
+`items` : les possessions des 10 premières cartes par numéro de collection. `sort=cards` (ou `cards_asc`)
+classe les extensions par nombre de cartes possédées, puis par nom. `GET /collection/summary` compte toute
+la collection filtrée, jamais une page. Les deux routes refusent (`400`) un paramètre qui ne leur
+s'applique pas (`setId` et `cardId` pour les rayons ; `page`, `pageSize`, `sort` et `cardId` pour le
+résumé). Contrat : [contrat d'inventaire](docs/api-inventaire.md).
+
+La photo est envoyée à `PUT /collection/items/:id`, **pas** à
+`PUT /collection/items/:id/photo`. Pour les règles de fusion, les filtres,
+réponses et erreurs détaillés, voir le [contrat d'inventaire](docs/api-inventaire.md).
+
+## Historique
+
+Lecture seule : aucune route n'écrit, ne restaure ni ne supprime un événement (RM-HIS-06).
+Chaque ajout, retrait ou correction validé écrit un événement dans la même transaction que
+la mutation (RM-HIS-03). Un compte ne voit que ses événements.
+
+| Méthode et route | Paramètres | Réponse |
+| --- | --- | --- |
+| `GET /history/events` | `limit` (1 à 50, défaut 20), `cursor`, `type` (`acquisition`, `removal`, `correction`, `import`), `order` (`desc` par défaut, ou `asc`) | `200` : `{ items, nextCursor }` ; `400 INVALID_QUERY` ; `400 INVALID_CURSOR` |
+
+Un événement porte `id`, `type`, `occurredAt` (ISO 8601 UTC), `card` (`id`, `name`,
+`setName`, `number`), `finish`, `quantityDelta` (signée) et, pour une correction de
+finition, `previousFinish` (la `quantityDelta` est alors la quantité déplacée, positive).
+L'ordre est `occurredAt` puis `id`, dans le sens de `order` ; `nextCursor` est `null` sur la
+dernière page. Le curseur est opaque et ne vaut que pour le `type` et l'`order` de la
+requête qui l'a donné. Une modification qui ne change ni la quantité ni la finition (par exemple `scanned` seul) n'écrit
+aucun événement. L'événement `import` (un seul par import confirmé, avec son bilan `summary`,
+écrit par la confirmation de `POST /collection/imports/:importId/confirm`) est dans le même flux, sans
+carte, finition ni variation. Les événements sont dans deux tables du schéma `history` :
+`movement_events` (acquisition, retrait, correction) et `import_events`, qui partagent une même
+séquence d'identifiants (`history.event_id_seq`) : un `id` n'appartient qu'à un événement et l'ordre
+(date, puis `id`) reste total. `type=import` ne lit que les imports ; un autre `type` ne lit que les
+mouvements.
+Contrat : `docs/api/history.md` du dépôt `pokeledger-frontend`, adopté tel quel par Core.
+
+## Classeurs
+
+Les classeurs regroupent des possessions sans modifier leurs quantités.
+L'inventaire est le classeur virtuel par défaut et n'a pas de `binderId`.
+
+| Méthode et route | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `GET /binders` | `name` facultatif | `200` : classeurs du compte |
+| `POST /binders` | `name`, `complete` | `201` : classeur créé |
+| `GET /binders/:binderId` | — | `200` : classeur |
+| `PUT /binders/:binderId` | Au moins un de `name`, `complete` | `200` : classeur modifié |
+| `DELETE /binders/:binderId` | — | `200` : `{ "deleted": true }` ; les possessions restent |
+| `GET /binders/:binderId/items` | — | `200` : liens et possessions dans l'ordre manuel |
+| `POST /binders/:binderId/items` | `{ "itemId": 12 }` | `201` : lien, ajouté à la fin sans doublon |
+| `PUT /binders/:binderId/items/:itemId` | `{ "position": 0 }` | `200` : lien déplacé |
+| `DELETE /binders/:binderId/items/:itemId` | — | `200` : `{ "deleted": true }` |
+
+## Vérification et synchronisation du catalogue
+
+Core passe par Redis et le worker `catalog-sync` ; il ne contacte jamais Cardex.
+
+| Méthode et route | Corps | Réponse |
+| --- | --- | --- |
+| `POST /catalog/verify` | `{ "type": "card", "id": "swsh3-136" }`, `{ "type": "set", "id": "swsh3" }` ou `{ "type": "card", "criteria": { "setId": "swsh3", "name": "Eevee", "number": "136" } }` | `201` : `{ "status": "found", "id": "..." }`, `{ "status": "absent" }` ou `{ "status": "unavailable" }` |
+| `POST /admin/catalog/sync` | `{ "mode": "full" }` ou `{ "mode": "incremental" }` | `202` : `{ "runId": "..." }` |
+| `GET /admin/catalog/sync/:id` | — | `200` : état et bilan du travail identifié par `runId` ; `404` si inconnu |
+
+Les champs de vérification sont des textes non vides d'au plus 200 caractères,
+sans espaces en bordure ; les identifiants ne peuvent être `.` ni `..`.
+`unavailable` est un résultat de vérification et ne signifie pas que la carte
+ou l'extension est absente. La lecture d'un travail retourne `id`, `mode`,
+`status`, `created_at`, `started_at`, `finished_at`, `counters`, `error` et
+`checkpoint`. Les routes administrateur exigent le rôle `admin`.
+
+## Statistiques de la collection
+
+Contrat lu par l'application : `docs/api/collection-tools-contract.md` du dépôt
+`pokeledger-frontend` (`CollectionStatistics`).
+
+| Méthode et route | Paramètres | Réponse |
+| --- | --- | --- |
+| `GET /collection/statistics` | `setId`, `rarity`, `finish` facultatifs, combinés | `200` : `{ copies, distinctCards, references, duplicates, byRarity, sets }` sur tout l'ensemble filtré, sans pagination |
+
+- `copies` : somme des quantités. `distinctCards` : nombre de cartes différentes, toutes
+  finitions confondues. `references` : nombre de couples carte et finition. `duplicates` :
+  somme de `max(quantité − 1, 0)` par carte ET finition (RM-STA-01, RM-STA-02).
+- `byRarity` : `[{ rarity, copies, distinctCards }]`, trié par nom de rareté (ordre alphabétique,
+  `rarity: null` à la fin).
+- `sets` : `[{ setId, setName, base, secret }]`, trié par nom, avec les extensions dont
+  l'utilisateur possède au moins une carte (après filtres). `base` et `secret` valent
+  `{ completed, total, acquired, target, missing }` : `completed` compte les cartes
+  **distinctes** possédées (un exemplaire suffit, toutes finitions) sur `total`, les cartes
+  actives du catalogue officiel de l'extension (RM-STA-03). Les secrètes sont à part et
+  `secret` vaut `null` quand l'extension n'en a aucune. Un secret inconnu (`is_secret` nul)
+  compte comme non secret. Les cartes locales n'entrent dans aucune extension officielle et une
+  carte retirée du catalogue ne compte pas.
+- Les filtres s'appliquent aux possessions : `setId=personal` ne garde que les cartes
+  personnelles (sans extension, donc `sets` est vide), `rarity` ne tient pas compte de la casse,
+  `finish` vaut `normal`, `holo` ou `reverse`. Le total d'une extension reste celui de tout son
+  catalogue, quel que soit le filtre (règle provisoire du frontend, à valider).
+- Une collection vide donne des zéros et des listes vides, jamais une division par zéro
+  (RM-STA-04) ; les possessions des autres comptes ne comptent jamais. Les agrégats sont calculés
+  par PostgreSQL (RM-STA-05) et relus à chaque appel.
+- Une valeur vide, répétée ou invalide, et un paramètre inconnu, donnent `400 VALIDATION_FAILED`.

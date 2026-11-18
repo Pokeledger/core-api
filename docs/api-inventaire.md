@@ -21,8 +21,8 @@ Prose en français, champs en anglais.
 { "statusCode": 404, "code": "ITEM_NOT_FOUND", "message": "Item not found" }
 ```
 
-`message` est destiné au développeur, en anglais : l'application traduit `code`. Un `400` ajoute `errors`,
-un `{ "field", "code" }` par champ invalide (contrat Android, `docs/api/inventory.md` du frontend) :
+`message` est destiné au développeur, en anglais : l'application traduit `code`. Certains `400` ajoutent `errors`,
+un `{ "field", "code" }` pour certaines erreurs de champ (contrat Android, `docs/api/inventory.md` du frontend) :
 
 ```json
 { "statusCode": 400, "code": "VALIDATION_FAILED", "message": "quantity must be ...",
@@ -45,6 +45,7 @@ un `{ "field", "code" }` par champ invalide (contrat Android, `docs/api/inventor
 | `404` | `NOT_FOUND` | autre ressource absente (classeur, route inconnue) |
 | `409` | `QUANTITY_OVERFLOW` | le total d'une possession dépasserait 2 147 483 647 |
 | `409` | `CONFLICT` | carte retirée du catalogue ; carte locale qui existe déjà au catalogue |
+| `413` | `PAYLOAD_TOO_LARGE` | photo supérieure à 5 Mio |
 | `503` | `SERVICE_UNAVAILABLE` | vérification du catalogue impossible (panne, quota, délai de 3 s dépassé) |
 | `500` | `INTERNAL_ERROR` | erreur inattendue, sans détail |
 
@@ -80,8 +81,8 @@ Forme lue par l'application Android (`PossessionDto`) :
 }
 ```
 
-- `id` est un **texte** opaque (Android le lit comme tel), même s'il s'écrit avec des chiffres ; les
-  routes l'acceptent dans le chemin sans changement.
+- `id` est une chaîne décimale dans la réponse Android ; les routes de possession
+  interprètent ce même identifiant comme un entier dans le chemin.
 - `duplicates = max(quantity − 1, 0)`, par carte **et** finition (RM-INV-07).
 - La carte porte les noms d'Android : `number` (colonne `collection_number`), `nationalPokedexNumbers`
   (colonne `pokedex_numbers`), `setName` et `printedTotal` (table `catalog.sets`, `name` et `total`),
@@ -89,7 +90,8 @@ Forme lue par l'application Android (`PossessionDto`) :
   lit pas (`providerId`, `ownerId`, `imageLarge`, `isSecret`, `status`…) ne sont pas envoyées.
 - `availableFinishes` : les finitions dont le fournisseur n'a pas dit `false`. Quand il ne dit rien
   (`null`), les trois sont proposées (RM-INV-03).
-- Hors de ce PR : `photoUrl` et `cover` (routes de photo et de couverture, pas encore dans Core).
+- `photoUrl` et `cover` ne sont pas inclus dans cette réponse ; la photo personnelle
+  est accessible par les routes de photo ci-dessous, mais la couverture n'est pas encore dans Core.
 
 ## Inventaire
 
@@ -119,9 +121,10 @@ Ajoute une carte qui n'existe pas dans l'API (RM-CAT-12).
 ```
 
 `setId` ne sert qu'à vérifier l'absence : la carte créée n'est dans aucun set officiel.
-`name`, `number` et `setId` : texte non vide, 200 caractères au plus. Seul un verdict `absent` autorise
-la création ; `found` → `409`, `unavailable` → `503`. Refaire la même demande (nom et numéro)
-réutilise la carte du compte. `201` avec la possession.
+`name`, `number` et `setId` : texte non vide, 200 caractères au plus. Pour une nouvelle carte,
+seul un verdict `absent` autorise la création ; `found` → `409`, `unavailable` → `503`.
+Refaire la même demande (nom et numéro) réutilise la carte du compte sans nouvelle vérification.
+`201` avec la possession.
 
 ### `GET /collection/items`
 
@@ -168,6 +171,59 @@ Un paramètre inconnu ou invalide donne `400`. Les critères de carte (`name`, `
 Ces ordres se calculent sur les possessions retenues du compte, en mémoire, puis la page est chargée : adapté
 à un inventaire personnel, à revoir pour de très gros volumes. `pageSize` va de 1 à 100 (défaut 20).
 
+### `GET /collection/sets`
+
+La vue « Par extension » de l'application : **une ligne par extension**, avec les premières cartes possédées,
+pour qu'une extension lointaine ne demande pas de charger les cartes de celles qui la précèdent. Mêmes règles et
+mêmes erreurs `400` que `GET /collection/items`, avec ces paramètres seulement : `name`, `rarity`,
+`nationalPokedexNumber`, `finish`, `quantity`, `minQuantity`, `page`, `pageSize` et `sort`. Les filtres réduisent
+les cartes de chaque ligne : une extension sans carte correspondante n'est pas listée. `setId` ne s'applique pas
+(un rayon est une extension) et, comme tout paramètre inconnu, donne `400`.
+
+- **Pagination par extension** : `page` (≥ 1, défaut 1) et `pageSize` (1 à 100, défaut 20). `total` est le nombre
+  d'extensions, pas de cartes.
+- **Ordre (`sort`)** : `name` (défaut) : nom de l'extension sans casse, puis `setId` ; les cartes personnelles
+  (sans extension) en dernier. `cards` : le plus de **cartes** possédées d'abord ; `cards_asc` : le moins d'abord ;
+  à égalité, l'ordre de `name`. Tout autre `sort` donne `400`.
+- **Une ligne** : `setId` et `setName` (absents pour les cartes personnelles), `cardCount` (nombre de **cartes**
+  que le compte possède de l'extension, une carte en deux finitions compte une fois) et `items` : les possessions
+  des **10 premières cartes** par numéro de collection (les finitions d'une carte ensemble), dans la forme d'une
+  possession de `GET /collection/items`. Au-delà de 10 cartes, l'application ouvre
+  `GET /collection/items?setId=<setId>&sort=set` (`setId=personal` pour les cartes personnelles), qui donne les
+  mêmes possessions dans le même ordre.
+
+```json
+{
+  "items": [
+    { "setId": "swsh3", "setName": "Darkness Ablaze", "cardCount": 2, "items": [ { "id": "12", "...": "..." } ] },
+    { "cardCount": 1, "items": [ { "id": "15", "...": "..." } ] }
+  ],
+  "page": 1,
+  "pageSize": 10,
+  "total": 2
+}
+```
+
+### `GET /collection/summary`
+
+Les totaux des possessions retenues par les **mêmes filtres** que `GET /collection/items`, sur toute la
+collection et non sur une page : `name`, `setId`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`,
+`minQuantity`. `page`, `pageSize`, `sort` et `cardId` ne s'appliquent pas et donnent `400`.
+
+```json
+{ "copies": 412, "distinctCards": 287, "duplicates": 38 }
+```
+
+| Champ | Règle |
+| --- | --- |
+| `copies` | Somme des quantités (exemplaires), entier qui peut dépasser 32 bits |
+| `distinctCards` | Cartes différentes : une carte possédée en deux finitions compte une fois |
+| `duplicates` | Somme de `max(quantité - 1, 0)` par possession (par carte ET finition) |
+
+Une collection vide donne `200` avec trois zéros. Comme la liste, ces deux routes lisent les possessions
+retenues du compte en mémoire : adapté à un inventaire personnel (environ 10 000 cartes), à revoir pour de très
+gros volumes.
+
 ### `PATCH /collection/items/:id`
 
 ```json
@@ -178,6 +234,7 @@ Au moins un champ. `quantity`, si fournie, est le **total souhaité**, pas un in
 vers une finition déjà présente **fusionne** les deux lignes (RM-INV-08) ; les classeurs déjà liés à la cible
 gardent un seul lien. `400` (`finish` : `NOT_AVAILABLE`) si la finition n'existe pas pour la carte.
 `200` avec la possession résultante ; après une fusion, son `id` est celui de la possession conservée.
+Une possession déjà marquée `scanned: true` ne revient pas à `false`.
 
 **Finition et quantité ensemble** (l'écran d'édition d'Android envoie toujours les deux) : la quantité
 saisie **remplace** celle de la source *avant* la fusion, puis les quantités s'additionnent. Exemple : 2 holo
@@ -192,6 +249,26 @@ toute sa quantité. `409 QUANTITY_OVERFLOW` si le total fusionné dépasse 2 147
 Retire la possession et ses liens aux classeurs ; la carte du catalogue est conservée (RM-INV-09).
 `200` : `{ "id": "12" }` (l'identifiant retiré, que l'application exige comme acquittement) ; `404 ITEM_NOT_FOUND`
 si la possession est déjà retirée, inconnue ou d'un autre compte.
+
+### Photo d'une possession
+
+`PUT /collection/items/:id` remplace uniquement la photo personnelle avec un fichier
+`photo` en `multipart/form-data`. Formats JPEG et PNG uniquement, signature et
+type déclarés concordants, taille maximale 5 Mio. Réponse : `200 { "updated": true }`.
+La photo est enregistrée dans `collection.items."imageScanned"` (`BYTEA`), qui vaut `NULL` par défaut.
+
+`GET /collection/items/:id/photo` retourne les octets et leur type d'image, ou `404`
+si la possession ou la photo est absente. `DELETE /collection/items/:id/photo`
+supprime la photo : `200 { "deleted": true }`. Ces routes nécessitent une session
+et ne donnent accès qu'aux possessions de son utilisateur. Les réponses d'inventaire
+et de classeur ne contiennent pas les octets.
+
+Il n'existe pas de `PUT /collection/items/:id/photo` : l'envoi utilise le chemin
+sans `/photo`.
+
+Lors d'une fusion de finitions, la photo unique est conservée. Si les deux
+possessions ont une photo, la fusion est refusée (`409`) : il faut d'abord supprimer
+la photo que l'on ne souhaite pas garder.
 
 ## Classeurs
 
@@ -254,3 +331,88 @@ ci-dessus, puis envoyer les identifiants de **BinderEntry** et la révision du
 détail au PUT global. La route historique de déplacement unitaire reste
 disponible durant cette migration. Appliquer la migration Prisma avant de
 déployer cette version de Core.
+
+# Aperçu d’import CSV
+
+`POST /collection/imports/preview` attend une session Bearer et un formulaire
+`multipart/form-data` avec `file` et `format=pokeledger_csv_v1`. Le serveur accepte
+un CSV UTF-8 de 1 Mio au maximum et jusqu’à 10 000 lignes de données.
+
+Les colonnes d’identité acceptées sont `pokeledger_card_id` ou `cardex_id`.
+Sans identifiant, `set_name`, `number` (ou `collector_number`) et `name` (ou
+`product_name`) doivent identifier une seule carte officielle. Une carte privée
+est reconnue par son identifiant et uniquement pour son propriétaire.
+`finish` (ou `printing_variance`) et `quantity` sont obligatoires.
+
+La réponse 201 contient `id`, `revision`, `expiresAt`, `rows` et `summary`.
+Chaque ligne contient `line`, `card`, `finish`, `quantity`, `existingQuantity`,
+`resultingQuantity`, `status` et `reasonCode`. Les lignes reconnues pour la même
+carte et finition affichent la même quantité finale, calculée après regroupement.
+Le résumé contient `validRows`, `unrecognized`, `invalidRows` et `copiesToAdd`.
+L’aperçu expire après 15 minutes et ne modifie pas les possessions.
+
+Les erreurs de requête incluent `400 INVALID_IMPORT`, `413 IMPORT_TOO_LARGE`
+et `415 UNSUPPORTED_IMPORT_FORMAT`.
+
+## Confirmation d’import
+
+`POST /collection/imports/{importId}/confirm`, Bearer du propriétaire, corps
+JSON strict `{ "previewRevision": 1 }`. Réponse 200 :
+
+```json
+{"id":"UUID du lot","status":"completed","summary":{"copiesAdded":8,"cardsCreated":2,"cardsUpdated":1,"unrecognized":0}}
+```
+
+La quantité finale est `existant + somme importée` par carte/finition. Les autres
+possessions restent intactes. `cardsCreated`/`cardsUpdated` comptent les possessions
+carte/finition distinctes, pas les lignes CSV ; `unrecognized` compte toutes les
+lignes ignorées, invalides incluses. Aucun remplacement global n’est possible.
+
+La confirmation relit les possessions et la disponibilité des finitions dans une
+transaction sérialisable. Un stock différent de l’aperçu ou une révision différente
+donne `409 IMPORT_PREVIEW_STALE` : demander un nouvel aperçu. Un lot non confirmé
+expiré donne `410 IMPORT_PREVIEW_EXPIRED`. Lot inconnu ou d’autrui :
+`404 IMPORT_NOT_FOUND` ; session absente : 401 ; corps invalide :
+`400 VALIDATION_FAILED`. Les conflits de concurrence entraînent une reprise
+contrôlée ou un refus sans écriture partielle.
+
+Mutation de stock, résultat persistant et événement Import sont atomiques.
+Une confirmation répétée avec la même révision retourne exactement le résultat
+déjà enregistré, même après expiration, sans ajout ni événement supplémentaire.
+Un lot sans ligne applicable donne un résultat nul sans événement, car aucun
+stock ne change. Abandonner l’aperçu suffit pour annuler : aucune route d’annulation
+ni écriture de stock implicite. Les snapshots expirés ne sont pas appliqués.
+
+## Historique des imports
+
+`GET /history/events?type=import&order=desc&limit=20&cursor=...` retourne
+`{items:[{id,type:"import",occurredAt,summary}],nextCursor}`. Bearer obligatoire,
+compte courant uniquement ; `limit` 1–50 ; ordre `asc|desc`, date puis id.
+Un curseur illisible donne `400 INVALID_CURSOR`. Un événement contient le bilan, sans carte,
+finition ou delta. La même route sert aussi les acquisitions, retraits et corrections
+(`type=acquisition|removal|correction`, ou sans `type` pour tout le flux) : voir
+`routes.md`, section Historique.
+
+## Format commun avec l’export
+
+`GET /collection/export`, sans filtre ni pagination, renvoie tout l’inventaire du
+compte en `text/csv; charset=utf-8`, pièce jointe `pokeledger-inventory.csv`.
+UTF-8 sans BOM, virgules, CRLF, guillemets échappés ; inventaire vide = en-tête seul :
+
+```csv
+pokeledger_card_id,finish,quantity,set_name,number,name,variant,language,game
+```
+
+Ni classeurs, ni objectifs, ni secrets ou événements. `variant`, `language`, `game`
+sont vides à l’export car non portés par les possessions. Les cartes personnelles
+gardent leur identifiant privé, reconnu uniquement pour leur propriétaire.
+À l’import, les alias CollectHolo `product_name`, `collector_number`,
+`printing_variance`, `holofoil` et `reverseHolofoil` sont acceptés.
+Une langue explicite autre que `en`, un jeu autre que Pokémon, une variante externe,
+une carte gradée ou un produit scellé ne sont pas substitués à une carte officielle :
+`UNSUPPORTED_CARD_REPRESENTATION` ou autre motif de validation de ligne.
+Les métadonnées commerciales supplémentaires (prix, boutique, état) ne sont pas
+importées. Sans identifiant local, la correspondance descriptive est exacte sans
+casse, sur extension/numéro/nom ; zéro ou plusieurs correspondances sont signalées.
+
+Preuves, scénarios et limites de compatibilité : [validation de l’import](import-validation.md).

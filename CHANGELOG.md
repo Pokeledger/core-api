@@ -3,6 +3,10 @@
 Toutes les modifications notables de PokeLedger Core API sont consignées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le projet suit le [versionnement sémantique](https://semver.org/lang/fr/).
 
+Pour les routes actuellement disponibles, consulter [routes.md](routes.md).
+Les sections de version ci-dessous décrivent l'état historique de chaque version,
+pas nécessairement celui du code courant.
+
 ## [0.1.0] - 2026-11-12
 
 Première version de Core API : socle NestJS et Prisma, inventaire, classeurs, catalogue, synchronisation du catalogue, sessions et CI. Version préliminaire (0.x) : le contrat d'API peut encore changer.

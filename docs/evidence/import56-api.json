@@ -1,0 +1,143 @@
+{
+  "date": "2026-11-15T02:15:12.239Z",
+  "project": "pokeledger-import56",
+  "username": "qa56_1794708906783",
+  "results": [
+    {
+      "name": "Aperçu valide : fusion, finitions et doublons du CSV",
+      "status": "PASS"
+    },
+    {
+      "name": "Lignes inconnues et invalides avec motifs",
+      "status": "PASS"
+    },
+    {
+      "name": "Alias CollectHolo et correspondance descriptive",
+      "status": "PASS"
+    },
+    {
+      "name": "Dépassement de quantité finale refusé",
+      "status": "PASS"
+    },
+    {
+      "name": "Refus 04-malforme.csv : HTTP 400",
+      "status": "PASS"
+    },
+    {
+      "name": "Refus 06-colonnes.csv : HTTP 400",
+      "status": "PASS"
+    },
+    {
+      "name": "Refus 07-5001-lignes.csv : HTTP 413",
+      "status": "PASS"
+    },
+    {
+      "name": "Refus 08-plus-de-1Mio.csv : HTTP 413",
+      "status": "PASS"
+    },
+    {
+      "name": "Format non pris en charge : 415",
+      "status": "PASS"
+    },
+    {
+      "name": "Fichier absent : 400",
+      "status": "PASS"
+    },
+    {
+      "name": "Session absente : 401",
+      "status": "PASS"
+    },
+    {
+      "name": "Aucune possession modifiée par les aperçus et erreurs",
+      "status": "PASS"
+    },
+    {
+      "name": "Confirmation concurrente du même lot : même résultat, un événement",
+      "status": "PASS"
+    },
+    {
+      "name": "Stocks fusionnés et autres possessions inchangées",
+      "status": "PASS"
+    },
+    {
+      "name": "Rejeu séquentiel sans ajout ni événement",
+      "status": "PASS"
+    },
+    {
+      "name": "Révision périmée : 409",
+      "status": "PASS"
+    },
+    {
+      "name": "Confirmation sans session : 401",
+      "status": "PASS"
+    },
+    {
+      "name": "Isolation des comptes sur aperçu, confirmation et historique",
+      "status": "PASS"
+    },
+    {
+      "name": "Lot mixte : seules les lignes valides sont appliquées",
+      "status": "PASS"
+    },
+    {
+      "name": "Deux lots concurrents sur le même stock : un succès, un conflit",
+      "status": "PASS"
+    },
+    {
+      "name": "Aperçu expiré : 410, aucune mutation",
+      "status": "PASS"
+    },
+    {
+      "name": "Rejeu du lot terminé après expiration : même résultat",
+      "status": "PASS"
+    },
+    {
+      "name": "Rollback réel : conflit sur la dernière possession après une première écriture",
+      "status": "PASS"
+    },
+    {
+      "name": "Export puis aperçu : format partagé et valeurs exactes",
+      "status": "PASS"
+    },
+    {
+      "name": "Variantes et langues non représentables explicitement signalées",
+      "status": "PASS"
+    },
+    {
+      "name": "Bornes : 5000 lignes et exactement 1 Mio acceptés",
+      "status": "PASS"
+    },
+    {
+      "name": "UTF-8 invalide refusé sans écriture",
+      "status": "PASS"
+    },
+    {
+      "name": "CSV vide exporté : confirmation neutre sans événement",
+      "status": "PASS"
+    },
+    {
+      "name": "Carte privée : visible uniquement par son propriétaire",
+      "status": "PASS"
+    },
+    {
+      "name": "Identité descriptive ambiguë : aucun choix arbitraire",
+      "status": "PASS"
+    },
+    {
+      "name": "Historique : pagination, ordre et curseur lié au compte",
+      "status": "PASS"
+    },
+    {
+      "name": "Fichier officiel CollectHolo inchangé : aperçu sans attribution inventée",
+      "status": "PASS"
+    },
+    {
+      "name": "Échec de persistance de l’événement : stock et résultat annulés",
+      "status": "PASS"
+    }
+  ],
+  "limitations": [
+    "Compatibilité réelle avec un fichier exporté par une application externe non démontrée par ces données synthétiques.",
+    "Ce script ne prouve ni CI verte, ni revue de pair, ni rattachement des preuves à Jira."
+  ]
+}
