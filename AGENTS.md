@@ -84,8 +84,9 @@ Do not treat planned features as already implemented.
   (Prisma otherwise fails with P3005 because `catalog` holds another history). Do not push a schema
   or introspect a shared database. Auth owns `auth.*`.
 - Core must authenticate requests with the bearer token: SHA-256 hash it, then
-  `SELECT user_id, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
-  (no row => 401). `user_id` is the business user ID. Never add a cross-service SQL foreign key to
+  `SELECT user_id, username, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
+  (no row => 401). `user_id` is the business user ID; `username` is the account's pseudo, copied into the session
+  by Auth (immutable), so Core never needs `auth.users` (no email either). Never add a cross-service SQL foreign key to
   `auth.users`. Contract: infra docs 03 §6. No `JWT_SECRET` anymore. The guard lives in `src/auth-guard/`: in production `PgSessionLookup` reads `auth.sessions`
   (read-only); otherwise `MockSessionLookup` is used (tokens `mock-token-user-a` / `mock-token-user-b`,
   refused in production). The choice is made in `auth-guard.module.ts`. Never take a user id from the URL or body. The `SELECT` grant on `auth.sessions` comes
