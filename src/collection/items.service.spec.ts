@@ -57,6 +57,7 @@ function row(over: Record<string, unknown> = {}) {
     finish: 'holo',
     quantity: 3,
     scanned: false,
+    cover: false,
     card: CARD,
     ...over,
   };
@@ -563,6 +564,7 @@ describe('ItemsService.list', () => {
       quantity: 3,
       duplicates: 2,
       scanned: false,
+      cover: false,
     });
   });
 
@@ -1346,5 +1348,43 @@ describe('ItemsService.addLocal (RM-CAT-12)', () => {
     expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
       isolationLevel: 'Serializable',
     });
+  });
+});
+
+describe('ItemsService.setCover', () => {
+  it('updates only the selected card of the session account', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue({ cardId: CARD.id });
+    prisma.item.update.mockResolvedValue(row({ cover: true }));
+
+    await expect(service.setCover(USER_A, 1)).resolves.toMatchObject({
+      id: '1',
+      cover: true,
+    });
+    expect(prisma.item.findFirst).toHaveBeenCalledWith({
+      where: { id: 1, userId: USER_A },
+      select: { cardId: true },
+    });
+    expect(prisma.item.updateMany).toHaveBeenCalledWith({
+      where: { userId: USER_A, cardId: CARD.id, id: { not: 1 }, cover: true },
+      data: { cover: false },
+    });
+    expect(prisma.item.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 1, userId: USER_A },
+        data: { cover: true },
+      }),
+    );
+  });
+
+  it('refuses a missing or foreign possession without updating any rows', async () => {
+    const { prisma, service } = setup();
+    prisma.item.findFirst.mockResolvedValue(null);
+
+    await expect(service.setCover(USER_A, 1)).rejects.toMatchObject({
+      response: { code: 'ITEM_NOT_FOUND' },
+    });
+    expect(prisma.item.updateMany).not.toHaveBeenCalled();
+    expect(prisma.item.update).not.toHaveBeenCalled();
   });
 });

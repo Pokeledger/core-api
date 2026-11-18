@@ -62,6 +62,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       upsert: jest.fn(),
       findMany: jest.fn(),
       findFirst: jest.fn(),
+      update: jest.fn(),
       updateMany: jest.fn(),
       findUnique: jest.fn(),
       count: jest.fn(),
@@ -125,6 +126,41 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     prisma.item.findMany.mockResolvedValue([]);
     prisma.item.count.mockResolvedValue(0);
     prisma.movementEvent.create.mockResolvedValue({ id: 1 });
+  });
+
+  describe('possession cover', () => {
+    it('returns the selected possession without requiring a request body', async () => {
+      prisma.item.findFirst.mockResolvedValue({ cardId: CARD.id });
+      prisma.item.update.mockResolvedValue({
+        id: 1,
+        card: CARD,
+        finish: 'holo',
+        quantity: 2,
+        scanned: false,
+        cover: true,
+      });
+      const result = await request(app.getHttpServer())
+        .put('/collection/items/1/cover')
+        .set(asA)
+        .expect(200);
+      expect(result.body).toMatchObject({
+        id: '1',
+        finish: 'holo',
+        cover: true,
+      });
+    });
+
+    it('refuses an unauthenticated request and hides foreign possessions', async () => {
+      prisma.item.findFirst.mockResolvedValue(null);
+      const http = request(app.getHttpServer());
+      await http.put('/collection/items/1/cover').expect(401);
+      const result = await http
+        .put('/collection/items/1/cover')
+        .set(asB)
+        .expect(404);
+      expect(result.body).toMatchObject({ code: 'ITEM_NOT_FOUND' });
+      expect(prisma.item.updateMany).not.toHaveBeenCalled();
+    });
   });
 
   describe('session protection', () => {

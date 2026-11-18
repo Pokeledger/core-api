@@ -130,6 +130,7 @@ model Item {
   quantity     Int
   scanned      Boolean @default(false)
   imageScanned Bytes?
+  cover        Boolean @default(false)
 
   card        Card         @relation(fields: [cardId], references: [id])
   binderCards BinderCard[]

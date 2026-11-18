@@ -49,6 +49,7 @@ export function toView(row: ItemRow) {
     quantity: row.quantity,
     duplicates: Math.max(row.quantity - 1, 0),
     scanned: row.scanned,
+    cover: row.cover,
   };
 }
 
@@ -312,6 +313,40 @@ export class ItemsService {
     return toView(row);
   }
 
+  async setCover(userId: string, id: number) {
+    const row = await withSerializableRetry(
+      () =>
+        this.prisma.$transaction(
+          async (tx) => {
+            const item = await tx.item.findFirst({
+              where: { id, userId },
+              select: { cardId: true },
+            });
+            if (!item) throw itemNotFound();
+
+            await tx.item.updateMany({
+              where: {
+                userId,
+                cardId: item.cardId,
+                id: { not: id },
+                cover: true,
+              },
+              data: { cover: false },
+            });
+            return tx.item.update({
+              where: { id, userId },
+              data: { cover: true },
+              include: WITH_CARD,
+              omit: WITHOUT_IMAGE,
+            });
+          },
+          { isolationLevel: 'Serializable' },
+        ),
+      { retryUniqueConflict: true },
+    );
+    return toView(row);
+  }
+
   async updatePhoto(userId: string, id: number, image: Uint8Array) {
     const result = await this.prisma.item.updateMany({
       where: { id, userId },
@@ -424,6 +459,7 @@ export class ItemsService {
       quantity,
       scanned || target.scanned,
       item.imageScanned,
+      item.cover,
     );
   }
 
@@ -436,6 +472,7 @@ export class ItemsService {
     quantity: number,
     scanned: boolean,
     imageScanned: Uint8Array<ArrayBuffer> | null,
+    sourceWasCover: boolean,
   ): Promise<ItemRow> {
     const sourceLinks = await tx.binderCard.findMany({
       where: { itemId: sourceId },
@@ -462,6 +499,7 @@ export class ItemsService {
         quantity: { increment: quantity },
         scanned,
         ...(imageScanned ? { imageScanned } : {}),
+        ...(sourceWasCover ? { cover: true } : {}),
       },
       include: WITH_CARD,
       omit: WITHOUT_IMAGE,
