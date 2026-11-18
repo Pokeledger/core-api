@@ -7,11 +7,20 @@ import { escapeLike } from '../cards/card-criteria';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
+import { BINDER_ENTRIES, binderDetail, type BinderSort } from './binder-view';
+import { invalidOrder } from './binder-input.pipes';
 import type {
   BinderFilters,
+  BinderOrderInput,
   CreateBinderInput,
   UpdateBinderInput,
 } from './binder-input.pipes';
+
+const binderNotFound = () =>
+  new NotFoundException({
+    code: 'BINDER_NOT_FOUND',
+    message: 'Binder not found',
+  });
 
 // Un classeur regroupe des possessions sans jamais toucher a leur quantite
 // (RM-BND-03/08/10). Chaque methode recoit l'utilisateur de la session et
@@ -35,11 +44,144 @@ export class BindersService {
     });
   }
 
+  async listSummaries(userId: string, filters: BinderFilters) {
+    const { cardId, name } = filters;
+    const matching =
+      cardId === undefined ? undefined : { item: { cardId, userId } };
+    const binders = await this.prisma.binder.findMany({
+      where: {
+        userId,
+        ...(name === undefined
+          ? {}
+          : { name: { contains: escapeLike(name), mode: 'insensitive' } }),
+        ...(matching === undefined ? {} : { cards: { some: matching } }),
+      },
+      select: {
+        id: true,
+        name: true,
+        color: true,
+        revision: true,
+        _count: { select: { cards: true } },
+        ...(matching === undefined
+          ? {}
+          : {
+              cards: {
+                where: matching,
+                select: { itemId: true },
+                orderBy: { itemId: 'asc' },
+              },
+            }),
+      },
+    });
+    const alphabetical = new Intl.Collator('en', { sensitivity: 'base' });
+    binders.sort((a, b) => alphabetical.compare(a.name, b.name) || a.id - b.id);
+    return {
+      items: binders.map(({ id, name, color, revision, _count, cards }) => ({
+        id: String(id),
+        name,
+        revision,
+        color,
+        cardCount: _count.cards,
+        possessionIds:
+          matching === undefined
+            ? []
+            : cards.map(({ itemId }) => String(itemId)),
+      })),
+    };
+  }
+
+  readDetail(userId: string, binderId: number, sort: BinderSort) {
+    return this.prisma.$transaction(
+      (tx) => this.detail(tx, userId, binderId, sort),
+      { isolationLevel: 'RepeatableRead' },
+    );
+  }
+
+  saveOrder(userId: string, binderId: number, input: BinderOrderInput) {
+    return withSerializableRetry(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          // L'UPDATE conditionnel verrouille le classeur avant la validation de ses liens.
+          const locked = await tx.binder.updateMany({
+            where: { id: binderId, userId, revision: input.expectedRevision },
+            data: { revision: { increment: 0 } },
+          });
+          if (!locked.count) {
+            await this.assertOwnsBinder(tx, userId, binderId);
+            throw new ConflictException({
+              statusCode: 409,
+              code: 'REVISION_CONFLICT',
+              message: 'Binder revision changed',
+            });
+          }
+
+          const entries = await tx.binderCard.findMany({
+            where: { binderId },
+            select: { id: true },
+          });
+          const ids = new Set(input.entryIds);
+          if (
+            ids.size !== input.entryIds.length ||
+            ids.size !== entries.length ||
+            entries.some(({ id }) => !ids.has(id))
+          )
+            throw invalidOrder();
+
+          if (input.entryIds.length === 0) {
+            await tx.binder.update({
+              where: { id: binderId },
+              data: { revision: { increment: 1 } },
+            });
+          } else {
+            // Un seul UPDATE de toutes les positions. Le trigger incrémente la révision une fois.
+            const count = await tx.$executeRaw`
+            UPDATE collection.binder_cards AS entry
+            SET position = (ordered.ordinal - 1)::integer
+            FROM jsonb_array_elements_text(${JSON.stringify(input.entryIds)}::jsonb)
+                 WITH ORDINALITY AS ordered(id, ordinal)
+            WHERE entry."binderId" = ${binderId} AND entry.id = ordered.id::integer
+          `;
+            if (count !== entries.length) throw invalidOrder();
+          }
+          return this.detail(tx, userId, binderId, 'custom');
+        },
+        { isolationLevel: 'Serializable' },
+      ),
+    );
+  }
+
+  private async detail(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    binderId: number,
+    sort: BinderSort,
+  ) {
+    const binder = await tx.binder.findFirst({
+      where: { id: binderId, userId },
+      include: { cards: BINDER_ENTRIES },
+    });
+    if (!binder) throw binderNotFound();
+    const catalog =
+      sort === 'lineage' && binder.cards.length > 0
+        ? await tx.card.findMany({
+            where: {
+              ownerId: null,
+              status: 'active',
+              supertype: { in: ['Pokemon', 'Pokémon'], mode: 'insensitive' },
+              evolvesFrom: { not: null },
+            },
+            distinct: ['name', 'evolvesFrom'],
+            select: { name: true, evolvesFrom: true },
+          })
+        : [];
+    return binderDetail(binder, sort, catalog);
+  }
+
   async findById(userId: string, binderId: number) {
     const binder = await this.prisma.binder.findFirst({
       where: { id: binderId, userId },
     });
-    if (!binder) throw new NotFoundException('Binder not found');
+    if (!binder) throw binderNotFound();
     return binder;
   }
 
@@ -57,11 +199,11 @@ export class BindersService {
         where: { id: binderId, userId },
         data: input,
       });
-      if (result.count === 0) throw new NotFoundException('Binder not found');
+      if (result.count === 0) throw binderNotFound();
       const binder = await tx.binder.findFirst({
         where: { id: binderId, userId },
       });
-      if (!binder) throw new NotFoundException('Binder not found');
+      if (!binder) throw binderNotFound();
       return binder;
     });
   }
@@ -71,7 +213,7 @@ export class BindersService {
     const result = await this.prisma.binder.deleteMany({
       where: { id: binderId, userId },
     });
-    if (result.count === 0) throw new NotFoundException('Binder not found');
+    if (result.count === 0) throw binderNotFound();
     return { deleted: true };
   }
 
@@ -167,6 +309,6 @@ export class BindersService {
       where: { id: binderId, userId },
       select: { id: true },
     });
-    if (!binder) throw new NotFoundException('Binder not found');
+    if (!binder) throw binderNotFound();
   }
 }
