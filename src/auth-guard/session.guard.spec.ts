@@ -53,7 +53,11 @@ async function statusOf(promise: Promise<unknown>): Promise<number> {
 }
 
 describe('SessionGuard', () => {
-  const session: AuthenticatedSession = { userId: 'user-1', role: 'user' };
+  const session: AuthenticatedSession = {
+    userId: 'user-1',
+    username: 'Trainer',
+    role: 'user',
+  };
 
   it('puts the session on the request when the token is valid', async () => {
     const request: { session?: AuthenticatedSession } = {};
@@ -103,7 +107,11 @@ describe('SessionGuard', () => {
   });
 
   it('lets an admin through an admin-only route', async () => {
-    const admin: AuthenticatedSession = { userId: 'admin-1', role: 'admin' };
+    const admin: AuthenticatedSession = {
+      userId: 'admin-1',
+      username: 'Admin',
+      role: 'admin',
+    };
     const context = contextFor({ authorization: `Bearer ${TOKEN}` });
 
     await expect(

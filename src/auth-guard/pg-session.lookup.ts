@@ -3,8 +3,8 @@ import { SessionLookup } from './session-lookup';
 
 export interface SessionRow {
   user_id: string;
+  username: string;
   role: string;
-  expires_at: Date;
 }
 
 // Ce que Core demande à la base : une seule méthode, remplaçable dans les tests.
@@ -27,7 +27,7 @@ export class PgSessionLookup extends SessionLookup {
 
   async find(tokenHash: string): Promise<AuthenticatedSession | null> {
     const rows = await this.db.$queryRaw<SessionRow[]>`
-      SELECT user_id, role, expires_at
+      SELECT user_id, username, role
       FROM auth.sessions
       WHERE token_hash = ${tokenHash} AND expires_at > now()`;
 
@@ -35,6 +35,10 @@ export class PgSessionLookup extends SessionLookup {
     if (!row) return null;
     if (!KNOWN_ROLES.has(row.role)) return null;
 
-    return { userId: row.user_id, role: row.role as Role };
+    return {
+      userId: row.user_id,
+      username: row.username,
+      role: row.role as Role,
+    };
   }
 }

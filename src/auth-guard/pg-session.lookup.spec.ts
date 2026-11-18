@@ -5,8 +5,8 @@ const HASH = 'a'.repeat(64);
 
 const row = (overrides: Partial<SessionRow> = {}): SessionRow => ({
   user_id: USER_ID,
+  username: 'TrainerA',
   role: 'user',
-  expires_at: new Date('2026-11-09T12:00:00.000Z'),
   ...overrides,
 });
 
@@ -22,6 +22,7 @@ describe('PgSessionLookup', () => {
 
     await expect(lookup.find(HASH)).resolves.toEqual({
       userId: USER_ID,
+      username: 'TrainerA',
       role: 'user',
     });
   });
@@ -31,6 +32,7 @@ describe('PgSessionLookup', () => {
 
     await expect(lookup.find(HASH)).resolves.toEqual({
       userId: USER_ID,
+      username: 'TrainerA',
       role: 'admin',
     });
   });
