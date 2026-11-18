@@ -28,22 +28,26 @@ export class PgSessionLookup extends SessionLookup implements OnModuleInit {
     super();
   }
 
-  // Au démarrage, dit clairement si la migration d'Auth qui ajoute `username`
-  // n'est pas passée : sans elle, toutes les routes protégées répondent 500.
-  // Le service démarre quand même (la migration peut arriver juste après).
+  // Au démarrage, refuse de démarrer si la migration d'Auth qui ajoute
+  // `username` n'est pas passée : sans elle, toutes les routes protégées
+  // répondraient 500. Mieux vaut un arrêt visible tout de suite.
   async onModuleInit() {
+    let columns: unknown[];
     try {
-      const columns = await this.db.$queryRaw<unknown[]>`
+      columns = await this.db.$queryRaw<unknown[]>`
         SELECT 1 FROM information_schema.columns
         WHERE table_schema = 'auth' AND table_name = 'sessions'
           AND column_name = 'username'`;
-      if (columns.length === 0) {
-        this.logger.error(
-          'auth.sessions.username est absente : appliquer la migration Auth 20261118110000_session_username avant Core.',
-        );
-      }
     } catch (error) {
+      // Base injoignable : ce n'est pas la question posée ici, le reste de
+      // Core signalera le problème.
       this.logger.error('Impossible de vérifier auth.sessions.username', error);
+      return;
+    }
+    if (columns.length === 0) {
+      throw new Error(
+        'auth.sessions.username est absente : appliquer la migration Auth 20261118110000_session_username avant de démarrer Core.',
+      );
     }
   }
 

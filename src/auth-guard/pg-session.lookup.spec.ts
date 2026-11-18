@@ -75,29 +75,30 @@ describe('PgSessionLookup', () => {
   });
 
   describe('startup check', () => {
-    it('logs an error when auth.sessions has no username column', async () => {
+    it('refuses to start when auth.sessions has no username column', async () => {
       const { lookup } = lookupReturning([]);
-      const error = jest
-        .spyOn(Logger.prototype, 'error')
-        .mockImplementation(() => undefined);
 
-      await lookup.onModuleInit();
-
-      expect(error).toHaveBeenCalledWith(
-        expect.stringContaining('20261118110000_session_username'),
+      await expect(lookup.onModuleInit()).rejects.toThrow(
+        '20261118110000_session_username',
       );
-      error.mockRestore();
     });
 
-    it('stays quiet when the column exists', async () => {
+    it('starts when the column exists', async () => {
       const { lookup } = lookupReturning([{ found: 1 } as never]);
+
+      await expect(lookup.onModuleInit()).resolves.toBeUndefined();
+    });
+
+    it('does not throw when the database cannot be queried', async () => {
       const error = jest
         .spyOn(Logger.prototype, 'error')
         .mockImplementation(() => undefined);
+      const lookup = new PgSessionLookup({
+        $queryRaw: jest.fn().mockRejectedValue(new Error('down')),
+      });
 
-      await lookup.onModuleInit();
-
-      expect(error).not.toHaveBeenCalled();
+      await expect(lookup.onModuleInit()).resolves.toBeUndefined();
+      expect(error).toHaveBeenCalled();
       error.mockRestore();
     });
   });
