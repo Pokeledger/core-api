@@ -10,6 +10,7 @@ import { CatalogSyncScheduler } from './catalog/catalog-sync-scheduler.service';
 import { BindersModule } from './binders/binders.module';
 import { TradeOffersModule } from './trade-offers/trade-offers.module';
 import { StatisticsModule } from './statistics/statistics.module';
+import { ValuationModule } from './valuation/valuation.module';
 import { CollectionModule } from './collection/collection.module';
 import { GoalsModule } from './goals/goals.module';
 import { HistoryModule } from './history/history.module';
@@ -26,6 +27,7 @@ import { ProfilesModule } from './profiles/profiles.module';
     BindersModule,
     TradeOffersModule,
     StatisticsModule,
+    ValuationModule,
     CollectionModule,
     GoalsModule,
     HistoryModule,
