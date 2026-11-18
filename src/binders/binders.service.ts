@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { escapeLike } from '../cards/card-criteria';
-import type { Prisma } from '../generated/prisma/client';
+import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
 import { BINDER_ENTRIES, binderDetail, type BinderSort } from './binder-view';
@@ -21,6 +21,17 @@ const binderNotFound = () =>
     code: 'BINDER_NOT_FOUND',
     message: 'Binder not found',
   });
+
+// Une seule entree par carte et par classeur, toutes finitions (RM-BND-04, 160).
+const cardAlreadyInBinder = () =>
+  new ConflictException({
+    code: 'CARD_ALREADY_IN_BINDER',
+    message: 'Card already in binder',
+  });
+
+const isUniqueViolation = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError &&
+  error.code === 'P2002';
 
 // Un classeur regroupe des possessions sans jamais toucher a leur quantite
 // (RM-BND-03/08/10). Chaque methode recoit l'utilisateur de la session et
@@ -59,6 +70,7 @@ export class BindersService {
       select: {
         id: true,
         name: true,
+        color: true,
         revision: true,
         _count: { select: { cards: true } },
         ...(matching === undefined
@@ -75,11 +87,11 @@ export class BindersService {
     const alphabetical = new Intl.Collator('en', { sensitivity: 'base' });
     binders.sort((a, b) => alphabetical.compare(a.name, b.name) || a.id - b.id);
     return {
-      items: binders.map(({ id, name, revision, _count, cards }) => ({
+      items: binders.map(({ id, name, color, revision, _count, cards }) => ({
         id: String(id),
         name,
         revision,
-        color: null,
+        color,
         cardCount: _count.cards,
         possessionIds:
           matching === undefined
@@ -186,7 +198,7 @@ export class BindersService {
 
   create(userId: string, input: CreateBinderInput) {
     return this.prisma.binder.create({
-      data: { userId, name: input.name, complete: input.complete },
+      data: { userId, ...input },
     });
   }
 
@@ -220,13 +232,28 @@ export class BindersService {
     await this.assertOwnsBinder(this.prisma, userId, binderId);
     return this.prisma.binderCard.findMany({
       where: { binderId },
-      include: { item: { include: { card: true }, omit: { imageScanned: true } } },
+      include: {
+        item: { include: { card: true }, omit: { imageScanned: true } },
+      },
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
     });
   }
 
   // RM-BND-03/04 : lien vers une possession du MEME utilisateur, sans doublon.
-  linkItem(userId: string, binderId: number, itemId: number) {
+  async linkItem(userId: string, binderId: number, itemId: number) {
+    try {
+      return await this.linkItemOnce(userId, binderId, itemId);
+    } catch (error) {
+      // Deux demandes simultanees pour deux finitions de la meme carte : la perdante est
+      // rejouee (voir `withSerializableRetry`) et trouve alors l'entree de la gagnante (409).
+      // Si les reprises s'epuisent sous une contention extreme, le doublon que la base
+      // refuse (P2002 sur binderId + cardId) est le meme refus : 409, jamais un 500.
+      if (isUniqueViolation(error)) throw cardAlreadyInBinder();
+      throw error;
+    }
+  }
+
+  private linkItemOnce(userId: string, binderId: number, itemId: number) {
     return withSerializableRetry(
       () =>
         this.prisma.$transaction(
@@ -234,14 +261,17 @@ export class BindersService {
             await this.assertOwnsBinder(tx, userId, binderId);
             const item = await tx.item.findFirst({
               where: { id: itemId, userId },
-              select: { id: true },
+              select: { cardId: true },
             });
             if (!item) throw new NotFoundException('Item not found');
 
             const existing = await tx.binderCard.findFirst({
-              where: { binderId, itemId },
+              where: { binderId, cardId: item.cardId },
             });
-            if (existing) return existing;
+            if (existing) {
+              if (existing.itemId === itemId) return existing;
+              throw cardAlreadyInBinder();
+            }
 
             const last = await tx.binderCard.aggregate({
               where: { binderId },
@@ -249,7 +279,7 @@ export class BindersService {
             });
             const position = (last._max.position ?? -1) + 1;
             return tx.binderCard.create({
-              data: { binderId, itemId, position },
+              data: { binderId, itemId, cardId: item.cardId, position },
             });
           },
           { isolationLevel: 'Serializable' },

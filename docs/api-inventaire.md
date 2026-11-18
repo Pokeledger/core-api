@@ -286,12 +286,25 @@ Un classeur est un regroupement de possessions. Il ne change jamais les quantit�
 | `PUT /binders/:binderId/items/:itemId` | `{ "position": 0 }` | le lien |
 | `DELETE /binders/:binderId/items/:itemId` | | `{ "deleted": true }` ; la quantité ne bouge pas |
 
-Lier deux fois la même possession ne crée pas de doublon. La possession doit appartenir au même compte
+Lier deux fois la même possession ne crée pas de doublon. Lier une autre finition de la même carte
+au même classeur renvoie `409 CARD_ALREADY_IN_BINDER`. La carte peut figurer dans plusieurs classeurs.
+La possession doit appartenir au même compte
 que le classeur (`404` sinon). Un corps qui contient une `quantity` est refusé (`400`).
 
 ```json
-{ "id": 3, "binderId": 7, "itemId": 12, "position": 0 }
+{ "id": 3, "binderId": 7, "itemId": 12, "cardId": "swsh3-136", "position": 0 }
 ```
+
+`POST /binders` et `PUT /binders/:binderId` acceptent `color` au format
+`#RRGGBB` ou `null` pour la couleur par défaut. Core normalise les lettres
+en majuscules. Omettre `color` conserve la couleur lors d'une modification.
+La couleur est renvoyée dans les lectures de classeurs.
+
+À la migration, l'entrée ayant la première position (puis le plus petit ID
+en cas d'égalité) conserve son ID et sa position. Si l'une des finitions
+liées est marquée comme couverture, elle devient la possession représentative.
+Sinon, la première finition est conservée. Les possessions et leurs quantités
+restent dans l'inventaire. Seuls les liens en double dans le classeur sont retirés.
 
 ### Lectures enrichies et sauvegarde de l'ordre (P2A26E1-159)
 

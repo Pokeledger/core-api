@@ -146,7 +146,7 @@ export function binderDetail(
   return {
     id: String(binder.id),
     name: binder.name,
-    color: null,
+    color: binder.color,
     revision: binder.revision,
     sort,
     entries: sorted.map(({ id, position, item }) => ({

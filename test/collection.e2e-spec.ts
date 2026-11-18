@@ -606,7 +606,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
 
   describe('binder projections and atomic order endpoint', () => {
     const version = { 'X-PokeLedger-Binders-Version': '2' };
-    const binder = { id: 9, name: 'My binder', revision: 7 };
+    const binder = { id: 9, name: 'My binder', color: '#123ABC', revision: 7 };
     const entry = {
       id: 12,
       position: 0,
@@ -637,7 +637,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
             {
               id: '9',
               name: binder.name,
-              color: null,
+              color: binder.color,
               revision: 7,
               cardCount: 2,
               possessionIds: ['34'],
@@ -664,6 +664,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         .expect(200);
 
       expect(sorted.body).toMatchObject({
+        color: binder.color,
         sort: 'number',
         entries: [
           { id: '13', position: 2 },
@@ -745,6 +746,50 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
   });
 
   describe('binders never carry a quantity (RM-BND-10)', () => {
+    it('validates and normalizes binder colors on create and update', async () => {
+      const http = request(app.getHttpServer());
+      prisma.binder.create.mockResolvedValue({ id: 1, color: '#123ABC' });
+      await http
+        .post('/binders')
+        .set(asA)
+        .send({ name: 'Cards', color: '#123abc' })
+        .expect(201);
+      expect(prisma.binder.create).toHaveBeenCalledWith({
+        data: {
+          userId: MOCK_USER_A_ID,
+          name: 'Cards',
+          complete: false,
+          color: '#123ABC',
+        },
+      });
+      await http
+        .post('/binders')
+        .set(asA)
+        .send({ name: 'Cards', color: '#abc' })
+        .expect(400);
+      await http.put('/binders/1').set(asA).send({ color: 'red' }).expect(400);
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+      prisma.binder.findFirst.mockResolvedValue({ id: 1, color: null });
+      await http.put('/binders/1').set(asA).send({ color: null }).expect(200);
+      expect(prisma.binder.updateMany).toHaveBeenCalledWith({
+        where: { id: 1, userId: MOCK_USER_A_ID },
+        data: { color: null },
+      });
+    });
+
+    it('returns a conflict for another finish of a card already in the binder', async () => {
+      prisma.binder.findFirst.mockResolvedValue({ id: 1 });
+      prisma.item.findFirst.mockResolvedValue({ cardId: CARD.id });
+      prisma.binderCard.findFirst.mockResolvedValue({ itemId: 4 });
+      const response = await request(app.getHttpServer())
+        .post('/binders/1/items')
+        .set(asA)
+        .send({ itemId: 9 })
+        .expect(409);
+      expect(response.body.code).toBe('CARD_ALREADY_IN_BINDER');
+      expect(prisma.binderCard.create).not.toHaveBeenCalled();
+    });
+
     it('refuses a quantity in the link body', async () => {
       await request(app.getHttpServer())
         .post('/binders/1/items')
@@ -755,7 +800,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
 
     it('links an item of the same user and leaves the quantity alone', async () => {
       prisma.binder.findFirst.mockResolvedValue({ id: 1 });
-      prisma.item.findFirst.mockResolvedValue({ id: 4 });
+      prisma.item.findFirst.mockResolvedValue({ cardId: CARD.id });
       prisma.binderCard.findFirst.mockResolvedValue(null);
       prisma.binderCard.aggregate.mockResolvedValue({
         _max: { position: null },
@@ -775,7 +820,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
 
       expect(prisma.item.upsert).not.toHaveBeenCalled();
       expect(prisma.binderCard.create).toHaveBeenCalledWith({
-        data: { binderId: 1, itemId: 4, position: 0 },
+        data: { binderId: 1, itemId: 4, cardId: CARD.id, position: 0 },
       });
     });
   });
