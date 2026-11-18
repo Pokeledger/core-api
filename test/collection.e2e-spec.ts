@@ -72,6 +72,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       create: jest.fn(),
     },
     $transaction: jest.fn(),
+    $executeRaw: jest.fn(),
   };
 
   // L'application est creee une seule fois (rapide) ; les doublures Prisma sont
@@ -98,6 +99,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     ]) {
       for (const method of Object.values(model)) method.mockReset();
     }
+    prisma.$executeRaw.mockReset();
     prisma.$transaction.mockReset();
     prisma.$transaction.mockImplementation((arg: unknown) =>
       typeof arg === 'function'
@@ -399,6 +401,146 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         pageSize: 10,
         total: 0,
       });
+    });
+  });
+
+  describe('binder projections and atomic order endpoint', () => {
+    const version = { 'X-PokeLedger-Binders-Version': '2' };
+    const binder = { id: 9, name: 'My binder', revision: 7 };
+    const entry = {
+      id: 12,
+      position: 0,
+      item: { id: 34, finish: 'holo', quantity: 3, card: CARD },
+    };
+    const otherEntry = {
+      id: 13,
+      position: 1,
+      item: { ...entry.item, id: 35, card: { ...CARD, collectionNumber: '2' } },
+    };
+
+    it('keeps the legacy array and returns summaries by opt-in with the card filter', async () => {
+      prisma.binder.findMany
+        .mockResolvedValueOnce([binder])
+        .mockResolvedValueOnce([
+          { ...binder, _count: { cards: 2 }, cards: [{ itemId: 34 }] },
+        ]);
+      const http = request(app.getHttpServer());
+
+      await http.get('/binders').set(asA).expect(200, [binder]);
+      await http
+        .get('/binders')
+        .query({ cardId: CARD.id })
+        .set(asA)
+        .set(version)
+        .expect(200, {
+          items: [
+            {
+              id: '9',
+              name: binder.name,
+              color: null,
+              revision: 7,
+              cardCount: 2,
+              possessionIds: ['34'],
+            },
+          ],
+        });
+    });
+
+    it('changes the read order without changing positions or writing', async () => {
+      prisma.binder.findFirst.mockResolvedValue({
+        ...binder,
+        cards: [entry, otherEntry],
+      });
+      const http = request(app.getHttpServer());
+      const sorted = await http
+        .get('/binders/9?sort=number')
+        .set(asA)
+        .set(version)
+        .expect(200);
+      const custom = await http
+        .get('/binders/9')
+        .set(asA)
+        .set(version)
+        .expect(200);
+
+      expect(sorted.body).toMatchObject({
+        sort: 'number',
+        entries: [
+          { id: '13', position: 2 },
+          { id: '12', position: 1, possession: { id: '34', duplicates: 2 } },
+        ],
+      });
+      expect(custom.body).toMatchObject({
+        sort: 'custom',
+        entries: [{ id: '12' }, { id: '13' }],
+      });
+      expect(prisma.binder.updateMany).not.toHaveBeenCalled();
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it('replaces all positions with one statement and returns the saved detail', async () => {
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+      prisma.binderCard.findMany.mockResolvedValue([entry, otherEntry]);
+      prisma.$executeRaw.mockResolvedValue(2);
+      prisma.binder.findFirst.mockResolvedValue({
+        ...binder,
+        revision: 8,
+        cards: [
+          { ...entry, position: 1 },
+          { ...otherEntry, position: 0 },
+        ],
+      });
+      const response = await request(app.getHttpServer())
+        .put('/binders/9/order')
+        .set(asA)
+        .send({ entryIds: ['13', '12'], expectedRevision: 7 })
+        .expect(200);
+      expect(response.body).toMatchObject({
+        revision: 8,
+        entries: [
+          { id: '13', position: 1 },
+          { id: '12', position: 2 },
+        ],
+      });
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { entryIds: ['12', '12'], expectedRevision: 7 },
+      { entryIds: ['12'], expectedRevision: 7 },
+      { entryIds: ['12', '99'], expectedRevision: 7 },
+    ])(
+      'refuses an invalid order before updating positions (%j)',
+      async (body) => {
+        prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+        prisma.binderCard.findMany.mockResolvedValue([entry, otherEntry]);
+        const response = await request(app.getHttpServer())
+          .put('/binders/9/order')
+          .set(asA)
+          .send(body)
+          .expect(400);
+        expect(response.body).toMatchObject({ code: 'INVALID_ORDER' });
+        expect(prisma.$executeRaw).not.toHaveBeenCalled();
+      },
+    );
+
+    it('distinguishes a stale revision from a binder hidden from the session', async () => {
+      prisma.binder.updateMany.mockResolvedValue({ count: 0 });
+      prisma.binder.findFirst
+        .mockResolvedValueOnce({ id: 9 })
+        .mockResolvedValueOnce(null);
+      const http = request(app.getHttpServer());
+      const body = { entryIds: ['12', '13'], expectedRevision: 6 };
+      const stale = await http
+        .put('/binders/9/order')
+        .set(asA)
+        .send(body)
+        .expect(409);
+      expect(stale.body).toMatchObject({ code: 'REVISION_CONFLICT' });
+      await http.put('/binders/9/order').set(asB).send(body).expect(404);
+      await http.put('/binders/9/order').send(body).expect(401);
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
     });
   });
 

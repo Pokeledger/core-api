@@ -143,6 +143,7 @@ model Binder {
   id       Int          @id @default(autoincrement())
   userId   String       @db.Uuid
   name     String
+  revision Int          @default(0)
   complete Boolean
   cards    BinderCard[]
 
