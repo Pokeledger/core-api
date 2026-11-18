@@ -28,3 +28,6 @@ export const quantityOverflow = () =>
     code: 'QUANTITY_OVERFLOW',
     message: `The total quantity would exceed ${MAX_INT4}`,
   });
+
+export const goalNotFound = () =>
+  new NotFoundException({ code: 'GOAL_NOT_FOUND', message: 'Goal not found' });

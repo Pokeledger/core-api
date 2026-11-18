@@ -77,7 +77,8 @@ Forme lue par l'application Android (`PossessionDto`) :
   "finish": "holo",
   "quantity": 5,
   "duplicates": 4,
-  "scanned": false
+  "scanned": false,
+  "cover": false
 }
 ```
 
@@ -90,8 +91,7 @@ Forme lue par l'application Android (`PossessionDto`) :
   lit pas (`providerId`, `ownerId`, `imageLarge`, `isSecret`, `status`…) ne sont pas envoyées.
 - `availableFinishes` : les finitions dont le fournisseur n'a pas dit `false`. Quand il ne dit rien
   (`null`), les trois sont proposées (RM-INV-03).
-- `photoUrl` et `cover` ne sont pas inclus dans cette réponse ; la photo personnelle
-  est accessible par les routes de photo ci-dessous, mais la couverture n'est pas encore dans Core.
+- `cover` indique la finition sélectionnée. La photo personnelle est accessible par les routes de photo ci-dessous.
 
 ## Inventaire
 
@@ -429,3 +429,16 @@ importées. Sans identifiant local, la correspondance descriptive est exacte san
 casse, sur extension/numéro/nom ; zéro ou plusieurs correspondances sont signalées.
 
 Preuves, scénarios et limites de compatibilité : [validation de l’import](import-validation.md).
+
+## Couverture d'une possession (P2A26E1-161)
+
+`PUT /collection/items/{itemId}/cover` utilise la session Bearer et ne demande
+aucun corps. La réponse `200` contient la possession avec `cover: true`.
+Une possession absente ou d'un autre compte renvoie `404 ITEM_NOT_FOUND`.
+
+La sélection remplace dans la même transaction la couverture précédente de
+la même carte pour ce compte. Une finition peut être sélectionnée même si
+elle utilise uniquement l'image du catalogue. Retirer sa photo personnelle
+conserve cette sélection. Retirer la possession sélectionnée laisse la carte
+sans couverture choisie. Si les finitions sont fusionnées, la possession
+conservée hérite de la couverture si l'une des deux était sélectionnée.

@@ -86,6 +86,14 @@ export class ItemsController {
     return this.itemsService.update(session.userId, id, input);
   }
 
+  @Put(':id/cover')
+  setCover(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.itemsService.setCover(session.userId, id);
+  }
+
   @Put(':id')
   @UseInterceptors(
     FileInterceptor('photo', {

@@ -68,8 +68,9 @@ Do not treat planned features as already implemented.
   **with the `core_svc` role** (the workers' privileges rely on `DEFAULT PRIVILEGES FOR ROLE core_svc`).
   The Prisma schema holds a COPY of the catalog models of the catalog-sync repository (`Card`,
   `CatalogSet`, `CatalogSyncRun`: keep it identical, `prisma migrate diff` must stay empty; catalog-sync
-  maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder`, `BinderCard` and `InventoryImport`, plus the
-  `history` models `ImportEvent` and `MovementEvent`. `collection.items` holds the single quantity, one row per (user, card, finish)
+  maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder`, `BinderCard` and `InventoryImport`, the
+  `history` models `ImportEvent` and `MovementEvent`, and the `goals` models `Objective` and `ObjectiveCard` (a wishlist is an objective of kind
+  `wishlist`; progress is never stored, it is computed at every read). `collection.items` holds the single quantity, one row per (user, card, finish)
   (RM-INV-01, RM-BND-10); `binder_cards` is only a link plus a `position`. The inventory is the
   virtual default binder (RM-BND-09): it has no row in `Binder`. `history.movement_events` holds one
   event per validated acquisition, removal or correction, written in the same transaction as the

@@ -96,6 +96,44 @@ describeDb('Inventory against a real PostgreSQL', () => {
     expect((await items.list(user, filters)).items).toHaveLength(2);
   });
 
+  it('keeps one cover per account and card through concurrent choices, merge and removal', async () => {
+    const user = randomUUID();
+    const other = randomUUID();
+    const normal = await add(user, 'swsh3-136', 'normal');
+    const holo = await add(user, 'swsh3-136', 'holo');
+    const unrelated = await add(user, 'sv1-1', 'normal');
+    const foreign = await add(other, 'swsh3-136', 'normal');
+
+    await items.setCover(other, Number(foreign.id));
+    await items.setCover(user, Number(unrelated.id));
+    await Promise.all([
+      items.setCover(user, Number(normal.id)),
+      items.setCover(user, Number(holo.id)),
+    ]);
+    const list = (owner: string) =>
+      items.list(owner, { ...filters, cardId: 'swsh3-136' });
+    expect((await list(user)).items.filter((item) => item.cover)).toHaveLength(
+      1,
+    );
+    expect((await list(other)).items[0].cover).toBe(true);
+
+    await items.setCover(user, Number(normal.id));
+    await expect(
+      items.update(user, Number(normal.id), { finish: 'holo' }),
+    ).resolves.toMatchObject({
+      id: holo.id,
+      cover: true,
+    });
+    const remaining = await add(user, 'swsh3-136', 'normal');
+    await items.remove(user, Number(holo.id));
+    expect((await list(user)).items).toMatchObject([
+      { id: remaining.id, cover: false },
+    ]);
+    expect(
+      (await items.list(user, { ...filters, cardId: 'sv1-1' })).items[0].cover,
+    ).toBe(true);
+  });
+
   it('stores photos privately, excludes them from lists and preserves them on merge', async () => {
     const user = randomUUID();
     const other = randomUUID();

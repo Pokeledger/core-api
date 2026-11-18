@@ -7,8 +7,8 @@ d'authentification et les workers sont des services distincts.
 > **État du projet : en développement.** Le catalogue, l'inventaire, les classeurs,
 > les sessions et l'intégration avec le worker `catalog-sync` sont implémentés.
 > L'historique de la collection est lisible (`GET /history/events`, lecture seule) : un seul flux pour
-> les acquisitions, retraits, corrections et imports confirmés. Les objectifs et les statistiques restent
-> à faire.
+> les acquisitions, retraits, corrections et imports confirmés. Les objectifs (et la wishlist), les
+> statistiques et l'import CSV avec aperçu sont aussi implémentés.
 
 ## Architecture cible
 
@@ -44,9 +44,9 @@ La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
 gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
-Le schéma Prisma de ce dépôt décrit les cartes du catalogue et les modèles
-`Item`, `Binder` et `BinderCard` du schéma `collection`, et `InventoryImport`, `ImportEvent` et
-`MovementEvent` des schémas `collection` et `history`. `collection.items` porte
+Le schéma Prisma de ce dépôt décrit les cartes du catalogue, les modèles `Item`, `Binder`, `BinderCard` et
+`InventoryImport` du schéma `collection`, `ImportEvent` et `MovementEvent` du schéma `history`, et les modèles
+`Objective` et `ObjectiveCard` du schéma `goals` (aucune progression stockée). `collection.items` porte
 la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
 qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
 défaut, virtuel : il n'a aucune ligne dans `Binder`. L'historique vit dans le
@@ -197,6 +197,8 @@ existante.
 | `PUT /binders/:binderId/items/:itemId` | Change la position (`position`) | Session |
 | `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
 | `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
+| `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |
+| `POST /goals`, `PATCH /goals/:id`, `DELETE /goals/:id` | Crée, remplace le nom et les cartes, supprime un objectif ; détail dans [routes.md](routes.md#objectifs-et-wishlist) | Session |
 | `POST /catalog/verify` | Vérifie une carte ou une extension auprès de catalog-sync | Session en base |
 | `POST /admin/catalog/sync` | Lance une synchronisation | Session en base, rôle `admin` |
 | `GET /admin/catalog/sync/:id` | Consulte la synchronisation identifiée par `runId` | Session en base, rôle `admin` |
@@ -404,9 +406,10 @@ et export partagé est disponible sur cette branche. Contrats et preuves :
   de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
   classeurs. Finitions : `normal`, `holo` et `reverse`.
-- Objectifs, progression et statistiques.
+- Objectifs et wishlist avec leur progression (livrés).
 - Historique de la collection (`GET /history/events`, lecture seule) : acquisitions, retraits,
   corrections et imports confirmés.
+- Statistiques de la collection (`GET /collection/statistics`, livré).
 - Compatibilité d’échange complète avec une application externe à démontrer
   au-delà des tests du modèle CSV officiel et du format partagé livré ici.
 - File `catalog-sync`, avec les travaux `sync` et `verify`.
