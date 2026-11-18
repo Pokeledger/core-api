@@ -5,7 +5,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  schemas  = ["catalog", "collection", "history"]
+  schemas  = ["catalog", "collection", "goals", "history"]
 }
 
 // RM-INV-03 : trois finitions seulement (decision client, pas de promo).
@@ -64,6 +64,9 @@ model CatalogSet {
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   cards           Card[]
 
+  // Cote Core : les objectifs d'extension qui pointent vers cette extension.
+  objectives Objective[]
+
   @@map("sets")
   @@schema("catalog")
 }
@@ -91,9 +94,10 @@ model Card {
   status           CardStatus  @default(active)
   updatedAt        DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  // Cote Core : les possessions et les evenements d'historique qui pointent vers cette carte.
-  items         Item[]
+  // Cote Core : les possessions, les evenements d'historique et les objectifs qui pointent vers cette carte.
+  items          Item[]
   movementEvents MovementEvent[]
+  objectiveCards ObjectiveCard[]
 
   @@index([setId, collectionNumber], map: "cards_set_number_idx")
   @@index([ownerId, id], map: "cards_owner_id_idx")
@@ -232,4 +236,61 @@ model BinderCard {
   @@unique([binderId, itemId])
   @@map("binder_cards")
   @@schema("collection")
+}
+
+// ---------------------------------------------------------------------------
+// Objectifs et wishlist (RM-GOL-01 a 12). Contrat : docs/api/goals-contract.md du
+// frontend. Une wishlist est un objectif de type `wishlist` : un seul stock de cartes
+// recherchees (RM-GOL-01), aucune table ni route separee. Aucune progression n'est
+// stockee : elle est recalculee a chaque lecture depuis l'inventaire (RM-GOL-12).
+// `userId` vient de la session, sans cle etrangere vers auth.users.
+enum GoalKind {
+  wishlist
+  set
+  custom
+
+  @@schema("goals")
+}
+
+// `high`, `medium`, `low` : Haute, Moyenne, Basse (RM-GOL-03).
+enum GoalPriority {
+  high
+  medium
+  low
+
+  @@schema("goals")
+}
+
+model Objective {
+  id     Int      @id @default(autoincrement())
+  userId String   @db.Uuid
+  name   String
+  kind   GoalKind
+  setId  String?
+
+  set   CatalogSet?     @relation(fields: [setId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  cards ObjectiveCard[]
+
+  @@index([userId])
+  @@index([setId])
+  @@map("objectives")
+  @@schema("goals")
+}
+
+// Une carte recherchee : carte + quantite cible + priorite (RM-GOL-03). Une meme carte
+// ne figure qu'une fois par objectif (RM-GOL-08). Elle ne cree aucune possession (RM-GOL-04).
+model ObjectiveCard {
+  id             Int          @id @default(autoincrement())
+  objectiveId    Int
+  cardId         String
+  targetQuantity Int          @default(1)
+  priority       GoalPriority @default(medium)
+
+  objective Objective @relation(fields: [objectiveId], references: [id], onDelete: Cascade)
+  card      Card      @relation(fields: [cardId], references: [id])
+
+  @@unique([objectiveId, cardId])
+  @@index([cardId])
+  @@map("objective_cards")
+  @@schema("goals")
 }

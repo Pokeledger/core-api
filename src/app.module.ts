@@ -10,6 +10,7 @@ import { CatalogSyncScheduler } from './catalog/catalog-sync-scheduler.service';
 import { BindersModule } from './binders/binders.module';
 import { StatisticsModule } from './statistics/statistics.module';
 import { CollectionModule } from './collection/collection.module';
+import { GoalsModule } from './goals/goals.module';
 import { HistoryModule } from './history/history.module';
 import { PokemonModule } from './pokemon/pokemon.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -22,6 +23,7 @@ import { PrismaModule } from './prisma/prisma.module';
     BindersModule,
     StatisticsModule,
     CollectionModule,
+    GoalsModule,
     HistoryModule,
     PokemonModule,
     CatalogSyncModule,

@@ -1,8 +1,7 @@
 # Routes HTTP de Core
 
-Routes effectivement enregistrées par `AppModule`, sans préfixe global. Les
-objectifs, les statistiques et l'import/export n'ont pas encore
-de routes dans ce dépôt. Il n'y a pas de route `/auth/*`.
+Routes effectivement enregistrées par `AppModule`, sans préfixe global. L'import et l'export sont décrits
+dans `docs/api-inventaire.md`. Il n'y a pas de route `/auth/*`.
 
 ## Accès et conventions
 
@@ -154,6 +153,44 @@ L'inventaire est le classeur virtuel par défaut et n'a pas de `binderId`.
 | `POST /binders/:binderId/items` | `{ "itemId": 12 }` | `201` : lien, ajouté à la fin sans doublon |
 | `PUT /binders/:binderId/items/:itemId` | `{ "position": 0 }` | `200` : lien déplacé |
 | `DELETE /binders/:binderId/items/:itemId` | — | `200` : `{ "deleted": true }` |
+
+## Objectifs et wishlist
+
+Une wishlist est un objectif de type `wishlist` : il n'y a qu'un seul stock de
+cartes recherchées et aucune route `/wishlist`. Contrat lu par l'application :
+`docs/api/goals-contract.md` du dépôt `pokeledger-frontend`. Un objectif d'un
+autre compte est invisible (`404 GOAL_NOT_FOUND`, comme un objectif inconnu ou
+un identifiant illisible).
+
+| Méthode et route | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `GET /goals` | — | `200` : `{ items }`, trié par nom, avec `targetCount`, `progress` et, pour une extension qui a des cartes secrètes, `secretProgress` |
+| `GET /goals/missing` | — | `200` : `{ items }` des cartes manquantes de tous les objectifs, une ligne par carte (`missing` le plus grand, `priority` la plus haute, `goalCount`), Haute d'abord puis par nom |
+| `GET /goals/:id` | `sort=number` facultatif | `200` : l'objectif avec ses `targets` (`card`, `targetQuantity`, `priority`, `owned`, `isSecret`) ; par nom, ou par extension, numéro puis identifiant avec `sort=number` |
+| `POST /goals` | `name`, `kind` (`wishlist`, `set`, `custom`), `setId` (si `set`), `defaultPriority`, `targets` | `201` : l'objectif complet |
+| `PATCH /goals/:id` | `name`, `targets` (remplace toute la liste) | `200` : l'objectif complet |
+| `DELETE /goals/:id` | — | `200` : `{ "id": "7" }` ; l'inventaire et les autres objectifs ne changent pas |
+
+`progress` et `secretProgress` valent `{ completed, total, acquired, target, missing }` :
+cartes atteintes sur cartes comptées, et exemplaires (`acquired` = somme de
+`min(possédés, cible)`, `target` = somme des cibles, `missing` = somme de
+`max(cible − possédés, 0)`). Les exemplaires de toutes les finitions s'additionnent.
+La progression n'est jamais stockée : elle est recalculée à chaque lecture.
+
+Un objectif d'extension reçoit à sa création toutes les cartes actives du set de
+base, avec la quantité 1 et `defaultPriority`. Les cartes secrètes sont comptées
+à part, dans `secretProgress`, jamais dans `progress`. Une carte dont le caractère
+secret est inconnu (`isSecret: null`) compte comme non secrète. Une carte locale reste
+listée dans un objectif d'extension mais n'est pas comptée dans `progress` (RM-GOL-10).
+Une même carte ne figure qu'une fois par objectif (`DUPLICATE_CARD`). `priority` vaut `high`,
+`medium` ou `low`, `targetQuantity` un entier de 1 à 2 147 483 647.
+
+Erreurs de `POST` et `PATCH` : `400 VALIDATION_FAILED` avec `errors: [{ field, code }]`
+(`name` : `REQUIRED`, `TOO_LONG` ; `kind` : `INVALID` ; `setId` : `REQUIRED`,
+`NOT_FOUND` ; `targets[i].cardId` : `CARD_NOT_FOUND`, `DUPLICATE_CARD` ;
+`targets[i].targetQuantity` : `REQUIRED`, `NOT_INTEGER`, `NOT_POSITIVE`,
+`TOO_LARGE` ; `targets[i].priority` : `INVALID`). Une carte locale d'un autre
+compte est `CARD_NOT_FOUND`.
 
 ## Vérification et synchronisation du catalogue
 
