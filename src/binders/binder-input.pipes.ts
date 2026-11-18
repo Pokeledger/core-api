@@ -3,6 +3,7 @@ import {
   Injectable,
   type PipeTransform,
 } from '@nestjs/common';
+import { MAX_INT4, validationFailed } from '../common/api-errors';
 import { MAX_NAME_LENGTH } from '../cards/card-criteria';
 import { rejectUnknownQuery, textOf } from '../common/query-params';
 
@@ -18,6 +19,7 @@ export interface UpdateBinderInput {
 
 export interface BinderFilters {
   name?: string;
+  cardId?: string;
 }
 
 const bad = (message: string) => new BadRequestException(message);
@@ -128,8 +130,62 @@ export class BinderFiltersPipe implements PipeTransform<
   BinderFilters
 > {
   transform(query: Record<string, unknown>): BinderFilters {
-    rejectUnknownQuery(query, ['name']);
-    if (query.name === undefined) return {};
-    return { name: textOf(query.name, 'name', MAX_NAME_LENGTH) };
+    rejectUnknownQuery(query, ['name', 'cardId']);
+    return {
+      ...(query.name === undefined
+        ? {}
+        : { name: textOf(query.name, 'name', MAX_NAME_LENGTH) }),
+      ...(query.cardId === undefined
+        ? {}
+        : { cardId: textOf(query.cardId, 'cardId') }),
+    };
+  }
+}
+
+export interface BinderOrderInput {
+  entryIds: number[];
+  expectedRevision: number;
+}
+
+export const invalidOrder = () =>
+  new BadRequestException({
+    statusCode: 400,
+    code: 'INVALID_ORDER',
+    message: 'entryIds must contain every binder entry exactly once',
+    errors: [{ field: 'entryIds', code: 'INVALID' }],
+  });
+
+@Injectable()
+export class BinderOrderPipe implements PipeTransform<
+  unknown,
+  BinderOrderInput
+> {
+  transform(value: unknown): BinderOrderInput {
+    const body = asObject(value);
+    rejectUnknown(body, ['entryIds', 'expectedRevision']);
+    const { expectedRevision } = body;
+    if (
+      typeof expectedRevision !== 'number' ||
+      !Number.isInteger(expectedRevision) ||
+      expectedRevision < 0 ||
+      expectedRevision > MAX_INT4
+    ) {
+      throw validationFailed('expectedRevision must be a non-negative int32', [
+        { field: 'expectedRevision', code: 'INVALID' },
+      ]);
+    }
+    const ids: unknown = body.entryIds;
+    if (!Array.isArray(ids)) throw invalidOrder();
+    const entryIds = ids.map((id: unknown) => {
+      if (
+        typeof id !== 'string' ||
+        !/^[1-9]\d{0,9}$/.test(id) ||
+        Number(id) > MAX_INT4
+      )
+        throw invalidOrder();
+      return Number(id);
+    });
+    if (new Set(entryIds).size !== entryIds.length) throw invalidOrder();
+    return { entryIds, expectedRevision };
   }
 }

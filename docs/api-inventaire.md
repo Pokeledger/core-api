@@ -292,6 +292,46 @@ que le classeur (`404` sinon). Un corps qui contient une `quantity` est refusé 
 ```json
 { "id": 3, "binderId": 7, "itemId": 12, "position": 0 }
 ```
+
+### Lectures enrichies et sauvegarde de l'ordre (P2A26E1-159)
+
+Android peut activer le nouveau format avec l'en-tête
+`X-PokeLedger-Binders-Version: 2` sur les deux lectures. La version Android qui
+utilise `CoreV1BinderRoutes` reçoit toujours un tableau et des identifiants
+numériques en omettant cet en-tête et les nouveaux paramètres.
+
+| Route | Format enrichi |
+| --- | --- |
+| `GET /binders?name=…&cardId=…` | `{items: [{id, name, cardCount, possessionIds, color, revision}]}`. Le compteur couvre toutes les entrées. `possessionIds` liste uniquement les possessions de la carte filtrée et vaut `[]` sans filtre de carte. |
+| `GET /binders/:binderId?sort=…` | `{id, name, color, revision, sort, entries, coverage}`. Chaque entrée contient `{id, position, possession}`. |
+| `PUT /binders/:binderId/order` | `{ "entryIds": ["12", "18"], "expectedRevision": 4 }`. Renvoie le détail en ordre `custom`, avec la nouvelle révision. |
+
+Les identifiants d'entrée et de possession sont des chaînes. La position exposée
+commence à 1, comme dans les DTO Android. Les routes historiques d'items
+continuent à utiliser les positions stockées à partir de 0. `cardId` et `sort`
+activent aussi le format enrichi sur leurs routes respectives. Le tri par défaut
+est `custom`. Les autres valeurs sont `number`, `lineage`, `name`, `set`,
+`rarity`, `finish` et `pokedex`. Un tri de lecture conserve les positions
+personnelles. La couverture de lignée compte les cartes distinctes avec une
+lignée connue dans le catalogue actif. Elle vaut `null` pour les autres tris.
+La personnalisation de couleur et les métadonnées de photo relèvent des contrats
+N1 et A3. Ce format retourne actuellement `color: null`, `photoUrl: null` et
+`cover: false`.
+
+La liste envoyée à `PUT /order` contient exactement une fois chaque identifiant
+d'entrée actuel. `[]` est valide pour un classeur vide. Une liste invalide
+renvoie `400 INVALID_ORDER`, une révision dépassée `409 REVISION_CONFLICT`, et
+un classeur inconnu ou privé `404`. La révision commence à 0. Les changements
+d'entrées, y compris les suppressions en cascade depuis l'inventaire, changent
+la révision. Le client relit le détail après un conflit avant de proposer un
+nouvel enregistrement.
+
+Pour migrer Android, utiliser les DTO enrichis sur les GET avec l'en-tête
+ci-dessus, puis envoyer les identifiants de **BinderEntry** et la révision du
+détail au PUT global. La route historique de déplacement unitaire reste
+disponible durant cette migration. Appliquer la migration Prisma avant de
+déployer cette version de Core.
+
 # Aperçu d’import CSV
 
 `POST /collection/imports/preview` attend une session Bearer et un formulaire

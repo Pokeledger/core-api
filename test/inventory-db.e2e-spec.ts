@@ -464,6 +464,55 @@ describeDb('Inventory against a real PostgreSQL', () => {
     expect((await items.list(user, filters)).total).toBe(2);
   });
 
+  it('keeps one saved order when two clients use the same revision', async () => {
+    const user = randomUUID();
+    const binder = await binders.create(user, {
+      name: 'Two clients',
+      complete: false,
+    });
+    const a = await add(user, 'swsh3-136', 'holo');
+    const b = await add(user, 'sv1-1', 'normal');
+    const first = await binders.linkItem(user, binder.id, Number(a.id));
+    const second = await binders.linkItem(user, binder.id, Number(b.id));
+    const before = await binders.readDetail(user, binder.id, 'custom');
+
+    await expect(
+      binders.saveOrder(user, binder.id, {
+        entryIds: [second.id],
+        expectedRevision: before.revision,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(await binders.readDetail(user, binder.id, 'custom')).toEqual(before);
+
+    const attempts = await Promise.allSettled([
+      binders.saveOrder(user, binder.id, {
+        entryIds: [second.id, first.id],
+        expectedRevision: before.revision,
+      }),
+      binders.saveOrder(user, binder.id, {
+        entryIds: [first.id, second.id],
+        expectedRevision: before.revision,
+      }),
+    ]);
+    const saved = attempts.find((attempt) => attempt.status === 'fulfilled');
+    const denied = attempts.find((attempt) => attempt.status === 'rejected');
+    expect(denied?.reason).toBeInstanceOf(ConflictException);
+    expect(saved?.value.revision).toBe(before.revision + 1);
+    expect(saved?.value.entries.map(({ position }) => position)).toEqual([
+      1, 2,
+    ]);
+    expect(await binders.readDetail(user, binder.id, 'custom')).toEqual(
+      saved?.value,
+    );
+
+    await prisma.item.delete({ where: { id: Number(a.id) } });
+    const afterDelete = await binders.readDetail(user, binder.id, 'custom');
+    expect(afterDelete.revision).toBe(before.revision + 2);
+    expect(afterDelete.entries.map(({ id }) => id)).toEqual([
+      String(second.id),
+    ]);
+  });
+
   it('loses no addition under concurrency (RM-ACC-13)', async () => {
     const user = randomUUID();
 
