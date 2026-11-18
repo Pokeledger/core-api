@@ -158,3 +158,34 @@ sans espaces en bordure ; les identifiants ne peuvent être `.` ni `..`.
 ou l'extension est absente. La lecture d'un travail retourne `id`, `mode`,
 `status`, `created_at`, `started_at`, `finished_at`, `counters`, `error` et
 `checkpoint`. Les routes administrateur exigent le rôle `admin`.
+
+## Statistiques de la collection
+
+Contrat lu par l'application : `docs/api/collection-tools-contract.md` du dépôt
+`pokeledger-frontend` (`CollectionStatistics`).
+
+| Méthode et route | Paramètres | Réponse |
+| --- | --- | --- |
+| `GET /collection/statistics` | `setId`, `rarity`, `finish` facultatifs, combinés | `200` : `{ copies, distinctCards, references, duplicates, byRarity, sets }` sur tout l'ensemble filtré, sans pagination |
+
+- `copies` : somme des quantités. `distinctCards` : nombre de cartes différentes, toutes
+  finitions confondues. `references` : nombre de couples carte et finition. `duplicates` :
+  somme de `max(quantité − 1, 0)` par carte ET finition (RM-STA-01, RM-STA-02).
+- `byRarity` : `[{ rarity, copies, distinctCards }]`, trié par nom de rareté (ordre alphabétique,
+  `rarity: null` à la fin).
+- `sets` : `[{ setId, setName, base, secret }]`, trié par nom, avec les extensions dont
+  l'utilisateur possède au moins une carte (après filtres). `base` et `secret` valent
+  `{ completed, total, acquired, target, missing }` : `completed` compte les cartes
+  **distinctes** possédées (un exemplaire suffit, toutes finitions) sur `total`, les cartes
+  actives du catalogue officiel de l'extension (RM-STA-03). Les secrètes sont à part et
+  `secret` vaut `null` quand l'extension n'en a aucune. Un secret inconnu (`is_secret` nul)
+  compte comme non secret. Les cartes locales n'entrent dans aucune extension officielle et une
+  carte retirée du catalogue ne compte pas.
+- Les filtres s'appliquent aux possessions : `setId=personal` ne garde que les cartes
+  personnelles (sans extension, donc `sets` est vide), `rarity` ne tient pas compte de la casse,
+  `finish` vaut `normal`, `holo` ou `reverse`. Le total d'une extension reste celui de tout son
+  catalogue, quel que soit le filtre (règle provisoire du frontend, à valider).
+- Une collection vide donne des zéros et des listes vides, jamais une division par zéro
+  (RM-STA-04) ; les possessions des autres comptes ne comptent jamais. Les agrégats sont calculés
+  par PostgreSQL (RM-STA-05) et relus à chaque appel.
+- Une valeur vide, répétée ou invalide, et un paramètre inconnu, donnent `400 VALIDATION_FAILED`.
