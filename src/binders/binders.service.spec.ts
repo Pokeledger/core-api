@@ -1,4 +1,5 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '../generated/prisma/client';
 import { BindersService } from './binders.service';
 
 const USER_A = '11111111-1111-4111-8111-111111111111';
@@ -220,6 +221,105 @@ describe('BindersService items in a binder', () => {
       NotFoundException,
     );
     expect(prisma.binderCard.create).not.toHaveBeenCalled();
+  });
+
+  describe('one entry per card, whatever the finish (RM-BND-04)', () => {
+    const uniqueViolation = () =>
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      });
+    const conflictCode = (error: unknown) =>
+      (error as ConflictException).getResponse();
+
+    it('answers 409 CARD_ALREADY_IN_BINDER for another finish of a card already linked', async () => {
+      const { prisma, service } = setup();
+      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
+      prisma.binderCard.findFirst.mockResolvedValue({
+        id: 9,
+        binderId: 7,
+        itemId: 4,
+        cardId: 'card-1',
+        position: 1,
+      });
+
+      const error = await service
+        .linkItem(USER_A, 7, 3)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(conflictCode(error)).toMatchObject({
+        code: 'CARD_ALREADY_IN_BINDER',
+      });
+      expect(prisma.binderCard.create).not.toHaveBeenCalled();
+    });
+
+    it('replays the loser of a race, which then finds the winner entry and gets the 409', async () => {
+      const { prisma, service } = setup();
+      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
+      prisma.binderCard.aggregate.mockResolvedValue({
+        _max: { position: null },
+      });
+      // 1re tentative : rien dans le classeur, mais la gagnante ecrit avant nous (P2002).
+      // 2e tentative : l'entree de la gagnante est visible.
+      prisma.binderCard.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 9,
+          binderId: 7,
+          itemId: 4,
+          cardId: 'card-1',
+        });
+      prisma.binderCard.create.mockRejectedValueOnce(uniqueViolation());
+
+      const error = await service
+        .linkItem(USER_A, 7, 3)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(conflictCode(error)).toMatchObject({
+        code: 'CARD_ALREADY_IN_BINDER',
+      });
+      expect(prisma.binderCard.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('turns a duplicate that survives every retry into the 409, never a 500', async () => {
+      const { prisma, service } = setup();
+      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
+      prisma.binderCard.findFirst.mockResolvedValue(null);
+      prisma.binderCard.aggregate.mockResolvedValue({
+        _max: { position: null },
+      });
+      prisma.binderCard.create.mockRejectedValue(uniqueViolation());
+
+      const error = await service
+        .linkItem(USER_A, 7, 3)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(conflictCode(error)).toMatchObject({
+        code: 'CARD_ALREADY_IN_BINDER',
+      });
+      expect(prisma.binderCard.create.mock.calls.length).toBeGreaterThan(1);
+    });
+
+    it('does not hide any other failure behind the 409', async () => {
+      const { prisma, service } = setup();
+      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
+      prisma.binderCard.findFirst.mockResolvedValue(null);
+      prisma.binderCard.aggregate.mockResolvedValue({
+        _max: { position: null },
+      });
+      prisma.binderCard.create.mockRejectedValue(new Error('connection lost'));
+
+      await expect(service.linkItem(USER_A, 7, 3)).rejects.toThrow(
+        'connection lost',
+      );
+    });
   });
 
   it('moves a link to a new position after checking the owner', async () => {

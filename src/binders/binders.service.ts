@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { escapeLike } from '../cards/card-criteria';
-import type { Prisma } from '../generated/prisma/client';
+import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
 import { BINDER_ENTRIES, binderDetail, type BinderSort } from './binder-view';
@@ -21,6 +21,17 @@ const binderNotFound = () =>
     code: 'BINDER_NOT_FOUND',
     message: 'Binder not found',
   });
+
+// Une seule entree par carte et par classeur, toutes finitions (RM-BND-04, 160).
+const cardAlreadyInBinder = () =>
+  new ConflictException({
+    code: 'CARD_ALREADY_IN_BINDER',
+    message: 'Card already in binder',
+  });
+
+const isUniqueViolation = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError &&
+  error.code === 'P2002';
 
 // Un classeur regroupe des possessions sans jamais toucher a leur quantite
 // (RM-BND-03/08/10). Chaque methode recoit l'utilisateur de la session et
@@ -229,7 +240,20 @@ export class BindersService {
   }
 
   // RM-BND-03/04 : lien vers une possession du MEME utilisateur, sans doublon.
-  linkItem(userId: string, binderId: number, itemId: number) {
+  async linkItem(userId: string, binderId: number, itemId: number) {
+    try {
+      return await this.linkItemOnce(userId, binderId, itemId);
+    } catch (error) {
+      // Deux demandes simultanees pour deux finitions de la meme carte : la perdante est
+      // rejouee (voir `withSerializableRetry`) et trouve alors l'entree de la gagnante (409).
+      // Si les reprises s'epuisent sous une contention extreme, le doublon que la base
+      // refuse (P2002 sur binderId + cardId) est le meme refus : 409, jamais un 500.
+      if (isUniqueViolation(error)) throw cardAlreadyInBinder();
+      throw error;
+    }
+  }
+
+  private linkItemOnce(userId: string, binderId: number, itemId: number) {
     return withSerializableRetry(
       () =>
         this.prisma.$transaction(
@@ -246,10 +270,7 @@ export class BindersService {
             });
             if (existing) {
               if (existing.itemId === itemId) return existing;
-              throw new ConflictException({
-                code: 'CARD_ALREADY_IN_BINDER',
-                message: 'Card already in binder',
-              });
+              throw cardAlreadyInBinder();
             }
 
             const last = await tx.binderCard.aggregate({

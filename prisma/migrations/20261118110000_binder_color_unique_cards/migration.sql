@@ -12,7 +12,8 @@ FROM "collection"."items" AS item
 WHERE entry."itemId" = item."id";
 
 -- Keep the first entry's ID and position. Use the selected cover among the
--- linked finishes when that column exists, otherwise keep the first finish.
+-- linked finishes (`items.cover`, added by 20261118100000_possession_cover which
+-- runs first), otherwise keep the first finish.
 CREATE TEMP TABLE binder_card_representatives ON COMMIT DROP AS
 SELECT entry."id",
   first_value(entry."id") OVER (
@@ -21,7 +22,7 @@ SELECT entry."id",
   ) AS first_id,
   first_value(entry."itemId") OVER (
     PARTITION BY entry."binderId", entry."cardId"
-    ORDER BY COALESCE((to_jsonb(item)->>'cover')::boolean, false) DESC,
+    ORDER BY item."cover" DESC,
       entry."position", entry."id"
   ) AS representative_item_id
 FROM "collection"."binder_cards" AS entry

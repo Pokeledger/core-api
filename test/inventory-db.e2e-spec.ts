@@ -62,6 +62,75 @@ describeDb('Inventory against a real PostgreSQL', () => {
       .add(user, { cardId, finish, quantity, scanned: false })
       .then((result) => result.item);
 
+  it('answers 409 to every loser of a real race between two connections, and keeps one entry per card (RM-BND-04)', async () => {
+    // Un 2e client Prisma ouvre ses propres connexions : les demandes partent vraiment en
+    // parallele, contrairement a deux appels du meme client dans la meme boucle d'evenements.
+    const other = new PrismaService();
+    const otherBinders = new BindersService(other);
+    try {
+      for (let round = 0; round < 10; round += 1) {
+        const user = randomUUID();
+        const normal = await add(user, 'swsh3-136', 'normal');
+        const holo = await add(user, 'swsh3-136', 'holo');
+        const reverse = await add(user, 'swsh3-136', 'reverse');
+        const binder = await binders.create(user, {
+          name: 'Race',
+          complete: false,
+        });
+
+        const results = await Promise.allSettled([
+          binders.linkItem(user, binder.id, Number(normal.id)),
+          otherBinders.linkItem(user, binder.id, Number(holo.id)),
+          binders.linkItem(user, binder.id, Number(reverse.id)),
+          otherBinders.linkItem(user, binder.id, Number(holo.id)),
+        ]);
+
+        const entries = await binders.listItems(user, binder.id);
+        expect(entries).toHaveLength(1);
+        for (const result of results) {
+          if (result.status === 'fulfilled') {
+            // Une gagnante, ou la meme possession demandee deux fois : meme entree.
+            expect(result.value.itemId).toBe(entries[0].itemId);
+          } else {
+            expect(result.reason).toBeInstanceOf(ConflictException);
+            expect(
+              (result.reason as ConflictException).getResponse(),
+            ).toMatchObject({ code: 'CARD_ALREADY_IN_BINDER' });
+          }
+        }
+        expect(
+          results.filter(({ status }) => status === 'fulfilled').length,
+        ).toBeGreaterThanOrEqual(1);
+      }
+    } finally {
+      await other.$disconnect();
+    }
+  });
+
+  it('answers the color in every read of a binder', async () => {
+    const user = randomUUID();
+    const created = await binders.create(user, {
+      name: 'Couleur',
+      complete: false,
+      color: '#00AA11',
+    });
+
+    expect(created.color).toBe('#00AA11');
+    expect((await binders.list(user)).map((b) => b.color)).toEqual(['#00AA11']);
+    expect((await binders.listSummaries(user, {})).items[0].color).toBe(
+      '#00AA11',
+    );
+    expect((await binders.readDetail(user, created.id, 'custom')).color).toBe(
+      '#00AA11',
+    );
+    expect(
+      (await binders.update(user, created.id, { color: null })).color,
+    ).toBe(null);
+    expect((await binders.readDetail(user, created.id, 'number')).color).toBe(
+      null,
+    );
+  });
+
   it('stores binder color and accepts only one concurrent finish per card and binder', async () => {
     const user = randomUUID();
     const normal = await add(user, 'swsh3-136', 'normal');
