@@ -295,10 +295,10 @@ ni écriture de stock implicite. Les snapshots expirés ne sont pas appliqués.
 `GET /history/events?type=import&order=desc&limit=20&cursor=...` retourne
 `{items:[{id,type:"import",occurredAt,summary}],nextCursor}`. Bearer obligatoire,
 compte courant uniquement ; `limit` 1–50 ; ordre `asc|desc`, date puis id.
-Le curseur est lié au compte et à l’ordre ; invalide/incompatible :
-`400 INVALID_CURSOR`. Un événement contient le bilan, sans carte, finition ou delta.
-Cette livraison couvre les événements d’import uniquement, pas les autres familles
-d’historique de la tâche A2.
+Un curseur illisible donne `400 INVALID_CURSOR`. Un événement contient le bilan, sans carte,
+finition ou delta. La même route sert aussi les acquisitions, retraits et corrections
+(`type=acquisition|removal|correction`, ou sans `type` pour tout le flux) : voir
+`routes.md`, section Historique.
 
 ## Format commun avec l’export
 

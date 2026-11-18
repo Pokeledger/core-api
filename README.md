@@ -6,7 +6,9 @@ d'authentification et les workers sont des services distincts.
 
 > **État du projet : en développement.** Le catalogue, l'inventaire, les classeurs,
 > les sessions et l'intégration avec le worker `catalog-sync` sont implémentés.
-> Les objectifs, l'historique, les statistiques et l'import/export restent à faire.
+> L'historique de la collection est lisible (`GET /history/events`, lecture seule) : un seul flux pour
+> les acquisitions, retraits, corrections et imports confirmés. Les objectifs et les statistiques restent
+> à faire.
 
 ## Architecture cible
 
@@ -43,10 +45,16 @@ gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
 Le schéma Prisma de ce dépôt décrit les cartes du catalogue et les modèles
-`Item`, `Binder` et `BinderCard` du schéma `collection`. `collection.items` porte
+`Item`, `Binder` et `BinderCard` du schéma `collection`, et `InventoryImport`, `ImportEvent` et
+`MovementEvent` des schémas `collection` et `history`. `collection.items` porte
 la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
 qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
-défaut, virtuel : il n'a aucune ligne dans `Binder`. Les autres champs
+défaut, virtuel : il n'a aucune ligne dans `Binder`. L'historique vit dans le
+schéma `history` : `history.movement_events` garde un événement par acquisition, retrait ou
+correction validé, écrit dans la même transaction que la mutation ; `history.import_events` garde
+un événement par import confirmé. Les deux prennent leur `id` dans la même séquence
+(`history.event_id_seq`), pour qu'un identifiant ne soit jamais partagé et que l'ordre reste total.
+Les autres champs
 indicatifs issus d'un exemple JSON restent ignorés par le client. Les migrations
 se lancent avec `npm run migrate:deploy` (ou l'image Docker cible `migrate`), avec la
 connexion `core_svc`, **après** les migrations du catalogue (repo catalog-sync). Ne lancez
@@ -175,6 +183,7 @@ existante.
 | `GET /collection/items/:id/photo` | Récupère la photo personnelle | Session |
 | `DELETE /collection/items/:id/photo` | Supprime la photo personnelle | Session |
 | `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
+| `GET /history/events` | Historique de la collection par curseur (`limit`, `cursor`, `type`, `order`) : `{ items, nextCursor }` ; lecture seule | Session |
 | `GET /binders?name=...` | Liste les classeurs de l'utilisateur | Session |
 | `POST /binders` | Crée un classeur (`name`, `complete`) | Session |
 | `GET /binders/:binderId` | Détail d'un classeur | Session |
@@ -368,10 +377,12 @@ refuse de remplacer des valeurs texte ou des photos contradictoires : elles doiv
 alors être réconciliées manuellement sans perte de données. Utiliser `npm run
 migrate:deploy`, pas `migrate dev` ni une remise à zéro de cette base.
 
-`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` contre un vrai
+`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` et
+`test/history-db.e2e-spec.ts` contre un vrai
 PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.
 Il est ignoré tant que `TEST_DATABASE_URL` n'est pas défini. Préparer une base
-jetable dans cet ordre : (1) la migration `0_init_catalog` du dépôt catalog-sync,
+jetable dans cet ordre : (0) les schémas `catalog`, `collection` et `history`,
+(1) la migration `0_init_catalog` du dépôt catalog-sync,
 (2) `test/db/catalog-seed.sql`, (3) les `prisma/migrations/*/migration.sql` de ce
 dépôt. Les migrations du catalogue appartiennent à catalog-sync
 (`docs/migrations-catalogue.md` chez eux) et passent avant celles de Core.
@@ -389,7 +400,9 @@ et export partagé est disponible sur cette branche. Contrats et preuves :
   de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
   classeurs. Finitions : `normal`, `holo` et `reverse`.
-- Objectifs, progression, historique et statistiques.
+- Objectifs, progression et statistiques.
+- Historique de la collection (`GET /history/events`, lecture seule) : acquisitions, retraits,
+  corrections et imports confirmés.
 - Compatibilité d’échange complète avec une application externe à démontrer
   au-delà des tests du modèle CSV officiel et du format partagé livré ici.
 - File `catalog-sync`, avec les travaux `sync` et `verify`.
