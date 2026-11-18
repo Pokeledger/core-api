@@ -171,6 +171,59 @@ Un paramètre inconnu ou invalide donne `400`. Les critères de carte (`name`, `
 Ces ordres se calculent sur les possessions retenues du compte, en mémoire, puis la page est chargée : adapté
 à un inventaire personnel, à revoir pour de très gros volumes. `pageSize` va de 1 à 100 (défaut 20).
 
+### `GET /collection/sets`
+
+La vue « Par extension » de l'application : **une ligne par extension**, avec les premières cartes possédées,
+pour qu'une extension lointaine ne demande pas de charger les cartes de celles qui la précèdent. Mêmes règles et
+mêmes erreurs `400` que `GET /collection/items`, avec ces paramètres seulement : `name`, `rarity`,
+`nationalPokedexNumber`, `finish`, `quantity`, `minQuantity`, `page`, `pageSize` et `sort`. Les filtres réduisent
+les cartes de chaque ligne : une extension sans carte correspondante n'est pas listée. `setId` ne s'applique pas
+(un rayon est une extension) et, comme tout paramètre inconnu, donne `400`.
+
+- **Pagination par extension** : `page` (≥ 1, défaut 1) et `pageSize` (1 à 100, défaut 20). `total` est le nombre
+  d'extensions, pas de cartes.
+- **Ordre (`sort`)** : `name` (défaut) : nom de l'extension sans casse, puis `setId` ; les cartes personnelles
+  (sans extension) en dernier. `cards` : le plus de **cartes** possédées d'abord ; `cards_asc` : le moins d'abord ;
+  à égalité, l'ordre de `name`. Tout autre `sort` donne `400`.
+- **Une ligne** : `setId` et `setName` (absents pour les cartes personnelles), `cardCount` (nombre de **cartes**
+  que le compte possède de l'extension, une carte en deux finitions compte une fois) et `items` : les possessions
+  des **10 premières cartes** par numéro de collection (les finitions d'une carte ensemble), dans la forme d'une
+  possession de `GET /collection/items`. Au-delà de 10 cartes, l'application ouvre
+  `GET /collection/items?setId=<setId>&sort=set` (`setId=personal` pour les cartes personnelles), qui donne les
+  mêmes possessions dans le même ordre.
+
+```json
+{
+  "items": [
+    { "setId": "swsh3", "setName": "Darkness Ablaze", "cardCount": 2, "items": [ { "id": "12", "...": "..." } ] },
+    { "cardCount": 1, "items": [ { "id": "15", "...": "..." } ] }
+  ],
+  "page": 1,
+  "pageSize": 10,
+  "total": 2
+}
+```
+
+### `GET /collection/summary`
+
+Les totaux des possessions retenues par les **mêmes filtres** que `GET /collection/items`, sur toute la
+collection et non sur une page : `name`, `setId`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`,
+`minQuantity`. `page`, `pageSize`, `sort` et `cardId` ne s'appliquent pas et donnent `400`.
+
+```json
+{ "copies": 412, "distinctCards": 287, "duplicates": 38 }
+```
+
+| Champ | Règle |
+| --- | --- |
+| `copies` | Somme des quantités (exemplaires), entier qui peut dépasser 32 bits |
+| `distinctCards` | Cartes différentes : une carte possédée en deux finitions compte une fois |
+| `duplicates` | Somme de `max(quantité - 1, 0)` par possession (par carte ET finition) |
+
+Une collection vide donne `200` avec trois zéros. Comme la liste, ces deux routes lisent les possessions
+retenues du compte en mémoire : adapté à un inventaire personnel (environ 10 000 cartes), à revoir pour de très
+gros volumes.
+
 ### `PATCH /collection/items/:id`
 
 ```json
@@ -295,10 +348,10 @@ ni écriture de stock implicite. Les snapshots expirés ne sont pas appliqués.
 `GET /history/events?type=import&order=desc&limit=20&cursor=...` retourne
 `{items:[{id,type:"import",occurredAt,summary}],nextCursor}`. Bearer obligatoire,
 compte courant uniquement ; `limit` 1–50 ; ordre `asc|desc`, date puis id.
-Le curseur est lié au compte et à l’ordre ; invalide/incompatible :
-`400 INVALID_CURSOR`. Un événement contient le bilan, sans carte, finition ou delta.
-Cette livraison couvre les événements d’import uniquement, pas les autres familles
-d’historique de la tâche A2.
+Un curseur illisible donne `400 INVALID_CURSOR`. Un événement contient le bilan, sans carte,
+finition ou delta. La même route sert aussi les acquisitions, retraits et corrections
+(`type=acquisition|removal|correction`, ou sans `type` pour tout le flux) : voir
+`routes.md`, section Historique.
 
 ## Format commun avec l’export
 
