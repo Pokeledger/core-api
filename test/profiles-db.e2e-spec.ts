@@ -197,4 +197,52 @@ describeDb('Profile HTTP contract with PostgreSQL', () => {
     });
     expect(stored.avatarBytes).toBeNull();
   });
+  it('follows the Auth username without touching the display name or revision', async () => {
+    const api = request(app.getHttpServer());
+    await api.get('/profiles/me').set('Authorization', ownerAuth).expect(200);
+    await api
+      .patch('/profiles/me')
+      .set('Authorization', ownerAuth)
+      .send({ expectedRevision: 0, displayName: 'Ash' })
+      .expect(200);
+    const original = account.username;
+    account.username = 'Trainer_Renamed';
+    try {
+      await api
+        .get('/profiles/me')
+        .set('Authorization', ownerAuth)
+        .expect(200)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            username: 'Trainer_Renamed',
+            displayName: 'Ash',
+            revision: 1,
+          }),
+        );
+    } finally {
+      account.username = original;
+    }
+  });
+
+  it('accepts a progressive JPEG and answers 413 above 5 MiB', async () => {
+    const api = request(app.getHttpServer());
+    const progressive = await sharp({
+      create: { width: 32, height: 32, channels: 3, background: '#00ff00' },
+    })
+      .jpeg({ progressive: true })
+      .toBuffer();
+    const upload = (bytes: Buffer) =>
+      api
+        .put('/profiles/me/avatar')
+        .set('Authorization', ownerAuth)
+        .field('expectedRevision', '0')
+        .attach('photo', bytes, {
+          filename: 'avatar.jpg',
+          contentType: 'image/jpeg',
+        });
+    await upload(progressive).expect(200);
+    const tooBig = Buffer.alloc(5 * 1024 * 1024 + 2, 1);
+    await upload(tooBig).expect(413);
+    await upload(Buffer.alloc(8 * 1024 * 1024, 1)).expect(413);
+  });
 });

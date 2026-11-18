@@ -105,7 +105,7 @@ export async function avatarBytes(file?: { buffer: Buffer; mimetype: string }) {
   }
   try {
     const image = sharp(file.buffer, {
-      failOn: 'warning',
+      failOn: 'error',
       limitInputPixels: MAX_AVATAR_SIDE ** 2,
     });
     const { format, width, height } = await image.metadata();

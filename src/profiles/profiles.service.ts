@@ -32,17 +32,23 @@ function ownerView(
 export class ProfilesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private ensureProfile({ userId, username }: AuthenticatedSession) {
-    return this.prisma.profile.createMany({
+  // Crée le profil au premier passage, puis garde le pseudo copié aligné sur
+  // celui de la session Auth. Le nom affiché et la révision ne bougent pas.
+  private async ensureProfile({ userId, username }: AuthenticatedSession) {
+    await this.prisma.profile.createMany({
       data: { id: userId, username, displayName: username },
       skipDuplicates: true,
+    });
+    await this.prisma.profile.updateMany({
+      where: { id: userId, NOT: { username } },
+      data: { username },
     });
   }
 
   async read(session: AuthenticatedSession) {
     const query = { where: { id: session.userId }, select: ownerFields };
     const existing = await this.prisma.profile.findUnique(query);
-    if (existing) return ownerView(existing);
+    if (existing?.username === session.username) return ownerView(existing);
 
     await this.ensureProfile(session);
     return ownerView(await this.prisma.profile.findUniqueOrThrow(query));
