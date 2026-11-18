@@ -196,6 +196,11 @@ existante.
 | `POST /binders/:binderId/items` | Lie une possession (`itemId`) à la fin du classeur, sans doublon | Session |
 | `PUT /binders/:binderId/items/:itemId` | Change la position (`position`) | Session |
 | `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
+| `POST /trade-offers` | Déclare une offre d'échange sur une de ses possessions (`itemId`, `quantity` ≤ stock) ; une offre active par possession | Session |
+| `GET /trade-offers` | Liste paginée de ses offres actives (les offres des autres comptes : ticket 164) | Session |
+| `GET /trade-offers/:id` | Détail d'une de ses offres actives | Session |
+| `PATCH /trade-offers/:id` | Change la quantité (`quantity`, `expectedRevision`) | Session |
+| `DELETE /trade-offers/:id?expectedRevision=` | Retire l'offre ; le stock n'est jamais modifié | Session |
 | `GET /collection/valuation` | Estimation de la collection : une ligne par possession avec le prix de sa finition (USD, TCGplayer) ou `missingReason`, et le total exact ; détail dans [routes.md](routes.md#estimation-de-la-collection) | Session |
 | `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
 | `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |

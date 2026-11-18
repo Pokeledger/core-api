@@ -8,6 +8,28 @@ datasource db {
   schemas  = ["catalog", "collection", "goals", "history"]
 }
 
+enum ProfileVisibility {
+  public
+  private
+
+  @@map("profile_visibility")
+  @@schema("collection")
+}
+
+model Profile {
+  id             String            @id @db.Uuid
+  username       String            @db.VarChar(20)
+  displayName    String            @map("display_name") @db.VarChar(20)
+  visibility     ProfileVisibility @default(private)
+  contactMessage String?           @map("contact_message") @db.VarChar(500)
+  revision       Int               @default(0)
+  avatarId       String?           @unique @map("avatar_id") @db.Uuid
+  avatarBytes    Bytes?            @map("avatar_bytes")
+
+  @@map("profiles")
+  @@schema("collection")
+}
+
 // RM-INV-03 : trois finitions seulement (decision client, pas de promo).
 enum Finish {
   normal
@@ -157,10 +179,41 @@ model Item {
 
   card        Card         @relation(fields: [cardId], references: [id])
   binderCards BinderCard[]
+  tradeOffers TradeOffer[]
 
   @@unique([userId, cardId, finish])
+  @@unique([id, cardId])
   @@index([userId])
   @@map("items")
+  @@schema("collection")
+}
+
+// P2A26E1-163 : une carte declaree disponible a l'echange. Le proprietaire est celui de la
+// possession (`item.userId`), la quantite offerte ne depasse pas le stock, une seule offre
+// active par possession (index partiel dans la migration). `revision` protege des
+// modifications faites depuis deux telephones. Contrat : `trade-offers` du frontend.
+enum TradeOfferStatus {
+  active
+  withdrawn
+
+  @@map("trade_offer_status")
+  @@schema("collection")
+}
+
+model TradeOffer {
+  id        String           @id @default(uuid()) @db.Uuid
+  itemId    Int              @map("item_id")
+  quantity  Int
+  revision  Int              @default(1)
+  status    TradeOfferStatus @default(active)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  item Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([itemId])
+  @@index([status, createdAt, id])
+  @@map("trade_offers")
   @@schema("collection")
 }
 
@@ -234,6 +287,7 @@ model Binder {
   name     String
   revision Int          @default(0)
   complete Boolean
+  color    String?
   cards    BinderCard[]
 
   @@index([userId])
@@ -247,12 +301,14 @@ model BinderCard {
   id       Int @id @default(autoincrement())
   binderId Int
   itemId   Int
+  cardId   String
   position Int @default(0)
 
   binder Binder @relation(fields: [binderId], references: [id], onDelete: Cascade)
-  item   Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item   Item   @relation(fields: [itemId, cardId], references: [id, cardId], onDelete: Cascade)
 
-  @@unique([binderId, itemId])
+  @@unique([binderId, cardId])
+  @@index([itemId, cardId])
   @@map("binder_cards")
   @@schema("collection")
 }

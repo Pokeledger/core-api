@@ -10,11 +10,13 @@ import { rejectUnknownQuery, textOf } from '../common/query-params';
 export interface CreateBinderInput {
   name: string;
   complete: boolean;
+  color?: string | null;
 }
 
 export interface UpdateBinderInput {
   name?: string;
   complete?: boolean;
+  color?: string | null;
 }
 
 export interface BinderFilters {
@@ -55,6 +57,18 @@ function completeOf(value: unknown): boolean {
   return value;
 }
 
+function colorOf(value: unknown): string | null {
+  if (value === null) return null;
+  if (
+    typeof value !== 'string' ||
+    value.length !== 7 ||
+    !/^#[0-9a-f]{6}$/i.test(value)
+  ) {
+    throw bad('color must be a #RRGGBB string or null');
+  }
+  return value.toUpperCase();
+}
+
 @Injectable()
 export class CreateBinderPipe implements PipeTransform<
   unknown,
@@ -62,8 +76,12 @@ export class CreateBinderPipe implements PipeTransform<
 > {
   transform(value: unknown): CreateBinderInput {
     const body = asObject(value);
-    rejectUnknown(body, ['name', 'complete']);
-    return { name: nameOf(body.name), complete: completeOf(body.complete) };
+    rejectUnknown(body, ['name', 'complete', 'color']);
+    return {
+      name: nameOf(body.name),
+      complete: body.complete === undefined ? false : completeOf(body.complete),
+      ...(body.color === undefined ? {} : { color: colorOf(body.color) }),
+    };
   }
 }
 
@@ -74,9 +92,10 @@ export class UpdateBinderPipe implements PipeTransform<
 > {
   transform(value: unknown): UpdateBinderInput {
     const body = asObject(value);
-    rejectUnknown(body, ['name', 'complete']);
+    rejectUnknown(body, ['name', 'complete', 'color']);
     const input: UpdateBinderInput = {
       ...(body.name === undefined ? {} : { name: nameOf(body.name) }),
+      ...(body.color === undefined ? {} : { color: colorOf(body.color) }),
       ...(body.complete === undefined
         ? {}
         : { complete: completeOf(body.complete) }),
