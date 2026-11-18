@@ -177,8 +177,6 @@ existante.
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
 | `POST /collection/items/local` | Crée ou réutilise une carte locale et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) | Session |
 | `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `supported`) | Session |
-| `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |
-| `POST /goals`, `PATCH /goals/:id`, `DELETE /goals/:id` | Crée, remplace le nom et les cartes, supprime un objectif ; détail dans [routes.md](routes.md#objectifs-et-wishlist) | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
 | `GET /collection/sets` | Inventaire par extension : une ligne par extension, paginée, avec ses premières cartes | Session |
 | `GET /collection/summary` | Totaux de la collection filtrée : exemplaires, cartes différentes, doubles | Session |
@@ -198,6 +196,8 @@ existante.
 | `PUT /binders/:binderId/items/:itemId` | Change la position (`position`) | Session |
 | `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
 | `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
+| `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |
+| `POST /goals`, `PATCH /goals/:id`, `DELETE /goals/:id` | Crée, remplace le nom et les cartes, supprime un objectif ; détail dans [routes.md](routes.md#objectifs-et-wishlist) | Session |
 | `POST /catalog/verify` | Vérifie une carte ou une extension auprès de catalog-sync | Session en base |
 | `POST /admin/catalog/sync` | Lance une synchronisation | Session en base, rôle `admin` |
 | `GET /admin/catalog/sync/:id` | Consulte la synchronisation identifiée par `runId` | Session en base, rôle `admin` |
