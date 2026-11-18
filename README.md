@@ -178,6 +178,8 @@ existante.
 | `POST /collection/items/local` | Crée ou réutilise une carte locale et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) | Session |
 | `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `supported`) | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
+| `GET /collection/sets` | Inventaire par extension : une ligne par extension, paginée, avec ses premières cartes | Session |
+| `GET /collection/summary` | Totaux de la collection filtrée : exemplaires, cartes différentes, doubles | Session |
 | `PATCH /collection/items/:id` | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte | Session |
 | `PUT /collection/items/:id` | Remplace la photo personnelle (`multipart/form-data`, champ `photo`) | Session |
 | `GET /collection/items/:id/photo` | Récupère la photo personnelle | Session |

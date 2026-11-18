@@ -74,6 +74,8 @@ Une possession correspond à une carte et une finition (`normal`, `holo` ou
 | `POST /collection/items` | `cardId`, `finish`, `quantity` ; `scanned` facultatif | `201` si créée, `200` si cumulée ; possession résultante |
 | `POST /collection/items/local` | `name`, `number`, `setId`, `finish`, `quantity` ; `scanned` facultatif | `201` : possession locale ; nouvelle carte créée uniquement après confirmation d'absence par catalog-sync, carte existante réutilisée sans vérification |
 | `GET /collection/items` | Filtres et pagination ci-dessous | `200` : `{ items, page, pageSize, total }` |
+| `GET /collection/sets` | `page`, `pageSize` ; filtres `name`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` ; `sort` (`name`, `cards`, `cards_asc`) | `200` : `{ items, page, pageSize, total }`, une ligne par extension |
+| `GET /collection/summary` | Filtres `name`, `setId`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` | `200` : `{ copies, distinctCards, duplicates }` |
 | `PATCH /collection/items/:id` | Au moins un de `quantity`, `finish`, `scanned` | `200` : possession résultante ; les finitions identiques sont fusionnées |
 | `PUT /collection/items/:id` | `multipart/form-data`, fichier `photo` JPEG ou PNG, 5 Mio maximum | `200` : `{ "updated": true }` |
 | `GET /collection/items/:id/photo` | — | `200` : octets de l'image ; `404` si absente ou inaccessible |
@@ -85,6 +87,14 @@ La liste accepte `name`, `setId`, `supertype`, `rarity`, `number`,
 `doublesOnly`, `sort`, `page` et `pageSize`. Le tri vaut `name` par défaut et
 accepte aussi `set`, `rarity`, `quantity` et `quantity_asc`. La pagination
 utilise les mêmes valeurs par défaut et limites que le catalogue.
+
+`GET /collection/sets` répond une ligne par extension (`setId` et `setName` absents pour les cartes
+personnelles, placées en dernier), paginée **par extension**, avec `cardCount` (cartes, pas possessions) et
+`items` : les possessions des 10 premières cartes par numéro de collection. `sort=cards` (ou `cards_asc`)
+classe les extensions par nombre de cartes possédées, puis par nom. `GET /collection/summary` compte toute
+la collection filtrée, jamais une page. Les deux routes refusent (`400`) un paramètre qui ne leur
+s'applique pas (`setId` et `cardId` pour les rayons ; `page`, `pageSize`, `sort` et `cardId` pour le
+résumé). Contrat : [contrat d'inventaire](docs/api-inventaire.md).
 
 La photo est envoyée à `PUT /collection/items/:id`, **pas** à
 `PUT /collection/items/:id/photo`. Pour les règles de fusion, les filtres,

@@ -18,6 +18,7 @@ import { CardsService } from '../src/cards/cards.service';
 import { StubCatalogVerifier } from '../src/collection/catalog-verifier';
 import type { ItemFilters } from '../src/collection/item-input.pipes';
 import { ItemsService } from '../src/collection/items.service';
+import { ShelvesService } from '../src/collection/shelves.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const describeDb = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -32,6 +33,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
   let items: ItemsService;
   let binders: BindersService;
   let cards: CardsService;
+  let shelves: ShelvesService;
 
   const originalDatabaseUrl = process.env.DATABASE_URL;
 
@@ -41,6 +43,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
     items = new ItemsService(prisma, new StubCatalogVerifier());
     binders = new BindersService(prisma);
     cards = new CardsService(prisma);
+    shelves = new ShelvesService(prisma);
   });
 
   afterAll(async () => {
@@ -766,5 +769,230 @@ describeDb('Inventory against a real PostgreSQL', () => {
     await expect(
       binders.listItems(other, ownerBinder.id),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+  // docs/api/inventory.md : les vues que lit l'application Android sans agréger toutes les pages.
+  describe('shelves and summary (GET /collection/sets, GET /collection/summary)', () => {
+    const everything = { page: 1, pageSize: 10, sort: 'name' } as const;
+    const cleanUp = async (...users: string[]) => {
+      await prisma.item.deleteMany({ where: { userId: { in: users } } });
+      await prisma.card.deleteMany({ where: { ownerId: { in: users } } });
+    };
+
+    it('summarises the whole collection, doubles by card AND finish, and only for the account', async () => {
+      const user = randomUUID();
+      const other = randomUUID();
+      try {
+        await add(user, 'swsh3-136', 'holo', 3);
+        await add(user, 'swsh3-136', 'reverse', 2);
+        await add(user, 'sv1-1', 'normal', 1);
+        await add(user, 'sv1-1', 'holo', 1);
+        await add(other, 'sv1-1', 'normal', 9);
+
+        await expect(shelves.summary(user, {})).resolves.toEqual({
+          copies: 7,
+          distinctCards: 2,
+          duplicates: 3,
+        });
+        await expect(
+          shelves.summary(user, { minQuantity: 2 }),
+        ).resolves.toEqual({ copies: 5, distinctCards: 1, duplicates: 3 });
+        await expect(
+          shelves.summary(user, { setId: 'sv1', finish: 'normal' }),
+        ).resolves.toEqual({ copies: 1, distinctCards: 1, duplicates: 0 });
+        await expect(shelves.summary(randomUUID(), {})).resolves.toEqual({
+          copies: 0,
+          distinctCards: 0,
+          duplicates: 0,
+        });
+      } finally {
+        await cleanUp(user, other);
+      }
+    });
+
+    it('adds up to the same totals as walking every page of the list', async () => {
+      const user = randomUUID();
+      try {
+        await add(user, 'swsh3-136', 'holo', 3);
+        await add(user, 'swsh3-201', 'holo', 2);
+        await add(user, 'sv1-1', 'normal', 4);
+        await add(user, 'sv1-190', 'normal', 1);
+
+        const walked = [];
+        for (let page = 1; ; page += 1) {
+          const result = await items.list(user, {
+            ...filters,
+            page,
+            pageSize: 2,
+          });
+          walked.push(...result.items);
+          if (walked.length >= result.total) break;
+        }
+        const summary = await shelves.summary(user, {});
+
+        expect(summary.copies).toBe(
+          walked.reduce((sum, item) => sum + item.quantity, 0),
+        );
+        expect(summary.duplicates).toBe(
+          walked.reduce((sum, item) => sum + item.duplicates, 0),
+        );
+        expect(summary.distinctCards).toBe(
+          new Set(walked.map((item) => item.card.id)).size,
+        );
+      } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('makes one shelf per extension, personal cards last, paginated by extension', async () => {
+      const user = randomUUID();
+      try {
+        await add(user, 'sv1-1', 'normal', 1);
+        await add(user, 'swsh3-136', 'holo', 2);
+        await add(user, 'swsh3-136', 'normal', 1);
+        await add(user, 'swsh3-201', 'holo', 1);
+        await items.addLocal(user, {
+          name: 'Ma carte maison',
+          number: 'A1',
+          setId: 'swsh3',
+          finish: 'normal',
+          quantity: 1,
+          scanned: false,
+        });
+
+        const page = await shelves.listSets(user, everything);
+
+        expect(page.total).toBe(3);
+        expect(
+          page.items.map((shelf) => [shelf.setName, shelf.cardCount]),
+        ).toEqual([
+          ['Darkness Ablaze', 2],
+          ['Scarlet & Violet', 1],
+          [undefined, 1],
+        ]);
+        expect(page.items[2]).not.toHaveProperty('setId');
+        // Un rayon porte les possessions de ses cartes, les finitions d'une carte ensemble.
+        expect(
+          page.items[0].items.map((item) => [
+            item.card.id,
+            item.finish,
+            item.duplicates,
+          ]),
+        ).toEqual([
+          ['swsh3-136', 'normal', 0],
+          ['swsh3-136', 'holo', 1],
+          ['swsh3-201', 'holo', 0],
+        ]);
+
+        const second = await shelves.listSets(user, {
+          page: 2,
+          pageSize: 1,
+          sort: 'name',
+        });
+        expect(second.total).toBe(3);
+        expect(second.items.map((shelf) => shelf.setName)).toEqual([
+          'Scarlet & Violet',
+        ]);
+        const beyond = await shelves.listSets(user, {
+          page: 9,
+          pageSize: 1,
+          sort: 'name',
+        });
+        expect(beyond).toEqual({ items: [], page: 9, pageSize: 1, total: 3 });
+      } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('orders the extensions by number of cards owned with sort=cards and cards_asc', async () => {
+      const user = randomUUID();
+      try {
+        await add(user, 'swsh3-136', 'normal');
+        await add(user, 'swsh3-201', 'holo');
+        await add(user, 'sv1-1', 'normal');
+
+        const most = await shelves.listSets(user, {
+          ...everything,
+          sort: 'cards',
+        });
+        const fewest = await shelves.listSets(user, {
+          ...everything,
+          sort: 'cards_asc',
+        });
+
+        expect(most.items.map((shelf) => shelf.setId)).toEqual([
+          'swsh3',
+          'sv1',
+        ]);
+        expect(fewest.items.map((shelf) => shelf.setId)).toEqual([
+          'sv1',
+          'swsh3',
+        ]);
+      } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('applies the filters to the cards of each shelf and hides an extension without a match', async () => {
+      const user = randomUUID();
+      try {
+        await add(user, 'swsh3-136', 'holo', 2);
+        await add(user, 'sv1-1', 'normal', 1);
+
+        const doubles = await shelves.listSets(user, {
+          ...everything,
+          minQuantity: 2,
+        });
+        const named = await shelves.listSets(user, {
+          ...everything,
+          name: 'bulba',
+        });
+
+        expect(doubles.items.map((shelf) => shelf.setId)).toEqual(['swsh3']);
+        expect(doubles.total).toBe(1);
+        expect(named.items.map((shelf) => shelf.setId)).toEqual(['sv1']);
+      } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('shows the same possessions as the list of that extension ("Voir tout"), in the same order', async () => {
+      const user = randomUUID();
+      try {
+        await add(user, 'swsh3-201', 'holo');
+        await add(user, 'swsh3-136', 'reverse', 2);
+        await add(user, 'swsh3-136', 'normal');
+
+        const [shelf] = (await shelves.listSets(user, everything)).items;
+        const list = await items.list(user, {
+          ...filters,
+          setId: 'swsh3',
+          sort: 'set',
+        });
+
+        expect(shelf.items.map((item) => item.id)).toEqual(
+          list.items.map((item) => item.id),
+        );
+      } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('never shows the possessions of another account', async () => {
+      const user = randomUUID();
+      const other = randomUUID();
+      try {
+        await add(other, 'sv1-1', 'normal', 5);
+
+        await expect(shelves.listSets(user, everything)).resolves.toMatchObject(
+          {
+            items: [],
+            total: 0,
+          },
+        );
+        expect((await shelves.listSets(other, everything)).total).toBe(1);
+      } finally {
+        await cleanUp(user, other);
+      }
+    });
   });
 });
