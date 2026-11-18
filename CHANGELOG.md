@@ -7,6 +7,12 @@ Pour les routes actuellement disponibles, consulter [routes.md](routes.md).
 Les sections de version ci-dessous décrivent l'état historique de chaque version,
 pas nécessairement celui du code courant.
 
+## [Non publié]
+
+### Ajouté
+- `GET /collection/valuation` (P2A26E1-49) : estimation de la collection au format attendu par l'application (une ligne par possession avec le prix de sa finition en USD ou `missingReason`, total exact ou `null`). Lit `catalog.card_prices`, écrite par catalog-sync.
+- Copie du modèle `CardPrice` de catalog-sync dans `prisma/schema.prisma` (aucune migration côté Core).
+
 ## [0.1.0] - 2026-11-12
 
 Première version de Core API : socle NestJS et Prisma, inventaire, classeurs, catalogue, synchronisation du catalogue, sessions et CI. Version préliminaire (0.x) : le contrat d'API peut encore changer.

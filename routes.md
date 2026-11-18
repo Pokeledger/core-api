@@ -262,3 +262,30 @@ Contrat lu par l'application : `docs/api/collection-tools-contract.md` du dépô
   (RM-STA-04) ; les possessions des autres comptes ne comptent jamais. Les agrégats sont calculés
   par PostgreSQL (RM-STA-05) et relus à chaque appel.
 - Une valeur vide, répétée ou invalide, et un paramètre inconnu, donnent `400 VALIDATION_FAILED`.
+
+## Estimation de la collection
+
+Contrat lu par l'application : `docs/api/valuation-contract.md` du dépôt `pokeledger-frontend`
+(`CollectionValuationDto`). Ticket P2A26E1-49 (sous-tâche P2A26E1-50).
+
+| Méthode et route | Paramètres | Réponse |
+| --- | --- | --- |
+| `GET /collection/valuation` | aucun | `200` : `{ currency, estimatedAt, total, items }` sur toute la collection, sans pagination |
+
+- `currency` vaut toujours `USD` : les prix viennent de TCGplayer via Cardex (catalog-sync les
+  garde dans `catalog.card_prices`, Core les lit ; Core n'appelle jamais Cardex). `estimatedAt` est
+  l'instant de la requête.
+- `items` : une ligne par possession (carte et finition), `{ id, cardId, name, setName?, number?,
+  finish, quantity, price? | missingReason? }`. `id` est l'identifiant de la possession en texte,
+  `cardId` celui de l'inventaire. Triées par nom, identifiant de carte puis finition.
+- `price` : `{ amount, source, referencedAt }`. `amount` est une chaîne décimale à deux décimales
+  (le prix « market » de **la finition possédée**, jamais celui d'une autre finition), `source`
+  vaut `TCGplayer`, `referencedAt` est la date du prix chez Cardex (UTC).
+- Un prix inconnu n'est jamais zéro : la ligne porte `missingReason: "unknown"` (carte sans prix
+  pour cette finition, carte personnelle, extension tcgdex, prix sans date valide). Un prix connu
+  de zéro est valide. Un prix daté après `estimatedAt` ou dans une autre devise est donné comme
+  inconnu. `source_unavailable` n'est pas utilisé : Core lit sa base, pas une source externe.
+- `total` : somme exacte (décimale, jamais des flottants) de prix × quantité des seules lignes
+  avec prix ; `null` si aucune ligne n'a de prix, y compris collection vide (réponse `200`).
+- Lecture seule ; l'utilisateur vient de la session ; réponse `Cache-Control: private, no-store`.
+  Une panne de base donne une erreur serveur, jamais une collection vide.

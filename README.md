@@ -201,6 +201,7 @@ existante.
 | `GET /trade-offers/:id` | Détail d'une de ses offres actives | Session |
 | `PATCH /trade-offers/:id` | Change la quantité (`quantity`, `expectedRevision`) | Session |
 | `DELETE /trade-offers/:id?expectedRevision=` | Retire l'offre ; le stock n'est jamais modifié | Session |
+| `GET /collection/valuation` | Estimation de la collection : une ligne par possession avec le prix de sa finition (USD, TCGplayer) ou `missingReason`, et le total exact ; détail dans [routes.md](routes.md#estimation-de-la-collection) | Session |
 | `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
 | `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |
 | `POST /goals`, `PATCH /goals/:id`, `DELETE /goals/:id` | Crée, remplace le nom et les cartes, supprime un objectif ; détail dans [routes.md](routes.md#objectifs-et-wishlist) | Session |
@@ -388,16 +389,17 @@ refuse de remplacer des valeurs texte ou des photos contradictoires : elles doiv
 alors être réconciliées manuellement sans perte de données. Utiliser `npm run
 migrate:deploy`, pas `migrate dev` ni une remise à zéro de cette base.
 
-`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` et
-`test/history-db.e2e-spec.ts` contre un vrai
+`npm run test:db` exécute les specs `*-db.e2e-spec.ts` (inventaire, historique, objectifs,
+statistiques, estimation) contre un vrai
 PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.
 Il est ignoré tant que `TEST_DATABASE_URL` n'est pas défini. Préparer une base
 jetable dans cet ordre : (0) les schémas `catalog`, `collection` et `history`,
-(1) la migration `0_init_catalog` du dépôt catalog-sync,
-(2) `test/db/catalog-seed.sql`, (3) les `prisma/migrations/*/migration.sql` de ce
+(1) toutes les migrations du dépôt catalog-sync (de `0_init_catalog` à
+`20261118130000_card_prices`, qui crée `catalog.card_prices`),
+(2) `test/db/catalog-seed.sql` puis `test/db/card-prices-seed.sql`, (3) les `prisma/migrations/*/migration.sql` de ce
 dépôt. Les migrations du catalogue appartiennent à catalog-sync
 (`docs/migrations-catalogue.md` chez eux) et passent avant celles de Core.
-Le modèle `Card` de `prisma/schema.prisma` est une copie de celui de catalog-sync :
+Les modèles `Card` et `CardPrice` de `prisma/schema.prisma` sont une copie de ceux de catalog-sync :
 `prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma`
 doit rendre une migration vide.
 
@@ -415,9 +417,11 @@ et export partagé est disponible sur cette branche. Contrats et preuves :
 - Historique de la collection (`GET /history/events`, lecture seule) : acquisitions, retraits,
   corrections et imports confirmés.
 - Statistiques de la collection (`GET /collection/statistics`, livré).
+- Estimation de la collection (`GET /collection/valuation`, livré) : prix `market` TCGplayer par finition,
+  lus dans `catalog.card_prices` (écrite par catalog-sync).
 - Compatibilité d’échange complète avec une application externe à démontrer
   au-delà des tests du modèle CSV officiel et du format partagé livré ici.
 - File `catalog-sync`, avec les travaux `sync` et `verify`.
 
-Les prix, les amis, la restauration de l'historique et les notifications push
-sont hors MVP.
+Les amis, la restauration de l'historique et les notifications push sont hors MVP.
+Les prix ne servent qu'à l'estimation de la collection : pas de suivi ni d'historique de prix.
