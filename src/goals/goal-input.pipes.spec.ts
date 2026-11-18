@@ -121,6 +121,26 @@ describe('CreateGoalPipe', () => {
     ]);
   });
 
+  it('says CARD_NOT_FOUND, never DUPLICATE_CARD, for several entries without a cardId', () => {
+    const errors = errorsOf(() =>
+      pipe.transform({
+        name: 'Ma wishlist',
+        kind: 'custom',
+        targets: [
+          { cardId: '', targetQuantity: 1, priority: 'high' },
+          { cardId: '', targetQuantity: 1, priority: 'high' },
+          { targetQuantity: 1, priority: 'high' },
+        ],
+      }),
+    );
+
+    expect(errors).toEqual([
+      { field: 'targets[0].cardId', code: 'CARD_NOT_FOUND' },
+      { field: 'targets[1].cardId', code: 'CARD_NOT_FOUND' },
+      { field: 'targets[2].cardId', code: 'CARD_NOT_FOUND' },
+    ]);
+  });
+
   it('refuses a body that is not an object', () => {
     expect(errorsOf(() => pipe.transform([]))).toEqual([
       { field: 'body', code: 'INVALID' },

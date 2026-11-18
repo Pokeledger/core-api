@@ -171,6 +171,59 @@ Un paramètre inconnu ou invalide donne `400`. Les critères de carte (`name`, `
 Ces ordres se calculent sur les possessions retenues du compte, en mémoire, puis la page est chargée : adapté
 à un inventaire personnel, à revoir pour de très gros volumes. `pageSize` va de 1 à 100 (défaut 20).
 
+### `GET /collection/sets`
+
+La vue « Par extension » de l'application : **une ligne par extension**, avec les premières cartes possédées,
+pour qu'une extension lointaine ne demande pas de charger les cartes de celles qui la précèdent. Mêmes règles et
+mêmes erreurs `400` que `GET /collection/items`, avec ces paramètres seulement : `name`, `rarity`,
+`nationalPokedexNumber`, `finish`, `quantity`, `minQuantity`, `page`, `pageSize` et `sort`. Les filtres réduisent
+les cartes de chaque ligne : une extension sans carte correspondante n'est pas listée. `setId` ne s'applique pas
+(un rayon est une extension) et, comme tout paramètre inconnu, donne `400`.
+
+- **Pagination par extension** : `page` (≥ 1, défaut 1) et `pageSize` (1 à 100, défaut 20). `total` est le nombre
+  d'extensions, pas de cartes.
+- **Ordre (`sort`)** : `name` (défaut) : nom de l'extension sans casse, puis `setId` ; les cartes personnelles
+  (sans extension) en dernier. `cards` : le plus de **cartes** possédées d'abord ; `cards_asc` : le moins d'abord ;
+  à égalité, l'ordre de `name`. Tout autre `sort` donne `400`.
+- **Une ligne** : `setId` et `setName` (absents pour les cartes personnelles), `cardCount` (nombre de **cartes**
+  que le compte possède de l'extension, une carte en deux finitions compte une fois) et `items` : les possessions
+  des **10 premières cartes** par numéro de collection (les finitions d'une carte ensemble), dans la forme d'une
+  possession de `GET /collection/items`. Au-delà de 10 cartes, l'application ouvre
+  `GET /collection/items?setId=<setId>&sort=set` (`setId=personal` pour les cartes personnelles), qui donne les
+  mêmes possessions dans le même ordre.
+
+```json
+{
+  "items": [
+    { "setId": "swsh3", "setName": "Darkness Ablaze", "cardCount": 2, "items": [ { "id": "12", "...": "..." } ] },
+    { "cardCount": 1, "items": [ { "id": "15", "...": "..." } ] }
+  ],
+  "page": 1,
+  "pageSize": 10,
+  "total": 2
+}
+```
+
+### `GET /collection/summary`
+
+Les totaux des possessions retenues par les **mêmes filtres** que `GET /collection/items`, sur toute la
+collection et non sur une page : `name`, `setId`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`,
+`minQuantity`. `page`, `pageSize`, `sort` et `cardId` ne s'appliquent pas et donnent `400`.
+
+```json
+{ "copies": 412, "distinctCards": 287, "duplicates": 38 }
+```
+
+| Champ | Règle |
+| --- | --- |
+| `copies` | Somme des quantités (exemplaires), entier qui peut dépasser 32 bits |
+| `distinctCards` | Cartes différentes : une carte possédée en deux finitions compte une fois |
+| `duplicates` | Somme de `max(quantité - 1, 0)` par possession (par carte ET finition) |
+
+Une collection vide donne `200` avec trois zéros. Comme la liste, ces deux routes lisent les possessions
+retenues du compte en mémoire : adapté à un inventaire personnel (environ 10 000 cartes), à revoir pour de très
+gros volumes.
+
 ### `PATCH /collection/items/:id`
 
 ```json
@@ -239,6 +292,46 @@ que le classeur (`404` sinon). Un corps qui contient une `quantity` est refusé 
 ```json
 { "id": 3, "binderId": 7, "itemId": 12, "position": 0 }
 ```
+
+### Lectures enrichies et sauvegarde de l'ordre (P2A26E1-159)
+
+Android peut activer le nouveau format avec l'en-tête
+`X-PokeLedger-Binders-Version: 2` sur les deux lectures. La version Android qui
+utilise `CoreV1BinderRoutes` reçoit toujours un tableau et des identifiants
+numériques en omettant cet en-tête et les nouveaux paramètres.
+
+| Route | Format enrichi |
+| --- | --- |
+| `GET /binders?name=…&cardId=…` | `{items: [{id, name, cardCount, possessionIds, color, revision}]}`. Le compteur couvre toutes les entrées. `possessionIds` liste uniquement les possessions de la carte filtrée et vaut `[]` sans filtre de carte. |
+| `GET /binders/:binderId?sort=…` | `{id, name, color, revision, sort, entries, coverage}`. Chaque entrée contient `{id, position, possession}`. |
+| `PUT /binders/:binderId/order` | `{ "entryIds": ["12", "18"], "expectedRevision": 4 }`. Renvoie le détail en ordre `custom`, avec la nouvelle révision. |
+
+Les identifiants d'entrée et de possession sont des chaînes. La position exposée
+commence à 1, comme dans les DTO Android. Les routes historiques d'items
+continuent à utiliser les positions stockées à partir de 0. `cardId` et `sort`
+activent aussi le format enrichi sur leurs routes respectives. Le tri par défaut
+est `custom`. Les autres valeurs sont `number`, `lineage`, `name`, `set`,
+`rarity`, `finish` et `pokedex`. Un tri de lecture conserve les positions
+personnelles. La couverture de lignée compte les cartes distinctes avec une
+lignée connue dans le catalogue actif. Elle vaut `null` pour les autres tris.
+La personnalisation de couleur et les métadonnées de photo relèvent des contrats
+N1 et A3. Ce format retourne actuellement `color: null`, `photoUrl: null` et
+`cover: false`.
+
+La liste envoyée à `PUT /order` contient exactement une fois chaque identifiant
+d'entrée actuel. `[]` est valide pour un classeur vide. Une liste invalide
+renvoie `400 INVALID_ORDER`, une révision dépassée `409 REVISION_CONFLICT`, et
+un classeur inconnu ou privé `404`. La révision commence à 0. Les changements
+d'entrées, y compris les suppressions en cascade depuis l'inventaire, changent
+la révision. Le client relit le détail après un conflit avant de proposer un
+nouvel enregistrement.
+
+Pour migrer Android, utiliser les DTO enrichis sur les GET avec l'en-tête
+ci-dessus, puis envoyer les identifiants de **BinderEntry** et la révision du
+détail au PUT global. La route historique de déplacement unitaire reste
+disponible durant cette migration. Appliquer la migration Prisma avant de
+déployer cette version de Core.
+
 # Aperçu d’import CSV
 
 `POST /collection/imports/preview` attend une session Bearer et un formulaire
@@ -295,10 +388,10 @@ ni écriture de stock implicite. Les snapshots expirés ne sont pas appliqués.
 `GET /history/events?type=import&order=desc&limit=20&cursor=...` retourne
 `{items:[{id,type:"import",occurredAt,summary}],nextCursor}`. Bearer obligatoire,
 compte courant uniquement ; `limit` 1–50 ; ordre `asc|desc`, date puis id.
-Le curseur est lié au compte et à l’ordre ; invalide/incompatible :
-`400 INVALID_CURSOR`. Un événement contient le bilan, sans carte, finition ou delta.
-Cette livraison couvre les événements d’import uniquement, pas les autres familles
-d’historique de la tâche A2.
+Un curseur illisible donne `400 INVALID_CURSOR`. Un événement contient le bilan, sans carte,
+finition ou delta. La même route sert aussi les acquisitions, retraits et corrections
+(`type=acquisition|removal|correction`, ou sans `type` pour tout le flux) : voir
+`routes.md`, section Historique.
 
 ## Format commun avec l’export
 

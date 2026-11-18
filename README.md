@@ -6,8 +6,9 @@ d'authentification et les workers sont des services distincts.
 
 > **État du projet : en développement.** Le catalogue, l'inventaire, les classeurs,
 > les sessions et l'intégration avec le worker `catalog-sync` sont implémentés.
-> Les objectifs (et la wishlist) et l'import CSV avec aperçu sont aussi implémentés.
-> L'historique complet et les statistiques restent à faire.
+> L'historique de la collection est lisible (`GET /history/events`, lecture seule) : un seul flux pour
+> les acquisitions, retraits, corrections et imports confirmés. Les objectifs (et la wishlist), les
+> statistiques et l'import CSV avec aperçu sont aussi implémentés.
 
 ## Architecture cible
 
@@ -43,12 +44,17 @@ La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
 gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
 Core et les droits d'accès par service restent à définir.
 
-Le schéma Prisma de ce dépôt décrit les cartes du catalogue, les modèles
-`Item`, `Binder` et `BinderCard` du schéma `collection` et les modèles `Objective` et
-`ObjectiveCard` du schéma `goals` (aucune progression stockée). `collection.items` porte
+Le schéma Prisma de ce dépôt décrit les cartes du catalogue, les modèles `Item`, `Binder`, `BinderCard` et
+`InventoryImport` du schéma `collection`, `ImportEvent` et `MovementEvent` du schéma `history`, et les modèles
+`Objective` et `ObjectiveCard` du schéma `goals` (aucune progression stockée). `collection.items` porte
 la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
 qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
-défaut, virtuel : il n'a aucune ligne dans `Binder`. Les autres champs
+défaut, virtuel : il n'a aucune ligne dans `Binder`. L'historique vit dans le
+schéma `history` : `history.movement_events` garde un événement par acquisition, retrait ou
+correction validé, écrit dans la même transaction que la mutation ; `history.import_events` garde
+un événement par import confirmé. Les deux prennent leur `id` dans la même séquence
+(`history.event_id_seq`), pour qu'un identifiant ne soit jamais partagé et que l'ordre reste total.
+Les autres champs
 indicatifs issus d'un exemple JSON restent ignorés par le client. Les migrations
 se lancent avec `npm run migrate:deploy` (ou l'image Docker cible `migrate`), avec la
 connexion `core_svc`, **après** les migrations du catalogue (repo catalog-sync). Ne lancez
@@ -174,11 +180,14 @@ existante.
 | `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |
 | `POST /goals`, `PATCH /goals/:id`, `DELETE /goals/:id` | Crée, remplace le nom et les cartes, supprime un objectif ; détail dans [routes.md](routes.md#objectifs-et-wishlist) | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
+| `GET /collection/sets` | Inventaire par extension : une ligne par extension, paginée, avec ses premières cartes | Session |
+| `GET /collection/summary` | Totaux de la collection filtrée : exemplaires, cartes différentes, doubles | Session |
 | `PATCH /collection/items/:id` | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte | Session |
 | `PUT /collection/items/:id` | Remplace la photo personnelle (`multipart/form-data`, champ `photo`) | Session |
 | `GET /collection/items/:id/photo` | Récupère la photo personnelle | Session |
 | `DELETE /collection/items/:id/photo` | Supprime la photo personnelle | Session |
 | `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
+| `GET /history/events` | Historique de la collection par curseur (`limit`, `cursor`, `type`, `order`) : `{ items, nextCursor }` ; lecture seule | Session |
 | `GET /binders?name=...` | Liste les classeurs de l'utilisateur | Session |
 | `POST /binders` | Crée un classeur (`name`, `complete`) | Session |
 | `GET /binders/:binderId` | Détail d'un classeur | Session |
@@ -188,6 +197,7 @@ existante.
 | `POST /binders/:binderId/items` | Lie une possession (`itemId`) à la fin du classeur, sans doublon | Session |
 | `PUT /binders/:binderId/items/:itemId` | Change la position (`position`) | Session |
 | `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
+| `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
 | `POST /catalog/verify` | Vérifie une carte ou une extension auprès de catalog-sync | Session en base |
 | `POST /admin/catalog/sync` | Lance une synchronisation | Session en base, rôle `admin` |
 | `GET /admin/catalog/sync/:id` | Consulte la synchronisation identifiée par `runId` | Session en base, rôle `admin` |
@@ -372,10 +382,12 @@ refuse de remplacer des valeurs texte ou des photos contradictoires : elles doiv
 alors être réconciliées manuellement sans perte de données. Utiliser `npm run
 migrate:deploy`, pas `migrate dev` ni une remise à zéro de cette base.
 
-`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` contre un vrai
+`npm run test:db` exécute `test/inventory-db.e2e-spec.ts` et
+`test/history-db.e2e-spec.ts` contre un vrai
 PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.
 Il est ignoré tant que `TEST_DATABASE_URL` n'est pas défini. Préparer une base
-jetable dans cet ordre : (1) la migration `0_init_catalog` du dépôt catalog-sync,
+jetable dans cet ordre : (0) les schémas `catalog`, `collection` et `history`,
+(1) la migration `0_init_catalog` du dépôt catalog-sync,
 (2) `test/db/catalog-seed.sql`, (3) les `prisma/migrations/*/migration.sql` de ce
 dépôt. Les migrations du catalogue appartiennent à catalog-sync
 (`docs/migrations-catalogue.md` chez eux) et passent avant celles de Core.
@@ -393,7 +405,10 @@ et export partagé est disponible sur cette branche. Contrats et preuves :
   de cartes sont ceux du fournisseur (ex. `swsh3-136`), traités comme opaques.
 - Inventaire et classeurs virtuels, sans modification des quantités par les
   classeurs. Finitions : `normal`, `holo` et `reverse`.
-- Objectifs et wishlist avec leur progression (livrés) ; historique et statistiques.
+- Objectifs et wishlist avec leur progression (livrés).
+- Historique de la collection (`GET /history/events`, lecture seule) : acquisitions, retraits,
+  corrections et imports confirmés.
+- Statistiques de la collection (`GET /collection/statistics`, livré).
 - Compatibilité d’échange complète avec une application externe à démontrer
   au-delà des tests du modèle CSV officiel et du format partagé livré ici.
 - File `catalog-sync`, avec les travaux `sync` et `verify`.

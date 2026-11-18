@@ -1,8 +1,10 @@
 -- Objectifs et wishlist (RM-GOL-01 a 12). Une wishlist est un objectif de type `wishlist`.
 -- Aucune progression n'est stockee : elle est recalculee a chaque lecture (RM-GOL-12).
--- Le schema `goals` est normalement cree par l'infra (postgres/init) ; il est cree ici
--- s'il manque pour qu'une base vierge se migre seule.
-CREATE SCHEMA IF NOT EXISTS "goals";
+--
+-- PREREQUIS : le schema `goals` (cree par l'infra, postgres/init/01-init.sh, au nom de core_svc)
+-- et les tables `catalog.cards` et `catalog.sets`. Cette migration ne cree PAS le schema : le role
+-- core_svc, qui migre, n'a pas le droit CREATE sur la base, et `CREATE SCHEMA IF NOT EXISTS` echoue
+-- alors avec « permission denied for database » meme quand le schema existe deja.
 
 -- CreateEnum
 CREATE TYPE "goals"."GoalKind" AS ENUM ('wishlist', 'set', 'custom');

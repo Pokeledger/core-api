@@ -108,7 +108,7 @@ function targetsOf(value: unknown, errors: FieldError[]): GoalTargetInput[] {
       // RM-GOL-08 : un doublon est refuse, jamais fusionne ni additionne.
       errors.push({ field: field('cardId'), code: 'DUPLICATE_CARD' });
     }
-    seen.add(cardId);
+    if (cardId !== '') seen.add(cardId);
     const quantityCode = quantityError(target.targetQuantity);
     if (quantityCode) {
       errors.push({ field: field('targetQuantity'), code: quantityCode });

@@ -24,6 +24,7 @@ function setup() {
       deleteMany: jest.fn(),
     },
     $transaction: jest.fn(),
+    $executeRaw: jest.fn(),
   };
   prisma.$transaction.mockImplementation(
     (operation: (tx: typeof prisma) => unknown) => operation(prisma),
@@ -285,5 +286,138 @@ describe('BindersService items in a binder', () => {
     expect(prisma.binderCard.deleteMany).toHaveBeenCalledWith({
       where: { binderId: 7, itemId: 3 },
     });
+  });
+});
+
+describe('BindersService order', () => {
+  it('rejects a stale revision before updating positions', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.updateMany.mockResolvedValue({ count: 0 });
+    prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+
+    await expect(
+      service.saveOrder(USER_A, 7, {
+        entryIds: [3],
+        expectedRevision: 1,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'REVISION_CONFLICT' } });
+    expect(prisma.binderCard.findMany).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('rejects an entry from outside the binder before updating positions', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+    prisma.binderCard.findMany.mockResolvedValue([{ id: 4 }]);
+
+    await expect(
+      service.saveOrder(USER_A, 7, {
+        entryIds: [3],
+        expectedRevision: 1,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'INVALID_ORDER' } });
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('writes the complete order once and reads the result in the transaction', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+    prisma.binderCard.findMany.mockResolvedValue([{ id: 4 }, { id: 3 }]);
+    prisma.$executeRaw.mockResolvedValue(2);
+    prisma.binder.findFirst.mockResolvedValue({
+      id: 7,
+      name: 'Binder',
+      revision: 2,
+      cards: [],
+    });
+
+    await expect(
+      service.saveOrder(USER_A, 7, {
+        entryIds: [3, 4],
+        expectedRevision: 1,
+      }),
+    ).resolves.toMatchObject({ id: '7', revision: 2, sort: 'custom' });
+    expect(prisma.$executeRaw).toHaveBeenCalledWith(
+      expect.any(Array),
+      '[3,4]',
+      7,
+    );
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'Serializable',
+    });
+  });
+});
+
+describe('BindersService enriched reads', () => {
+  it('reports the full count and only the requested card possessions', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.findMany.mockResolvedValue([
+      {
+        id: 7,
+        name: 'Eevee',
+        revision: 3,
+        _count: { cards: 4 },
+        cards: [{ itemId: 18 }, { itemId: 20 }],
+      },
+    ]);
+
+    await expect(
+      service.listSummaries(USER_A, { cardId: 'swsh3-136' }),
+    ).resolves.toEqual({
+      items: [
+        {
+          id: '7',
+          name: 'Eevee',
+          revision: 3,
+          color: null,
+          cardCount: 4,
+          possessionIds: ['18', '20'],
+        },
+      ],
+    });
+  });
+
+  it('sorts the view while keeping the original positions and integrated quantities', async () => {
+    const { prisma, service } = setup();
+    const card = {
+      id: 'a',
+      ownerId: null,
+      name: 'A',
+      collectionNumber: '10',
+      pokedexNumbers: [],
+    };
+    const first = {
+      id: 3,
+      position: 0,
+      item: { id: 14, quantity: 3, finish: 'holo', card },
+    };
+    const second = {
+      id: 4,
+      position: 1,
+      item: {
+        ...first.item,
+        id: 15,
+        card: { ...card, id: 'b', collectionNumber: '2' },
+      },
+    };
+    prisma.binder.findFirst.mockResolvedValue({
+      id: 7,
+      name: 'Binder',
+      revision: 3,
+      cards: [first, second],
+    });
+
+    const sorted = await service.readDetail(USER_A, 7, 'number');
+    expect(sorted.entries).toMatchObject([
+      { id: '4', position: 2 },
+      {
+        id: '3',
+        position: 1,
+        possession: { id: '14', quantity: 3, duplicates: 2 },
+      },
+    ]);
+    const personal = await service.readDetail(USER_A, 7, 'custom');
+    expect(personal.entries.map(({ id }) => id)).toEqual(['3', '4']);
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 });
