@@ -317,11 +317,29 @@ Les critères de carte de `GET /catalog/cards` sont **les mêmes** que ceux de `
 correspondance exacte sans casse, `nationalPokedexNumber` (numéro national, entier ≥ 1) et
 `secret` (`true` ou `false` ; une valeur inconnue n'est pas « secrète »).
 S'ajoute `type`, propre au catalogue : un élément du tableau `types`, appliqué
-en mémoire après les autres filtres en base. Plusieurs filtres sont combinés
-avec « et ». Les `%`, `_` et `\` saisis sont des caractères ordinaires, pas des
+en mémoire après les autres filtres en base ; `finish` (`normal`, `holo` ou `reverse`)
+garde les cartes dont `availableFinishes` contient cette finition (seul un `false` explicite du
+fournisseur la retire, RM-INV-03). Plusieurs filtres sont combinés
+avec « et ». `number` est le numéro imprimé de la carte (sans le total), en égalité sans casse :
+`4a` trouve `4A` ; il n'ignore pas les zéros initiaux (`004` ne trouve pas `4`). Les `%`, `_` et `\` saisis sont des caractères ordinaires, pas des
 jokers. Un paramètre vide (`name=`) ou répété est refusé (`400`), comme les
-paramètres inconnus ; les filtres de possession (`finish`, `minQuantity`,
-`doublesOnly`) n'existent que pour l'inventaire. Les requêtes filtrées
+paramètres inconnus ; les filtres de possession (`minQuantity`, `doublesOnly`) n'existent
+que pour l'inventaire. Une valeur invalide de `finish` ou `sort` donne `400`, et `finish` ou
+`sort` ne se combinent pas avec `collectorNumber` ou `pokedexNumber`.
+
+**Ordre.** Sans `sort` (ou avec `sort=relevance`, qui n'a pas de classement propre côté Core),
+l'ordre est naturel : identifiant d'extension, puis numéro de collection lu comme un nombre
+(`sv3pt5-2` avant `sv3pt5-10`), puis texte du numéro (`TG02`, numéros sans chiffres, après),
+puis identifiant. Les cartes personnelles (sans extension) viennent en dernier. `sort=name_asc`
+trie par nom sans casse, puis identifiant. L'ordre est total : deux pages consécutives ne se
+chevauchent pas. Il est calculé en mémoire sur les colonnes d'ordre des cartes qui
+correspondent (tout le catalogue visible sans filtre) ; seule la page
+demandée est ensuite lue en entier.
+
+Chaque carte de la liste, du détail et de `/match` porte `isSecret` (`true`, `false` ou `null`
+si le fournisseur ne le dit pas, RM-CAT-05), comme `CatalogCardDto` du frontend. Les cartes des
+vues d'inventaire (`GET /collection/items`) n'ont pas ce champ ; classeurs et objectifs le
+portent déjà. Les requêtes filtrées
 supposent que les colonnes correspondantes existent dans `catalog.cards`.
 
 ### Correspondance après un scan
