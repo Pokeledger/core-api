@@ -44,6 +44,7 @@ Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
 | `GET /catalogue/cards` | Alias de la liste de cartes |
 | `GET /catalogue/cards/match` | Alias de la correspondance du scan |
 | `GET /catalogue/cards/:id` | Alias du détail d'une carte |
+| `GET /catalog/rarities` | `200` avec `{ items: [{ name, rank }] }`, sans pagination |
 | `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, releaseDate, supported }] }`, sans pagination |
 | `GET /pokemon` | `200` : `{ items: [{ nationalPokedexNumber, name }] }`, trié par numéro, sans pagination |
 
@@ -57,6 +58,14 @@ en égalité sans casse. `sort` vaut `relevance` (défaut) ou `name_asc` (nom sa
 identifiant) ; sans `sort`, l'ordre est naturel : extension, puis numéro de collection
 numérique (2 avant 10), puis identifiant. Une valeur invalide donne `400`. Chaque carte du
 catalogue porte `isSecret` (`true`, `false` ou `null` si le fournisseur ne le dit pas).
+
+`GET /catalog/rarities` liste les raretés filtrables des cartes officielles
+actives. Les variantes de casse sont regroupées. Les valeurs absentes,
+vides ou entourées d’espaces sont omises. Le rang croissant place les
+raretés les plus rares d’abord, puis les raretés non classées par nom.
+Chaque `name` est utilisable dans le filtre `rarity`, qui compare les noms
+par égalité sans distinction de casse, comme le catalogue Android simulé.
+`Rare`, `Rare Holo` et `Rare Holo VMAX` sont donc trois choix distincts.
 
 `GET /catalog/cards/match` accepte uniquement `name`, `collectorNumber`
 (`numéro/total`), `pokedexNumber` (entier de 1 à 1500), `page` et `pageSize`.
