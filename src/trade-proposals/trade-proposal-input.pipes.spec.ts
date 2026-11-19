@@ -105,6 +105,18 @@ describe('CreateProposalPipe', () => {
       'INVALID',
     ],
     [
+      {
+        offerId: OFFER,
+        quantity: 1,
+        offeredItems: [
+          { itemId: '01', quantity: 1 },
+          { itemId: 1, quantity: 2 },
+        ],
+      },
+      'offeredItems',
+      'INVALID',
+    ],
+    [
       { offerId: OFFER, quantity: 1, offeredItems: [null] },
       'offeredItems',
       'INVALID',

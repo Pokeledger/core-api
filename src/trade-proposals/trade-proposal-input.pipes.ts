@@ -113,13 +113,16 @@ function offeredItemsOf(value: unknown, errors: FieldError[]) {
   for (const raw of value as unknown[]) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return invalid();
     const { itemId, quantity } = raw as Body;
-    const key =
+    const rawKey =
       typeof itemId === 'string' || typeof itemId === 'number'
         ? String(itemId).trim()
         : '';
+    // Doublon juge sur l'entier lu ('01' et 1 sont le meme objet), sinon sur le texte.
+    const parsed = itemIdOf(itemId);
+    const key = parsed === null ? rawKey : String(parsed);
     if (!key || !isPositiveInt4(quantity) || seen.has(key)) return invalid();
     seen.add(key);
-    items.push({ itemId: itemIdOf(itemId), quantity });
+    items.push({ itemId: parsed, quantity });
   }
   return items;
 }
