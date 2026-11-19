@@ -28,9 +28,13 @@ export class SocialGraphService {
     );
   }
 
-  async areFriends(a: string, b: string): Promise<boolean> {
+  async areFriends(
+    a: string,
+    b: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<boolean> {
     if (a === b) return false;
-    const found = await this.prisma.friendship.findUnique({
+    const found = await db.friendship.findUnique({
       where: { userLowId_userHighId: friendshipKey(a, b) },
       select: { userLowId: true },
     });
@@ -59,9 +63,10 @@ export class SocialGraphService {
   async canView(
     viewerId: string,
     profile: { id: string; visibility: 'public' | 'private' },
+    db?: Prisma.TransactionClient,
   ): Promise<boolean> {
     if (profile.id === viewerId || profile.visibility === 'public') return true;
-    return this.areFriends(viewerId, profile.id);
+    return this.areFriends(viewerId, profile.id, db);
   }
 
   // Filtre Prisma des offres visibles du compte : les siennes, celles des profils publics,

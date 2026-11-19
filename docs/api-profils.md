@@ -36,5 +36,18 @@ le schéma existant `collection`.
 
 Pour vérifier le contrat HTTP sur une base de test migrée, définir
 `TEST_DATABASE_URL` et exécuter `npm run test:e2e -- --runInBand profiles-db.e2e-spec`.
-La consultation détaillée d'autrui et les règles d'amitié sont suivies dans
-P2A26E1-62.
+
+## Consultation visiteur (P2A26E1-62)
+
+Routes en lecture seule, avec session Bearer :
+
+- `GET /profiles/{profileId}` renvoie `id`, `username`, `displayName`, `visibility` et `avatarUrl`.
+- `GET /profiles/{profileId}/binders?page=1&pageSize=30` renvoie `items`, `page`, `pageSize` et `total`. Les classeurs sont triés par nom puis identifiant.
+- `GET /profiles/{profileId}/binders/{binderId}?page=1&pageSize=30` renvoie le nom et les entrées paginées dans l'ordre du propriétaire. Chaque entrée expose la carte catalogue, la finition et le chemin de la photo si disponible.
+- `GET /profiles/{profileId}/binders/{binderId}/entries/{entryId}/photo` revérifie les droits et renvoie l'image avec `Cache-Control: private, no-store`. Le client doit résoudre le chemin contre l'URL de Core et transmettre la session à cette route.
+
+Chaque appel vérifie l'accès au profil. Un profil inaccessible renvoie `404 PROFILE_NOT_FOUND`. Le détail d'un classeur absent ou rattaché à un autre profil renvoie `404 BINDER_NOT_FOUND`. Les réponses visiteurs excluent les informations de contact, les identifiants de possession et les données de stock.
+
+La pagination démarre à 1, avec 20 résultats par défaut et 100 au maximum.
+
+Un compte connecté peut consulter un profil public. Pour un profil privé, l'accès est réservé au propriétaire et à ses amis. La visibilité et l’amitié sont relues à chaque page et pour chaque photo. Les seuls agrégats exposés sont les compteurs des classeurs visitables (`cardCount` et `total`). Le stock, les doubles, la valeur et les statistiques privées restent réservés au propriétaire.

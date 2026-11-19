@@ -221,8 +221,9 @@ attente dans un sens ou l'autre). `GET /friend-requests` sans `direction` valide
 FRIEND_REQUEST_NOT_FOUND` (inconnue ou le compte n'est pas le destinataire), `409 INVALID_TRANSITION`
 (déjà traitée) ; accepter crée l'amitié dans la même transaction. `DELETE /friends/:profileId` : `404
 FRIEND_NOT_FOUND`. Un identifiant qui n'est pas un UUID répond comme un inconnu (`404`). Retirer un ami
-fait disparaître aussitôt ses offres privées pour le compte (la visibilité suit l'amitié). Hors de ce
-ticket : `GET /profiles/:id/binders` et `/binders/:binderId` (classeurs d'autrui).
+fait disparaître aussitôt ses offres privées pour le compte (la visibilité suit l'amitié).
+Les [classeurs et photos consultables](docs/api-profils.md#consultation-visiteur-p2a26e1-62)
+suivent la même règle d'accès, vérifiée à chaque requête.
 
 ## Vérification et synchronisation du catalogue
 
