@@ -192,7 +192,12 @@ describe('Trade offers over HTTP (e2e, mocked Prisma)', () => {
     // (premier appel d'un compte, mémorisé 10 minutes) et le service peuvent chacun en faire un.
     expect(prisma.profile.createMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ id: MOCK_USER_A_ID }),
+        // Le pseudo vient de la session (jeton simulé du compte A) : id, pseudo et nom affiché.
+        data: {
+          id: MOCK_USER_A_ID,
+          username: 'TrainerA',
+          displayName: 'TrainerA',
+        },
         skipDuplicates: true,
       }),
     );
