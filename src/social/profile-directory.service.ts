@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 // Les comptes sont connus de Core par leur profil. Un compte qui agit (offre, demande d'ami,
 // proposition) doit donc en avoir un : on le cree au premier passage, avec le pseudo de la
 // session Auth (la seule source du pseudo), et on garde ce pseudo aligne. Le nom affiche et la
-// revision ne bougent pas. Meme regle que ProfilesService.
+// revision ne bougent pas. Source unique : ProfilesService l'utilise aussi.
 @Injectable()
 export class ProfileDirectory {
   constructor(private readonly prisma: PrismaService) {}
