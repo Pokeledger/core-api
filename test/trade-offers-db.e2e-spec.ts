@@ -359,20 +359,30 @@ describeDb('Trade offers against a real PostgreSQL', () => {
 
       expect(await idsFor(buyer)).toEqual([kept.id]);
 
+      // Une autre offre, d'une autre quantite, dont le stock suffit : elle reste visible quand
+      // la premiere devient indisponible (une branche SQL par quantite, pas de liste d'ids).
+      const other = await offerOf(seller, 'sv1-1', 'holo', 2);
+      expect(await idsFor(buyer)).toEqual(
+        expect.arrayContaining([kept.id, other.id]),
+      );
+
       // Le stock tombe sous la quantite offerte : le proprietaire la voit `unavailable`, les
       // autres comptes ne la voient plus (liste comme detail).
       await prisma.item.updateMany({
         where: { userId: seller, cardId: 'swsh3-136' },
         data: { quantity: 1 },
       });
-      expect(await idsFor(buyer)).toEqual([]);
+      expect(await idsFor(buyer)).toEqual([other.id]);
       expect(await codeOf(offers.findById(sess(buyer), kept.id))).toBe(
         'OFFER_NOT_FOUND',
       );
       const own = await offers.list(sess(seller), { page: 1, pageSize: 20 });
-      expect(own.items.map((o) => [o.id, o.status])).toEqual([
-        [kept.id, 'unavailable'],
-      ]);
+      expect(own.items.map((o) => [o.id, o.status])).toEqual(
+        expect.arrayContaining([
+          [kept.id, 'unavailable'],
+          [other.id, 'active'],
+        ]),
+      );
     } finally {
       await clean(seller, buyer);
     }
