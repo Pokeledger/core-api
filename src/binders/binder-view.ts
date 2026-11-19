@@ -3,6 +3,7 @@ import { CARD_WITH_SET, toCardView } from '../cards/card-view';
 import { rarityRank } from '../cards/rarity-rank';
 import { FINISHES } from '../collection/finish';
 import { WITHOUT_IMAGE } from '../collection/items.service';
+import { photoUrlOf } from '../collection/item-photo';
 
 export const BINDER_SORTS = [
   'custom',
@@ -18,7 +19,10 @@ export type BinderSort = (typeof BINDER_SORTS)[number];
 
 export const BINDER_ENTRIES = {
   include: {
-    item: { include: { card: { include: CARD_WITH_SET } }, omit: WITHOUT_IMAGE },
+    item: {
+      include: { card: { include: CARD_WITH_SET } },
+      omit: WITHOUT_IMAGE,
+    },
   },
 } as const satisfies Prisma.Binder$cardsArgs;
 
@@ -158,7 +162,7 @@ export function binderDetail(
         finish: item.finish,
         quantity: item.quantity,
         duplicates: Math.max(0, item.quantity - 1),
-        photoUrl: null,
+        photoUrl: photoUrlOf(item.id, item.photoUpdatedAt),
         cover: false,
       },
     })),
