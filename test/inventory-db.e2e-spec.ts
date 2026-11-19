@@ -131,6 +131,38 @@ describeDb('Inventory against a real PostgreSQL', () => {
     );
   });
 
+  it('increments binder metadata revision once on changes and keeps it on no-ops', async () => {
+    const user = randomUUID();
+    const binder = await binders.create(user, {
+      name: 'Colors',
+      complete: false,
+    });
+    try {
+      const changed = await binders.update(user, binder.id, {
+        color: '#123ABC',
+      });
+      expect(changed).toMatchObject({
+        color: '#123ABC',
+        revision: binder.revision + 1,
+      });
+      const same = await binders.update(user, binder.id, { color: '#123ABC' });
+      expect(same.revision).toBe(changed.revision);
+      const removed = await binders.update(user, binder.id, { color: null });
+      expect(removed).toMatchObject({
+        color: null,
+        revision: changed.revision + 1,
+      });
+      const multiple = await binders.update(user, binder.id, {
+        name: 'Renamed',
+        complete: true,
+        color: '#000000',
+      });
+      expect(multiple.revision).toBe(removed.revision + 1);
+    } finally {
+      await binders.remove(user, binder.id);
+    }
+  });
+
   it('stores binder color and accepts only one concurrent finish per card and binder', async () => {
     const user = randomUUID();
     const normal = await add(user, 'swsh3-136', 'normal');

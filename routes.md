@@ -157,14 +157,22 @@ L'inventaire est le classeur virtuel par défaut et n'a pas de `binderId`.
 | Méthode et route | Corps ou paramètres | Réponse |
 | --- | --- | --- |
 | `GET /binders` | `name` facultatif | `200` : classeurs du compte |
-| `POST /binders` | `name`, `complete` | `201` : classeur créé |
+| `POST /binders` | `name` requis, `complete` et `color` facultatifs | `201` : classeur créé |
 | `GET /binders/:binderId` | — | `200` : classeur |
-| `PUT /binders/:binderId` | Au moins un de `name`, `complete` | `200` : classeur modifié |
+| `PUT /binders/:binderId` | Au moins un de `name`, `complete`, `color` | `200` : classeur modifié |
 | `DELETE /binders/:binderId` | — | `200` : `{ "deleted": true }` ; les possessions restent |
 | `GET /binders/:binderId/items` | — | `200` : liens et possessions dans l'ordre manuel |
 | `POST /binders/:binderId/items` | `{ "itemId": 12 }` | `201` : lien, ajouté à la fin sans doublon |
 | `PUT /binders/:binderId/items/:itemId` | `{ "position": 0 }` | `200` : lien déplacé |
 | `DELETE /binders/:binderId/items/:itemId` | — | `200` : `{ "deleted": true }` |
+
+Le nom accepte de 1 à 100 caractères après retrait des espaces aux extrémités,
+avec le même calcul de longueur qu’Android. La création exige un nom et la
+modification peut l’omettre. Les valeurs manquantes ou vides pour un nom requis
+renvoient `400 VALIDATION_FAILED` avec `errors: [{ field: "name", code: "REQUIRED" }]`.
+Un nom de plus de 100 caractères renvoie `TOO_LONG` pour le champ `name`.
+Un changement de nom, de statut `complete` ou de couleur augmente la révision de
+1 par mise à jour. Réappliquer les mêmes valeurs conserve la révision.
 
 ## Objectifs et wishlist
 
