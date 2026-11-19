@@ -386,7 +386,6 @@ describeDb('Friends and public profiles against a real PostgreSQL', () => {
 
   it('fills owner_id on offers created before the profile, and leaves other accounts alone', async () => {
     const items = new ItemsService(prisma, new StubCatalogVerifier());
-    const offers = new TradeOffersService(prisma);
     const owner = {
       userId: randomUUID(),
       username: tag(),
@@ -411,13 +410,12 @@ describeDb('Friends and public profiles against a real PostgreSQL', () => {
       scanned: false,
     });
     try {
-      const ownOffer = await offers.create(owner.userId, {
-        itemId: Number(ownItem.item.id),
-        quantity: 1,
+      // Offres anciennes : posees sans profil, donc sans owner_id (comme avant le correctif).
+      const ownOffer = await prisma.tradeOffer.create({
+        data: { itemId: Number(ownItem.item.id), quantity: 1 },
       });
-      const otherOffer = await offers.create(stranger.userId, {
-        itemId: Number(otherItem.item.id),
-        quantity: 1,
+      const otherOffer = await prisma.tradeOffer.create({
+        data: { itemId: Number(otherItem.item.id), quantity: 1 },
       });
       const ownerIdOf = (id: string) =>
         prisma.tradeOffer
