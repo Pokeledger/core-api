@@ -75,12 +75,14 @@ describe('CardFiltersPipe', () => {
     expect(() => pipe.transform(query)).toThrow(BadRequestException);
   });
 
-  it.each([{ finish: 'holo' }, { sort: 'name_asc' }])(
-    'does not combine %j with scan parameters',
-    (extra) => {
-      expect(() =>
-        pipe.transform({ collectorNumber: '1/2', ...extra }),
-      ).toThrow(BadRequestException);
+  it.each([{ collectorNumber: '1/2' }, { pokedexNumber: '133' }])(
+    'does not combine finish or sort with the scan parameters %j',
+    (scan) => {
+      for (const extra of [{ finish: 'holo' }, { sort: 'name_asc' }]) {
+        expect(() => pipe.transform({ ...scan, ...extra })).toThrow(
+          BadRequestException,
+        );
+      }
     },
   );
 
