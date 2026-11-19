@@ -336,7 +336,9 @@ describeDb('Trade offers against a real PostgreSQL', () => {
       ).resolves.toMatchObject({ id: offer.id });
 
       await setVisibility(seller, 'private');
-      await prisma.friendship.deleteMany({});
+      await prisma.friendship.deleteMany({
+        where: friendshipKey(seller, friend),
+      });
       expect(await idsFor(friend)).toEqual([]);
       expect(await codeOf(offers.findById(sess(friend), offer.id))).toBe(
         'OFFER_NOT_FOUND',
