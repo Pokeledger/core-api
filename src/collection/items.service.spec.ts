@@ -563,6 +563,7 @@ describe('ItemsService.list', () => {
       finish: 'holo',
       quantity: 3,
       duplicates: 2,
+      photoUrl: null,
       scanned: false,
       cover: false,
     });
