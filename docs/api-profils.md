@@ -1,8 +1,14 @@
 # Profil du compte connecté · P2A26E1-11
 
-Les routes exigent une session Bearer valide. À la première lecture, Core crée un
-profil privé avec le pseudo Auth comme nom affiché, sans message de contact ni
-avatar, à la révision `0`. Le pseudo et l'identifiant viennent de la session.
+Les routes exigent une session Bearer valide. Dès la première requête authentifiée de
+n'importe quelle route protégée (P2A26E1-177), Core crée un profil privé avec le pseudo Auth
+comme nom affiché, sans message de contact ni avatar, à la révision `0` : un compte qui n'a
+encore ouvert aucun écran social est donc déjà trouvé par pseudo. Le pseudo et l'identifiant
+viennent de la session, et le pseudo du profil suit celui de la session. La création est
+idempotente et sans course (`INSERT … ON CONFLICT DO NOTHING`). Le garde ne consulte la base
+qu'à la première requête d'un compte dans le processus, quand son pseudo change ou toutes les
+10 minutes ; une panne de cette création est journalisée et ne fait pas échouer la requête.
+`GET /health/live`, les routes publiques et les réponses `401` ne créent rien.
 
 | Méthode | Route | Entrée |
 | --- | --- | --- |
@@ -36,5 +42,5 @@ le schéma existant `collection`.
 
 Pour vérifier le contrat HTTP sur une base de test migrée, définir
 `TEST_DATABASE_URL` et exécuter `npm run test:e2e -- --runInBand profiles-db.e2e-spec`.
-La consultation détaillée d'autrui et les règles d'amitié sont suivies dans
-P2A26E1-62.
+La lecture du profil d'un autre compte (`GET /profiles/:profileId`), la recherche par pseudo
+et les amis sont décrites dans [routes.md](../routes.md#amis-et-profils-publics-p2a26e1-59).

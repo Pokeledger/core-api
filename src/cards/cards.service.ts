@@ -2,7 +2,13 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { cardNotFound } from '../common/api-errors';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { CARD_WITH_SET, toCardView, type CardView } from './card-view';
+import {
+  CARD_WITH_SET,
+  toCatalogCardView,
+  type CatalogCardView,
+} from './card-view';
+import { orderCards, type CardSort } from './card-order';
+import type { FinishName } from '../collection/finish';
 import {
   buildCardWhere,
   DEFAULT_PAGE_SIZE,
@@ -13,6 +19,8 @@ import { rarityRank } from './rarity-rank';
 
 export interface CardFilters extends CardCriteria, Partial<Pagination> {
   type?: string;
+  finish?: FinishName;
+  sort?: CardSort;
   collectorNumber?: string;
   pokedexNumber?: number;
 }
@@ -24,10 +32,23 @@ interface CardMatchInput {
 }
 
 export interface CardPage {
-  items: CardView[];
+  items: CatalogCardView[];
   page: number;
   pageSize: number;
   total: number;
+}
+
+// RM-INV-03 / A18 : la finition est offerte sauf si le fournisseur dit `false`
+// (comme `availableFinishesOf` dans card-view.ts).
+const FINISH_COLUMN = {
+  normal: 'hasNormal',
+  holo: 'hasHolo',
+  reverse: 'hasReverse',
+} as const;
+
+function finishCondition(finish: FinishName): Prisma.CardWhereInput {
+  const column = FINISH_COLUMN[finish];
+  return { OR: [{ [column]: true }, { [column]: null }] };
 }
 
 @Injectable()
@@ -154,7 +175,7 @@ export class CardsService {
     const cardsById = new Map(rows.map((card) => [card.id, card]));
     const items = ids.flatMap((id) => {
       const card = cardsById.get(id);
-      return card ? [toCardView(card)] : [];
+      return card ? [toCatalogCardView(card)] : [];
     });
     return { items, page, pageSize, total: Number(result.total) };
   }
@@ -174,40 +195,42 @@ export class CardsService {
       OR: [{ ownerId: null }, { ownerId: userId }],
     };
     const criteria = buildCardWhere(filters);
-    // `AND` : le critere `secret=false` utilise lui aussi un `OR`.
+    // `AND` : `secret=false` et la finition utilisent chacun un `OR`.
+    const conditions: Prisma.CardWhereInput[] = [
+      visible,
+      ...(Object.keys(criteria).length === 0 ? [] : [criteria]),
+      ...(filters.finish === undefined
+        ? []
+        : [finishCondition(filters.finish)]),
+    ];
     const where: Prisma.CardWhereInput =
-      Object.keys(criteria).length === 0
-        ? visible
-        : { AND: [visible, criteria] };
+      conditions.length === 1 ? visible : { AND: conditions };
     const page = filters.page ?? 1;
     const pageSize = filters.pageSize ?? DEFAULT_PAGE_SIZE;
     const skip = (page - 1) * pageSize;
 
-    if (filters.type === undefined) {
-      const [total, rows] = await this.prisma.$transaction([
-        this.prisma.card.count({ where }),
-        this.prisma.card.findMany({
-          where,
-          include: CARD_WITH_SET,
-          orderBy: { id: 'asc' },
-          skip,
-          take: pageSize,
-        }),
-      ]);
-      return { items: rows.map(toCardView), page, pageSize, total };
-    }
-
-    // `type` (type d'energie) est compare sans casse sur un tableau : on filtre les
-    // identifiants en memoire, puis on ne charge en entier que la page demandee.
-    const type = filters.type.toLowerCase();
-    const matching = (
-      await this.prisma.card.findMany({
-        where,
-        select: { id: true, types: true },
-        orderBy: { id: 'asc' },
-      })
-    ).filter((card) =>
-      card.types.some((cardType) => cardType.toLowerCase() === type),
+    // Le numero de collection se trie comme un nombre ("2" avant "10") : la base ne
+    // renvoie que les colonnes utiles a l'ordre et a `type`, l'ordre se fait ici, puis
+    // on ne charge en entier que la page demandee. `type` (type d'energie) est compare
+    // sans casse sur un tableau, donc filtre ici aussi.
+    const type = filters.type?.toLowerCase();
+    const candidates = await this.prisma.card.findMany({
+      where,
+      select: {
+        id: true,
+        name: true,
+        setId: true,
+        collectionNumber: true,
+        types: true,
+      },
+    });
+    const matching = orderCards(
+      type === undefined
+        ? candidates
+        : candidates.filter((card) =>
+            card.types.some((cardType) => cardType.toLowerCase() === type),
+          ),
+      filters.sort,
     );
     const pageIds = matching.slice(skip, skip + pageSize).map(({ id }) => id);
     const rows =
@@ -221,7 +244,7 @@ export class CardsService {
     return {
       items: pageIds.flatMap((id) => {
         const row = byId.get(id);
-        return row ? [toCardView(row)] : [];
+        return row ? [toCatalogCardView(row)] : [];
       }),
       page,
       pageSize,
@@ -229,7 +252,7 @@ export class CardsService {
     };
   }
 
-  async findById(userId: string, id: string): Promise<CardView> {
+  async findById(userId: string, id: string): Promise<CatalogCardView> {
     if (!id.trim() || id === '.' || id === '..') {
       throw new BadRequestException('Invalid card ID');
     }
@@ -239,6 +262,6 @@ export class CardsService {
       include: CARD_WITH_SET,
     });
     if (!card) throw cardNotFound();
-    return toCardView(card);
+    return toCatalogCardView(card);
   }
 }

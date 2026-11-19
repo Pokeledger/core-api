@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
+import { FirstCallProfile } from './first-call-profile';
 import { ROLES_KEY } from './roles.decorator';
 import type { AuthenticatedSession, Role } from './session';
 import { SessionLookup } from './session-lookup';
@@ -34,6 +35,7 @@ export class SessionGuard implements CanActivate {
   constructor(
     private readonly lookup: SessionLookup,
     private readonly reflector: Reflector,
+    private readonly firstCall: FirstCallProfile,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -49,6 +51,8 @@ export class SessionGuard implements CanActivate {
     if (!session) {
       throw unauthorized();
     }
+    // Tout compte authentifie a un profil, meme s'il n'a encore ouvert aucun ecran social.
+    await this.firstCall.ensureOnce(session);
 
     const roles = this.reflector.getAllAndOverride<Role[] | undefined>(
       ROLES_KEY,

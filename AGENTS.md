@@ -40,8 +40,8 @@ vérification par requêtes API, doc et contrats à jour · ne jamais déclarer 
 ## Ce repo : `pokeledger-core-api`
 
 Core vérifie la session (`auth.sessions`, lecture seule), expose le métier (catalogue, inventaire, classeurs, objectifs, historique, statistiques, import/export,
-routes `/admin/*` réservées au rôle `admin`) et lit le catalogue dans la base locale. Règles métier : `RM-CAT`, `RM-SCN`, `RM-INV`,
-`RM-BND`, `RM-GOL`, `RM-HIS`, `RM-STA`, `RM-IMX`, `RM-ACC-14/15`. Le reste de ce fichier est propre à Core (en anglais).
+profils, amis, offres et propositions d'échange, routes `/admin/*` réservées au rôle `admin`) et lit le catalogue dans la base locale. Règles métier : `RM-CAT`, `RM-SCN`, `RM-INV`,
+`RM-BND`, `RM-GOL`, `RM-HIS`, `RM-STA`, `RM-IMX`, `RM-SOC`, `RM-SEC-04/06`, `RM-ACC-14/15`. Le reste de ce fichier est propre à Core (en anglais).
 
 
 ## Project context
@@ -58,7 +58,9 @@ Do not treat planned features as already implemented.
 - Auth and Core are separate NestJS deployments. Auth alone handles accounts,
   login, sessions and the `auth` PostgreSQL schema. Core must not write `auth.*`, must read
   only `auth.sessions` (SELECT, never `auth.users`) and must not expose `/auth/*` endpoints.
-- Core handles catalog, collection, goals, history **and import/export (a Core module)**.
+- Core handles catalog, collection, goals, history, **import/export (a Core module)** and the **social marketplace**
+  (profiles, friends, trade offers, trade proposals: `src/profiles/`, `src/social/`, `src/friends/`, `src/trade-offers/`,
+  `src/trade-proposals/`).
   `catalog-sync` is a separate worker, not exposed over HTTP. **Core never calls Cardex**:
   it reads the local `catalog` schema and asks catalog-sync (Redis job `verify`) to check Cardex.
 - The target is one PostgreSQL database with domain schemas (`auth`, `catalog`,
@@ -78,6 +80,16 @@ Do not treat planned features as already implemented.
   their `id` from the same sequence `history.event_id_seq`, so an id is never shared and the order
   (date, then id) stays total. `GET /history/events` (one controller, `src/history/`) reads both as one
   flow; the contract is the frontend's `docs/api/history.md`.
+  The marketplace models also live in schema `collection` (migrations `20261118111000_add_profiles`,
+  `20261118120000_trade_offers`, `20261118130000_marketplace_social`): `Profile` (`id` = the Auth user id, **no SQL foreign key to
+  `auth.users`**; created on first use from the session, `username` copied from `auth.sessions`; `visibility`
+  `public` | `private`, default `private`; `displayName`, `contactMessage`, avatar bytes, `revision`), `FriendRequest`, `Friendship`
+  (one row per pair, `userLowId < userHighId`), `TradeOffer`, `TradeProposal` and `TradeProposalCard` (a snapshot of the cards
+  offered in return). Visibility is decided in one place, `SocialGraphService`: a public profile is seen by every signed-in account,
+  a private one by its friends, everyone sees their own; offers follow their owner's profile. **Nothing in the marketplace ever
+  changes `collection.items`** (an offer, a proposal or an acceptance never moves stock). A trade contact (`GET /trade-proposals/:id/contact`)
+  is shown only to the two participants of an **accepted** proposal and comes from Core's `Profile`, never from `auth.users`.
+  Contracts: the frontend's `docs/api/trades-contract.md`, `social-contract.md` and `profile-contract.md`; routes in `routes.md`.
   Migrations run with
   `npm run migrate:deploy` (Docker target `migrate`) as `core_svc`, after catalog-sync's. The journal
   lives in schema `collection` and is created first by `prisma/init-migration-journal.sql`
@@ -101,7 +113,9 @@ Do not treat planned features as already implemented.
   confirmed idempotent apply; merge only (never overwrite). The file format is still to be proven
   against an external app (see infra docs, RM-IMX-02). The only queue is `catalog-sync`
   (jobs `sync`, `verify`).
-- Friends, history restore and push notifications are outside the MVP. Prices exist only to estimate
+- History restore and push notifications are outside the MVP. Friends, profiles, trade offers and trade proposals are implemented
+  (see above); **not implemented**: reading another account's binders or inventory (`GET /profiles/:id/binders`), the physical-exchange
+  confirmation (`completed`: no route, `status=completed` only returns an empty page) and any stock movement caused by an exchange. Prices exist only to estimate
   the collection (`GET /collection/valuation`): Core reads `catalog.card_prices` (TCGplayer `market`,
   USD, per finish, written by catalog-sync), never Cardex; no price tracking or history.
   Consult the architecture document before implementing new behavior.

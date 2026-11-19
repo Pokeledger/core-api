@@ -8,7 +8,9 @@ d'authentification et les workers sont des services distincts.
 > les sessions et l'intégration avec le worker `catalog-sync` sont implémentés.
 > L'historique de la collection est lisible (`GET /history/events`, lecture seule) : un seul flux pour
 > les acquisitions, retraits, corrections et imports confirmés. Les objectifs (et la wishlist), les
-> statistiques et l'import CSV avec aperçu sont aussi implémentés.
+> statistiques et l'import CSV avec aperçu sont aussi implémentés. Le marketplace d'échange est implémenté :
+> profil du compte, amis, offres d'échange visibles selon la visibilité du profil et propositions d'échange
+> avec contact après acceptation (aucun stock n'est modifié par un échange).
 
 ## Architecture cible
 
@@ -20,7 +22,7 @@ une base PostgreSQL, organisée par schémas, tandis que Core et le worker
 | Composant | Responsabilité prévue |
 | --- | --- |
 | Auth | Comptes, connexion, renouvellement des jetons et schéma `auth` |
-| Core API | Catalogue, collection, objectifs, historique et import/export |
+| Core API | Catalogue, collection, objectifs, historique, import/export, profils, amis et échanges |
 | Worker `catalog-sync` | Seul service à parler à Cardex : synchronisation du catalogue en anglais et vérifications unitaires |
 
 Le worker `catalog-sync` n'est pas exposé publiquement en HTTP. Les travaux
@@ -40,16 +42,18 @@ présente les livrables et contraintes du projet de cours.
 ## Base de données
 
 La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
-`collection`, `goals` et `history`. Les modèles et migrations métier sont
-gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
-Core et les droits d'accès par service restent à définir.
+`collection`, `goals` et `history`. Core gère les migrations de `collection`, `goals` et
+`history` (rôle `core_svc`), catalog-sync celles de `catalog`, Auth celles de `auth`.
 
 Le schéma Prisma de ce dépôt décrit les cartes du catalogue, les modèles `Item`, `Binder`, `BinderCard` et
-`InventoryImport` du schéma `collection`, `ImportEvent` et `MovementEvent` du schéma `history`, et les modèles
+`InventoryImport` du schéma `collection`, les modèles du marketplace (`Profile`, `FriendRequest`, `Friendship`,
+`TradeOffer`, `TradeProposal`, `TradeProposalCard`, aussi dans `collection`), `ImportEvent` et `MovementEvent` du schéma `history`, et les modèles
 `Objective` et `ObjectiveCard` du schéma `goals` (aucune progression stockée). `collection.items` porte
 la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
 qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
-défaut, virtuel : il n'a aucune ligne dans `Binder`. L'historique vit dans le
+défaut, virtuel : il n'a aucune ligne dans `Binder`. Le marketplace ne modifie jamais `collection.items` :
+une offre, une proposition ou son acceptation ne déplacent aucun stock. Un profil a l'identifiant du compte Auth
+(pas de clé étrangère SQL vers `auth.users`) ; il est privé par défaut. L'historique vit dans le
 schéma `history` : `history.movement_events` garde un événement par acquisition, retrait ou
 correction validé, écrit dans la même transaction que la mutation ; `history.import_events` garde
 un événement par import confirmé. Les deux prennent leur `id` dans la même séquence
@@ -82,6 +86,7 @@ Modifiez `.env` avec les paramètres de votre base :
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
 | `PORT` | Port HTTP ; `3000` par défaut |
+| `CORE_PUBLIC_URL` | Adresse publique de Core (ex. `https://core.example.com`), base des `photoUrl` des possessions. Sans elle, `photoUrl` vaut `null` |
 
 Le port PostgreSQL est configuré dans `DATABASE_URL`. Les routes du catalogue
 supposent que les migrations de catalog-sync ont créé la table `catalog.cards`.
@@ -176,15 +181,16 @@ existante.
 | `GET /catalogue/cards`, `/catalogue/cards/match`, `/catalogue/cards/:id` | Alias des trois routes de catalogue ci-dessus | Session |
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
 | `POST /collection/items/local` | Crée ou réutilise une carte locale et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) | Session |
-| `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `supported`) | Session |
+| `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `releaseDate`, `supported`) ; filtre `name`, tri `sort` | Session |
 | `GET /pokemon` | Espèces Pokémon du catalogue (`nationalPokedexNumber`, `name`), filtres `name` et `nationalPokedexNumber`, non paginée ; détail dans [routes.md](routes.md) | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
 | `GET /collection/sets` | Inventaire par extension : une ligne par extension, paginée, avec ses premières cartes | Session |
 | `GET /collection/summary` | Totaux de la collection filtrée : exemplaires, cartes différentes, doubles | Session |
 | `PATCH /collection/items/:id` | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte | Session |
-| `PUT /collection/items/:id` | Remplace la photo personnelle (`multipart/form-data`, champ `photo`) | Session |
+| `PUT /collection/items/:id/photo` | Remplace la photo personnelle (`multipart/form-data`, partie `image`, JPEG/PNG/WebP) ; rend la possession complète | Session |
+| `PUT /collection/items/:id` | Ancienne route de photo (champ `photo`), dépréciée ; rend `{ "updated": true }` | Session |
 | `GET /collection/items/:id/photo` | Récupère la photo personnelle | Session |
-| `DELETE /collection/items/:id/photo` | Supprime la photo personnelle | Session |
+| `DELETE /collection/items/:id/photo` | Supprime la photo personnelle ; rend la possession complète | Session |
 | `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
 | `GET /history/events` | Historique de la collection par curseur (`limit`, `cursor`, `type`, `order`) : `{ items, nextCursor }` ; lecture seule | Session |
 | `GET /binders?name=...` | Liste les classeurs de l'utilisateur | Session |
@@ -198,7 +204,7 @@ existante.
 | `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
 | `POST /trade-offers` | Déclare une offre d'échange sur une de ses possessions (`itemId`, `quantity` ≤ stock) ; une offre active par possession | Session |
 | `GET /trade-offers` | Offres actives visibles du compte (siennes, profils publics, amis), filtres `cardId`, `setId`, `name`, `rarity`, `finish`, `nationalPokedexNumber`, `ownerId`, `matchesMyWishlist`, paginées | Session |
-| `GET /trade-offers/:id` | Détail d'une offre active visible du compte (sinon `404`) | Session |
+| `GET /trade-offers/:id` | Détail d'une offre active visible du compte ; relue aussi, même retirée ou indisponible, par le demandeur et le propriétaire d'une proposition qui la vise (sinon `404`) | Session |
 | `PATCH /trade-offers/:id` | Change la quantité (`quantity`, `expectedRevision`) | Session |
 | `DELETE /trade-offers/:id?expectedRevision=` | Retire l'offre ; le stock n'est jamais modifié | Session |
 | `POST /trade-proposals` | Propose d'acheter des copies d'une offre visible, avec ou sans cartes en retour (`offerId`, `quantity`, `offeredItems`) ; aucun stock modifié | Session |
@@ -209,6 +215,8 @@ existante.
 | `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
 | `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |
 | `POST /goals`, `PATCH /goals/:id`, `DELETE /goals/:id` | Crée, remplace le nom et les cartes, supprime un objectif ; détail dans [routes.md](routes.md#objectifs-et-wishlist) | Session |
+| `GET /profiles/me`, `PATCH /profiles/me` | Profil du compte connecté (créé privé au premier accès) ; modification avec `expectedRevision` ; détail dans [docs/api-profils.md](docs/api-profils.md) | Session |
+| `PUT /profiles/me/avatar`, `DELETE /profiles/me/avatar`, `GET /profiles/avatars/:avatarId` | Avatar du profil (JPEG, 5 Mio au plus) ; lecture par tout compte connecté qui connaît l'URL versionnée | Session |
 | `GET /profiles/:profileId` | Profil public d'un compte (`404 PROFILE_NOT_FOUND` si inconnu ou privé et non ami) | Session |
 | `GET /profiles?username=` | Recherche de comptes par sous-chaîne de pseudo : `{ profile, canView, relationship }` ; détail dans [routes.md](routes.md#amis-et-profils-publics-p2a26e1-59) | Session |
 | `POST /friend-requests`, `GET /friend-requests?direction=` | Envoie une demande d'ami (`recipientId`) ; liste les demandes en attente reçues ou envoyées | Session |
@@ -293,7 +301,11 @@ curl 'http://localhost:3000/catalog/cards/swsh3-136' -H "Authorization: Bearer $
 
 `GET /sets` lit directement `catalog.sets`, sans dépendre des cartes associées :
 une extension sans carte apparaît aussi dans la liste. `printedTotal` reprend
-`CatalogSet.total`; les extensions sont triées par nom sans casse, puis par `id`.
+`CatalogSet.total`; `releaseDate` est la date de sortie `AAAA-MM-JJ` (`catalog.sets.release_date`),
+`null` si la source n'en donne pas. `?name=` garde les extensions dont le nom contient le texte (sans casse).
+`?sort=release_date_desc` (défaut) met les plus récentes d'abord et les dates inconnues à la fin ;
+`?sort=name_asc` trie par nom sans casse. À critère égal : nom, puis `id`.
+Une valeur invalide ou un paramètre inconnu donne `400 VALIDATION_FAILED`.
 Le modèle `CatalogSet` ne stocke pas le statut `supported` de RM-CAT-09. En
 l'absence de ce champ et d'une règle de statut exploitable dans les données locales,
 la réponse fixe `supported` à `true` pour chaque extension du catalogue. Cette
@@ -302,6 +314,7 @@ pas à elle seule que toutes ses cartes sont disponibles.
 
 ```sh
 curl 'http://localhost:3000/sets' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/sets?name=scarlet&sort=name_asc' -H "Authorization: Bearer $TOKEN"
 curl 'http://localhost:3000/catalog/cards?setId=sv3pt5&page=1&pageSize=20' -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -317,11 +330,29 @@ Les critères de carte de `GET /catalog/cards` sont **les mêmes** que ceux de `
 correspondance exacte sans casse, `nationalPokedexNumber` (numéro national, entier ≥ 1) et
 `secret` (`true` ou `false` ; une valeur inconnue n'est pas « secrète »).
 S'ajoute `type`, propre au catalogue : un élément du tableau `types`, appliqué
-en mémoire après les autres filtres en base. Plusieurs filtres sont combinés
-avec « et ». Les `%`, `_` et `\` saisis sont des caractères ordinaires, pas des
+en mémoire après les autres filtres en base ; `finish` (`normal`, `holo` ou `reverse`)
+garde les cartes dont `availableFinishes` contient cette finition (seul un `false` explicite du
+fournisseur la retire, RM-INV-03). Plusieurs filtres sont combinés
+avec « et ». `number` est le numéro imprimé de la carte (sans le total), en égalité sans casse :
+`4a` trouve `4A` ; il n'ignore pas les zéros initiaux (`004` ne trouve pas `4`). Les `%`, `_` et `\` saisis sont des caractères ordinaires, pas des
 jokers. Un paramètre vide (`name=`) ou répété est refusé (`400`), comme les
-paramètres inconnus ; les filtres de possession (`finish`, `minQuantity`,
-`doublesOnly`) n'existent que pour l'inventaire. Les requêtes filtrées
+paramètres inconnus ; les filtres de possession (`minQuantity`, `doublesOnly`) n'existent
+que pour l'inventaire. Une valeur invalide de `finish` ou `sort` donne `400`, et `finish` ou
+`sort` ne se combinent pas avec `collectorNumber` ou `pokedexNumber`.
+
+**Ordre.** Sans `sort` (ou avec `sort=relevance`, qui n'a pas de classement propre côté Core),
+l'ordre est naturel : identifiant d'extension, puis numéro de collection lu comme un nombre
+(`sv3pt5-2` avant `sv3pt5-10`), puis texte du numéro (`TG02`, numéros sans chiffres, après),
+puis identifiant. Les cartes personnelles (sans extension) viennent en dernier. `sort=name_asc`
+trie par nom sans casse, puis identifiant. L'ordre est total : deux pages consécutives ne se
+chevauchent pas. Il est calculé en mémoire sur les colonnes d'ordre des cartes qui
+correspondent (tout le catalogue visible sans filtre) ; seule la page
+demandée est ensuite lue en entier.
+
+Chaque carte de la liste, du détail et de `/match` porte `isSecret` (`true`, `false` ou `null`
+si le fournisseur ne le dit pas, RM-CAT-05), comme `CatalogCardDto` du frontend. Les cartes des
+vues d'inventaire (`GET /collection/items`) n'ont pas ce champ ; classeurs et objectifs le
+portent déjà. Les requêtes filtrées
 supposent que les colonnes correspondantes existent dans `catalog.cards`.
 
 ### Correspondance après un scan
@@ -354,8 +385,7 @@ Pour compatibilité, `GET /catalog/cards` utilise aussi ce classement si
 `collectorNumber` ou `pokedexNumber` est fourni, sans les autres filtres du
 catalogue (sauf `name`). Avec `name` seul, il garde sa recherche habituelle.
 La photo et son téléversement ne sont pas pris en charge par cette route.
-La photo personnelle d'une possession est gérée par `PUT /collection/items/:id`,
-et par `GET` et `DELETE /collection/items/:id/photo` ; voir
+La photo personnelle d'une possession est gérée par `PUT`, `GET` et `DELETE /collection/items/:id/photo` ; voir
 [le contrat d'inventaire](docs/api-inventaire.md#photo-dune-possession).
 
 ### Synchronisation du catalogue
@@ -399,7 +429,7 @@ alors être réconciliées manuellement sans perte de données. Utiliser `npm ru
 migrate:deploy`, pas `migrate dev` ni une remise à zéro de cette base.
 
 `npm run test:db` exécute les specs `*-db.e2e-spec.ts` (inventaire, historique, objectifs,
-statistiques, estimation) contre un vrai
+statistiques, estimation, Pokémon, profils, amis, offres et propositions d'échange) contre un vrai
 PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.
 Il est ignoré tant que `TEST_DATABASE_URL` n'est pas défini. Préparer une base
 jetable dans cet ordre : (0) les schémas `catalog`, `collection` et `history`,
@@ -431,6 +461,10 @@ et export partagé est disponible sur cette branche. Contrats et preuves :
 - Compatibilité d’échange complète avec une application externe à démontrer
   au-delà des tests du modèle CSV officiel et du format partagé livré ici.
 - File `catalog-sync`, avec les travaux `sync` et `verify`.
+- Marketplace d'échange (livré) : profil (visibilité `public` ou `private`, privé par défaut, message de contact,
+  avatar), demandes d'ami et amis, offres d'échange sur ses possessions, propositions d'échange
+  (accepter, refuser, annuler) et contact des deux participants une fois la proposition acceptée. Routes : [routes.md](routes.md#amis-et-profils-publics-p2a26e1-59).
+  Pas encore livré : la lecture des classeurs ou de l'inventaire d'un autre compte et la confirmation de l'échange physique.
 
-Les amis, la restauration de l'historique et les notifications push sont hors MVP.
+La restauration de l'historique et les notifications push sont hors MVP.
 Les prix ne servent qu'à l'estimation de la collection : pas de suivi ni d'historique de prix.

@@ -45,7 +45,8 @@ un `{ "field", "code" }` pour certaines erreurs de champ (contrat Android, `docs
 | `404` | `NOT_FOUND` | autre ressource absente (classeur, route inconnue) |
 | `409` | `QUANTITY_OVERFLOW` | le total d'une possession dépasserait 2 147 483 647 |
 | `409` | `CONFLICT` | carte retirée du catalogue ; carte locale qui existe déjà au catalogue |
-| `413` | `PAYLOAD_TOO_LARGE` | photo supérieure à 5 Mio |
+| `413` | `PHOTO_TOO_LARGE` | photo supérieure à 5 Mio |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` | photo qui n'est pas un vrai JPEG, PNG ou WebP (type déclaré refusé, ou contenu qui ne correspond pas) |
 | `503` | `SERVICE_UNAVAILABLE` | vérification du catalogue impossible (panne, quota, délai de 3 s dépassé) |
 | `500` | `INTERNAL_ERROR` | erreur inattendue, sans détail |
 
@@ -77,10 +78,18 @@ Forme lue par l'application Android (`PossessionDto`) :
   "finish": "holo",
   "quantity": 5,
   "duplicates": 4,
+  "photoUrl": "https://core.example.com/collection/items/12/photo?v=1763553600000",
   "scanned": false,
   "cover": false
 }
 ```
+
+`photoUrl` est `null` sans photo personnelle. Sinon c'est l'URL **absolue** de
+`GET /collection/items/:id/photo`, construite avec `CORE_PUBLIC_URL` (voir plus bas), suivie de `?v=` et de la date d'envoi
+de la photo en millisecondes : l'URL change à chaque remplacement, donc l'application ne garde
+jamais une ancienne image en cache. Sans `CORE_PUBLIC_URL` valide, `photoUrl` vaut `null`.
+Le même `photoUrl` est dans toutes les lectures de possession (inventaire, rayons, ajout, modification,
+couverture, photo) et dans `possession` du détail de classeur v2.
 
 - `id` est une chaîne décimale dans la réponse Android ; les routes de possession
   interprètent ce même identifiant comme un entier dans le chemin.
@@ -252,19 +261,30 @@ si la possession est déjà retirée, inconnue ou d'un autre compte.
 
 ### Photo d'une possession
 
-`PUT /collection/items/:id` remplace uniquement la photo personnelle avec un fichier
-`photo` en `multipart/form-data`. Formats JPEG et PNG uniquement, signature et
-type déclarés concordants, taille maximale 5 Mio. Réponse : `200 { "updated": true }`.
-La photo est enregistrée dans `collection.items."imageScanned"` (`BYTEA`), qui vaut `NULL` par défaut.
+`PUT /collection/items/:id/photo` remplace la photo personnelle avec la partie `image` d'un
+`multipart/form-data` (contrat Android). Formats JPEG, PNG et WebP, 5 Mio au plus. Le type est
+lu dans les **octets** (signatures PNG, JPEG, `RIFF…WEBP`) et doit concorder avec le type
+déclaré. Réponse : `200` avec la **possession complète** (`photoUrl` à jour). Erreurs : `400
+VALIDATION_FAILED` (`errors: [{ "field": "image", "code": "REQUIRED" }]`) si la partie manque,
+`413 PHOTO_TOO_LARGE`, `415 UNSUPPORTED_MEDIA_TYPE`, `404 ITEM_NOT_FOUND` (possession absente ou d'un
+autre compte). La photo est enregistrée dans `collection.items."imageScanned"` (`BYTEA`, `NULL`
+par défaut) ; la colonne `photoUpdatedAt` (`NULL` sans photo) porte la date d'envoi et versionne `photoUrl`.
 
-`GET /collection/items/:id/photo` retourne les octets et leur type d'image, ou `404`
-si la possession ou la photo est absente. `DELETE /collection/items/:id/photo`
-supprime la photo : `200 { "deleted": true }`. Ces routes nécessitent une session
-et ne donnent accès qu'aux possessions de son utilisateur. Les réponses d'inventaire
-et de classeur ne contiennent pas les octets.
+`DELETE /collection/items/:id/photo` supprime la photo et répond `200` avec la **possession
+complète** (`photoUrl: null`) ; `404 ITEM_NOT_FOUND` si la possession est absente ou d'un autre compte.
+`GET /collection/items/:id/photo` retourne les octets et leur type d'image (le paramètre `?v=` est
+ignoré), ou `404` si la possession ou la photo est absente. Ces routes nécessitent une session
+et ne donnent accès qu'aux possessions de son utilisateur. Les réponses n'envoient jamais les octets.
 
-Il n'existe pas de `PUT /collection/items/:id/photo` : l'envoi utilise le chemin
-sans `/photo`.
+**Ancienne route gardée** : `PUT /collection/items/:id` (partie `photo`) répond toujours `200 { "updated": true }`.
+Décision : aucun client connu ne s'y oppose et elle ne coûte rien ; elle partage la validation de la nouvelle
+route, donc elle accepte aussi WebP et ses refus portent les mêmes codes (`413 PHOTO_TOO_LARGE`,
+`415 UNSUPPORTED_MEDIA_TYPE`, et `400` si la partie `photo` manque). Elle est dépréciée : l'application
+utilise `PUT /collection/items/:id/photo`.
+
+**Adresse publique** : la variable d'environnement `CORE_PUBLIC_URL` (par exemple `https://core.example.com`,
+sans valeur par défaut) donne la base des URL absolues de `photoUrl`. L'application n'affiche que
+`https://` ou la route privée de son Core.
 
 Lors d'une fusion de finitions, la photo unique est conservée. Si les deux
 possessions ont une photo, la fusion est refusée (`409`) : il faut d'abord supprimer
@@ -327,9 +347,9 @@ est `custom`. Les autres valeurs sont `number`, `lineage`, `name`, `set`,
 `rarity`, `finish` et `pokedex`. Un tri de lecture conserve les positions
 personnelles. La couverture de lignée compte les cartes distinctes avec une
 lignée connue dans le catalogue actif. Elle vaut `null` pour les autres tris.
-La personnalisation de couleur et les métadonnées de photo relèvent des contrats
-N1 et A3. Ce format retourne actuellement `color: null`, `photoUrl: null` et
-`cover: false`.
+La personnalisation de couleur relève du contrat N1. Ce format retourne
+actuellement `color: null` et `cover: false` ; `photoUrl` est celui de la possession
+(voir « Une possession »).
 
 La liste envoyée à `PUT /order` contient exactement une fois chaque identifiant
 d'entrée actuel. `[]` est valide pour un classeur vide. Une liste invalide

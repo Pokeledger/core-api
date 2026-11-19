@@ -224,16 +224,82 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lFcAAAAASUVORK5CYII=',
         'base64',
       );
+      const jpeg = Buffer.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70]);
+      const webp = Buffer.concat([
+        Buffer.from('RIFF'),
+        Buffer.from([4, 0, 0, 0]),
+        Buffer.from('WEBPVP8 '),
+      ]);
+      const PHOTO_DATE = new Date('2026-11-19T12:00:00.000Z');
+      const possession = (photoUpdatedAt: Date | null) => ({
+        id: 5,
+        card: CARD,
+        finish: 'normal',
+        quantity: 2,
+        scanned: false,
+        cover: false,
+        photoUpdatedAt,
+      });
+      const part = (buffer: Buffer, contentType: string) =>
+        ['image', buffer, { filename: 'photo', contentType }] as const;
+      const savedEnv = process.env.CORE_PUBLIC_URL;
 
-      it('requires a session and writes only the authenticated user item', async () => {
+      beforeAll(() => {
+        process.env.CORE_PUBLIC_URL = 'https://core.example.test/';
+      });
+      afterAll(() => {
+        if (savedEnv === undefined) delete process.env.CORE_PUBLIC_URL;
+        else process.env.CORE_PUBLIC_URL = savedEnv;
+      });
+
+      it('requires a session', async () => {
         await request(app.getHttpServer())
-          .put('/collection/items/5')
-          .attach('photo', png, {
-            filename: 'photo.png',
-            contentType: 'image/png',
-          })
+          .put('/collection/items/5/photo')
+          .attach(...part(png, 'image/png'))
           .expect(401);
+        await request(app.getHttpServer())
+          .delete('/collection/items/5/photo')
+          .expect(401);
+        expect(prisma.item.updateMany).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['image/png', png],
+        ['image/jpeg', jpeg],
+        ['image/webp', webp],
+      ])(
+        'stores a %s photo and returns the whole possession with its photoUrl',
+        async (contentType, bytes) => {
+          prisma.item.updateMany.mockResolvedValue({ count: 1 });
+          prisma.item.findFirst.mockResolvedValue(possession(PHOTO_DATE));
+          const response = await request(app.getHttpServer())
+            .put('/collection/items/5/photo')
+            .set(asA)
+            .attach(...part(bytes, contentType))
+            .expect(200);
+          expect(response.body).toEqual({
+            id: '5',
+            card: expect.objectContaining({ id: 'swsh3-136' }),
+            finish: 'normal',
+            quantity: 2,
+            duplicates: 1,
+            scanned: false,
+            cover: false,
+            photoUrl: `https://core.example.test/collection/items/5/photo?v=${PHOTO_DATE.getTime()}`,
+          });
+          expect(prisma.item.updateMany).toHaveBeenCalledWith({
+            where: { id: 5, userId: MOCK_USER_A_ID },
+            data: {
+              imageScanned: new Uint8Array(bytes),
+              photoUpdatedAt: expect.any(Date),
+            },
+          });
+        },
+      );
+
+      it('keeps the old PUT /:id upload with its { updated: true } answer', async () => {
         prisma.item.updateMany.mockResolvedValue({ count: 1 });
+        prisma.item.findFirst.mockResolvedValue(possession(PHOTO_DATE));
         await request(app.getHttpServer())
           .put('/collection/items/5')
           .set(asA)
@@ -242,33 +308,17 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
             contentType: 'image/png',
           })
           .expect(200, { updated: true });
-        expect(prisma.item.updateMany).toHaveBeenCalledWith({
-          where: { id: 5, userId: MOCK_USER_A_ID },
-          data: { imageScanned: new Uint8Array(png) },
-        });
-      });
-
-      it('does not expose the old photo upload route', async () => {
-        await request(app.getHttpServer())
-          .put('/collection/items/5/photo')
-          .set(asA)
-          .attach('photo', png, {
-            filename: 'photo.png',
-            contentType: 'image/png',
-          })
-          .expect(404);
-        expect(prisma.item.updateMany).not.toHaveBeenCalled();
       });
 
       it('returns the original image with private headers', async () => {
-        prisma.item.findFirst.mockResolvedValue({ imageScanned: png });
+        prisma.item.findFirst.mockResolvedValue({ imageScanned: webp });
         const response = await request(app.getHttpServer())
-          .get('/collection/items/5/photo')
+          .get('/collection/items/5/photo?v=123')
           .set(asA)
-          .expect('Content-Type', 'image/png')
+          .expect('Content-Type', 'image/webp')
           .expect('Cache-Control', 'private, no-store')
           .expect(200);
-        expect(response.body).toEqual(png);
+        expect(response.body).toEqual(webp);
         expect(prisma.item.findFirst).toHaveBeenCalledWith({
           where: { id: 5, userId: MOCK_USER_A_ID },
           select: { imageScanned: true },
@@ -279,13 +329,11 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         const image = Buffer.alloc(5 * 1024 * 1024);
         png.copy(image);
         prisma.item.updateMany.mockResolvedValue({ count: 1 });
+        prisma.item.findFirst.mockResolvedValue(possession(PHOTO_DATE));
         await request(app.getHttpServer())
-          .put('/collection/items/5')
+          .put('/collection/items/5/photo')
           .set(asA)
-          .attach('photo', image, {
-            filename: 'photo.png',
-            contentType: 'image/png',
-          })
+          .attach(...part(image, 'image/png'))
           .expect(200);
       });
 
@@ -296,6 +344,12 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           .get('/collection/items/5/photo')
           .set(asB)
           .expect(404);
+        const upload = await request(app.getHttpServer())
+          .put('/collection/items/5/photo')
+          .set(asB)
+          .attach(...part(png, 'image/png'))
+          .expect(404);
+        expect(upload.body).toMatchObject({ code: 'ITEM_NOT_FOUND' });
         await request(app.getHttpServer())
           .delete('/collection/items/5/photo')
           .set(asB)
@@ -308,58 +362,109 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
             contentType: 'image/png',
           })
           .expect(404);
-        expect(prisma.item.updateMany).toHaveBeenCalledWith(
-          expect.objectContaining({ where: { id: 5, userId: MOCK_USER_B_ID } }),
-        );
+        for (const call of prisma.item.updateMany.mock.calls) {
+          expect(call[0]).toMatchObject({
+            where: { id: 5, userId: MOCK_USER_B_ID },
+          });
+        }
       });
 
-      it('rejects missing, invalid, mislabeled and oversized photos', async () => {
-        await request(app.getHttpServer())
-          .put('/collection/items/5')
+      it('answers 400 when the image part is missing', async () => {
+        const response = await request(app.getHttpServer())
+          .put('/collection/items/5/photo')
           .set(asA)
           .expect(400);
-        await request(app.getHttpServer())
-          .put('/collection/items/5')
-          .set(asA)
-          .attach('photo', Buffer.from('not an image'), {
-            filename: 'x.png',
-            contentType: 'image/png',
-          })
-          .expect(400);
-        await request(app.getHttpServer())
-          .put('/collection/items/5')
-          .set(asA)
-          .attach('photo', png, {
-            filename: 'x.jpg',
-            contentType: 'image/jpeg',
-          })
-          .expect(400);
-        await request(app.getHttpServer())
-          .put('/collection/items/5')
-          .set(asA)
-          .attach('photo', Buffer.alloc(5 * 1024 * 1024 + 1), {
-            filename: 'x.png',
-            contentType: 'image/png',
-          })
-          .expect(413);
+        expect(response.body).toMatchObject({
+          code: 'VALIDATION_FAILED',
+          errors: [{ field: 'image', code: 'REQUIRED' }],
+        });
         expect(prisma.item.updateMany).not.toHaveBeenCalled();
       });
 
-      it('clears a photo and returns 404 when no photo exists', async () => {
+      it('answers 415 UNSUPPORTED_MEDIA_TYPE for a refused type or a forged content', async () => {
+        const gif = Buffer.from('GIF89a-not-allowed');
+        const refused = [
+          part(gif, 'image/gif'),
+          part(Buffer.from('not an image'), 'image/png'),
+          part(png, 'image/jpeg'),
+          part(jpeg, 'image/webp'),
+          part(Buffer.from('RIFF\0\0\0\0WAVEfmt '), 'image/webp'),
+        ];
+        for (const attachment of refused) {
+          const response = await request(app.getHttpServer())
+            .put('/collection/items/5/photo')
+            .set(asA)
+            .attach(...attachment)
+            .expect(415);
+          expect(response.body).toMatchObject({
+            statusCode: 415,
+            code: 'UNSUPPORTED_MEDIA_TYPE',
+          });
+        }
+        expect(prisma.item.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('answers 413 PHOTO_TOO_LARGE above 5 MiB, even far above', async () => {
+        for (const extra of [1, 2048]) {
+          const image = Buffer.alloc(5 * 1024 * 1024 + extra);
+          png.copy(image);
+          const response = await request(app.getHttpServer())
+            .put('/collection/items/5/photo')
+            .set(asA)
+            .attach(...part(image, 'image/png'))
+            .expect(413);
+          expect(response.body).toMatchObject({
+            statusCode: 413,
+            code: 'PHOTO_TOO_LARGE',
+          });
+        }
+        expect(prisma.item.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('removes a photo and returns the whole possession without photoUrl', async () => {
         prisma.item.updateMany.mockResolvedValue({ count: 1 });
-        prisma.item.findFirst.mockResolvedValue({ imageScanned: null });
-        await request(app.getHttpServer())
+        prisma.item.findFirst.mockResolvedValue(possession(null));
+        const response = await request(app.getHttpServer())
           .delete('/collection/items/5/photo')
           .set(asA)
-          .expect(200, { deleted: true });
+          .expect(200);
+        expect(response.body).toMatchObject({
+          id: '5',
+          quantity: 2,
+          photoUrl: null,
+        });
+        expect(prisma.item.updateMany).toHaveBeenCalledWith({
+          where: { id: 5, userId: MOCK_USER_A_ID },
+          data: { imageScanned: null, photoUpdatedAt: null },
+        });
+      });
+
+      it('answers 404 to GET when the photo was removed', async () => {
+        prisma.item.findFirst.mockResolvedValue({ imageScanned: null });
         await request(app.getHttpServer())
           .get('/collection/items/5/photo')
           .set(asA)
           .expect(404);
-        expect(prisma.item.updateMany).toHaveBeenCalledWith({
-          where: { id: 5, userId: MOCK_USER_A_ID },
-          data: { imageScanned: null },
-        });
+      });
+
+      it('shows photoUrl in the inventory list and none without a photo', async () => {
+        prisma.item.count.mockResolvedValue(2);
+        prisma.item.findMany.mockResolvedValue([
+          possession(PHOTO_DATE),
+          { ...possession(null), id: 6 },
+        ]);
+        const response = await request(app.getHttpServer())
+          .get('/collection/items')
+          .set(asA)
+          .expect(200);
+        expect(
+          response.body.items.map(
+            (item: { photoUrl: string | null }) => item.photoUrl,
+          ),
+        ).toEqual([
+          `https://core.example.test/collection/items/5/photo?v=${PHOTO_DATE.getTime()}`,
+          null,
+        ]);
       });
     });
 
@@ -448,6 +553,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         finish: 'holo',
         quantity: 2,
         duplicates: 1,
+        photoUrl: null,
         scanned: false,
       });
       expect(prisma.item.upsert.mock.calls[0][0].create.userId).toBe(

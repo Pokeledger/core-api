@@ -210,7 +210,19 @@ describeDb('Inventory against a real PostgreSQL', () => {
     const target = await add(user, 'swsh3-136', 'holo');
     const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
     try {
-      await items.updatePhoto(user, Number(source.id), image);
+      process.env.CORE_PUBLIC_URL = 'https://core.example.test';
+      const stored = await items.updatePhoto(user, Number(source.id), image);
+      expect(stored.photoUrl).toMatch(
+        new RegExp(
+          `^https://core.example.test/collection/items/${source.id}/photo\\?v=\\d+$`,
+        ),
+      );
+      expect((await items.list(user, filters)).items[0].photoUrl).toBe(
+        stored.photoUrl,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const replaced = await items.updatePhoto(user, Number(source.id), image);
+      expect(replaced.photoUrl).not.toBe(stored.photoUrl);
       await expect(
         items.getPhoto(other, Number(source.id)),
       ).rejects.toBeInstanceOf(NotFoundException);
@@ -224,11 +236,14 @@ describeDb('Inventory against a real PostgreSQL', () => {
       expect((await items.getPhoto(user, Number(target.id))).bytes).toEqual(
         image,
       );
-      await items.removePhoto(user, Number(target.id));
+      expect(await items.removePhoto(user, Number(target.id))).toMatchObject({
+        photoUrl: null,
+      });
       await expect(
         items.getPhoto(user, Number(target.id)),
       ).rejects.toBeInstanceOf(NotFoundException);
     } finally {
+      delete process.env.CORE_PUBLIC_URL;
       await prisma.item.deleteMany({ where: { userId: user } });
     }
   });

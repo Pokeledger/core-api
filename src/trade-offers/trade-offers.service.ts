@@ -222,14 +222,29 @@ export class TradeOffersService {
     };
   }
 
-  // Une offre non visible du compte (inconnue, retiree, privee, indisponible) est un 404.
+  // Une offre non visible du compte (inconnue, retiree, privee, indisponible) est un 404, sauf
+  // pour le demandeur et le proprietaire d'une proposition qui la vise (P2A26E1-176) : ils la
+  // relisent quel que soit son statut (`withdrawn` et `unavailable` inclus). Elle reste expurgee.
   async findById(
     session: AuthenticatedSession,
     offerId: string,
   ): Promise<OfferView> {
+    const userId = session.userId;
     const offer = await this.prisma.tradeOffer.findFirst({
       where: {
-        AND: [{ id: offerId }, ...(await this.readableWhere(session.userId))],
+        AND: [
+          { id: offerId },
+          {
+            OR: [
+              {
+                proposals: {
+                  some: { OR: [{ requesterId: userId }, { ownerId: userId }] },
+                },
+              },
+              { AND: await this.readableWhere(userId) },
+            ],
+          },
+        ],
       },
       include: OFFER_INCLUDE,
     });
