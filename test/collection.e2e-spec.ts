@@ -553,6 +553,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         finish: 'holo',
         quantity: 2,
         duplicates: 1,
+        photoUrl: null,
         scanned: false,
       });
       expect(prisma.item.upsert.mock.calls[0][0].create.userId).toBe(
