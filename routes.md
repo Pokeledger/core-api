@@ -232,6 +232,45 @@ retirée), `409 REVISION_CONFLICT`. Une offre retirée n'est plus visible : `GET
 répondent `404 OFFER_NOT_FOUND` / ne la montrent pas (le `DELETE` répond déjà `{ id }`). Écart connu : `owner` ne porte que l'`id` ; le pseudo
 viendra de `auth.sessions.username` quand le ticket 11 (profil) sera fusionné.
 
+## Propositions d'échange
+
+Contrat lu par l'application : `docs/api/trades-contract.md` et `TradesApi.kt` du dépôt
+`pokeledger-frontend` (`ProposalDto`, `ProposalPageDto`, `ContactDto`). Seuls le demandeur et le
+propriétaire de l'offre voient une proposition ; pour tout autre compte elle n'existe pas (`404`).
+**Aucune route ne modifie un stock** : un échange ne change jamais les quantités.
+
+| Méthode et route | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `POST /trade-proposals` | `{ "offerId", "quantity", "offeredItems": [{ "itemId", "quantity" }] }` (`offeredItems` facultatif) | `201` : `ProposalDto` |
+| `GET /trade-proposals` | `direction=incoming\|outgoing` (obligatoire), `status` (`pending`, `accepted`, `rejected`, `cancelled`, `completed`), `page`, `pageSize` | `200` : `{ items, page, pageSize, total }`, plus récentes d'abord |
+| `GET /trade-proposals/:id` | — | `200` : `ProposalDto` |
+| `POST /trade-proposals/:id/accept` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` (`revision` + 1) |
+| `POST /trade-proposals/:id/reject` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` |
+| `POST /trade-proposals/:id/cancel` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` |
+| `GET /trade-proposals/:id/contact` | — | `200` : `{ participants: [{ profileId, username, contactMessage }] }` (demandeur puis propriétaire) |
+
+`ProposalDto` : `id`, `offerId`, `requester` et `owner` (`PublicProfile`), `quantity`, `status`
+(`pending`, `accepted`, `rejected`, `cancelled`), `revision`, `offeredCards` `[{ card, finish, quantity }]`.
+Les cartes proposées sont un instantané : jamais l'identifiant de la possession, la photo, le stock
+total ni les classeurs. Elles sont rendues par carte puis finition.
+
+Règles de création (ordre du mock) : corps (`400 VALIDATION_FAILED`, champs `quantity`,
+`offerId`, `offeredItems` avec `REQUIRED`, `NOT_INTEGER`, `NOT_POSITIVE`, `TOO_LARGE`, `INVALID` ;
+`offeredItems` refuse aussi un `itemId` en double) ; cartes proposées = possessions du demandeur,
+du catalogue, quantité ≤ stock, sinon `409 OFFER_UNAVAILABLE` ; offre visible du demandeur, sinon
+`404 OFFER_NOT_FOUND` ; sa propre offre : `400 VALIDATION_FAILED` avec `offerId: OWN_OFFER` ; offre
+active, quantité ≤ offerte et ≤ stock relu du propriétaire, sinon `409 OFFER_UNAVAILABLE`.
+
+Transitions : accepter ou refuser = propriétaire, proposition en attente ; annuler = demandeur
+si en attente, ou l'un ou l'autre une fois acceptée ; sinon `409 INVALID_TRANSITION`. Contrôles
+dans l'ordre : participant (`404 PROPOSAL_NOT_FOUND`), `409 REVISION_CONFLICT`, transition permise,
+puis, à l'acceptation, offre et stocks relus (offre active, propriétaire, demandeur : identité,
+carte, finition, quantité) sinon `409 OFFER_UNAVAILABLE`. Chaque transition ajoute 1 à `revision`
+(transaction sérialisable, rejouée en cas de course). Contact : proposition acceptée seulement,
+sinon `403 CONTACT_NOT_AVAILABLE` ; il vient des profils de Core (jamais de courriel ni de
+`auth.users`). `status=completed` est accepté et renvoie une page vide (aucune route de
+confirmation physique, N3.10). `direction` ou `status` invalide : `400`.
+
 ## Statistiques de la collection
 
 Contrat lu par l'application : `docs/api/collection-tools-contract.md` du dépôt

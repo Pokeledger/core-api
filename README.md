@@ -201,6 +201,10 @@ existante.
 | `GET /trade-offers/:id` | Détail d'une de ses offres actives | Session |
 | `PATCH /trade-offers/:id` | Change la quantité (`quantity`, `expectedRevision`) | Session |
 | `DELETE /trade-offers/:id?expectedRevision=` | Retire l'offre ; le stock n'est jamais modifié | Session |
+| `POST /trade-proposals` | Propose d'acheter des copies d'une offre visible, avec ou sans cartes en retour (`offerId`, `quantity`, `offeredItems`) ; aucun stock modifié | Session |
+| `GET /trade-proposals`, `GET /trade-proposals/:id` | Propositions reçues ou envoyées (`direction`, `status`, pagination), détail ; participants seulement | Session |
+| `POST /trade-proposals/:id/accept`, `/reject`, `/cancel` | Fait avancer la proposition (`expectedRevision`) ; l'acceptation relit l'offre et les stocks ; détail dans [routes.md](routes.md#propositions-déchange) | Session |
+| `GET /trade-proposals/:id/contact` | Contact des deux participants (pseudo, message), seulement une fois acceptée | Session |
 | `GET /collection/valuation` | Estimation de la collection : une ligne par possession avec le prix de sa finition (USD, TCGplayer) ou `missingReason`, et le total exact ; détail dans [routes.md](routes.md#estimation-de-la-collection) | Session |
 | `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
 | `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |
