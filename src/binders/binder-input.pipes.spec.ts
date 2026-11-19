@@ -25,6 +25,11 @@ describe('CreateBinderPipe', () => {
     });
   });
 
+  it('accepts a name of exactly 100 characters after trimming', () => {
+    const name = 'x'.repeat(100);
+    expect(pipe.transform({ name: ` ${name} ` }).name).toBe(name);
+  });
+
   it.each([
     ['an empty name', { name: ' ', complete: false }],
     ['a trailing newline in the color', { name: 'A', color: '#123ABC\n' }],

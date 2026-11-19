@@ -852,6 +852,49 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
   });
 
   describe('binders never carry a quantity (RM-BND-10)', () => {
+    it.each([
+      [{}, 'REQUIRED'],
+      [{ name: '   ' }, 'REQUIRED'],
+      [{ name: 'x'.repeat(101) }, 'TOO_LONG'],
+    ])(
+      'returns a field error for an invalid binder name on create (%p)',
+      async (body, code) => {
+        await request(app.getHttpServer())
+          .post('/binders')
+          .set(asA)
+          .send(body)
+          .expect(400)
+          .expect(({ body }) => {
+            expect(body).toMatchObject({
+              code: 'VALIDATION_FAILED',
+              errors: [{ field: 'name', code }],
+            });
+          });
+        expect(prisma.binder.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      [' ', 'REQUIRED'],
+      ['x'.repeat(101), 'TOO_LONG'],
+    ])(
+      'returns a field error for an invalid binder name on update (%p)',
+      async (name, code) => {
+        await request(app.getHttpServer())
+          .put('/binders/1')
+          .set(asA)
+          .send({ name })
+          .expect(400)
+          .expect(({ body }) => {
+            expect(body).toMatchObject({
+              code: 'VALIDATION_FAILED',
+              errors: [{ field: 'name', code }],
+            });
+          });
+        expect(prisma.binder.updateMany).not.toHaveBeenCalled();
+      },
+    );
+
     it('validates and normalizes binder colors on create and update', async () => {
       const http = request(app.getHttpServer());
       prisma.binder.create.mockResolvedValue({ id: 1, color: '#123ABC' });
