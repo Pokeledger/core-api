@@ -39,11 +39,12 @@ function compareNatural(a: SortableCard, b: SortableCard): number {
   return compareText(a.id, b.id);
 }
 
+// Noms compares sans casse ni accent (Flabébé avec Flabebe, Électhor avant Flabebe) ;
+// l'identifiant departage les egalites : l'ordre reste total.
+const nameCollator = new Intl.Collator('fr', { sensitivity: 'base' });
+
 function compareName(a: SortableCard, b: SortableCard): number {
-  return (
-    compareText(a.name.toLowerCase(), b.name.toLowerCase()) ||
-    compareText(a.id, b.id)
-  );
+  return nameCollator.compare(a.name, b.name) || compareText(a.id, b.id);
 }
 
 // `relevance` n'a pas de classement propre cote Core : c'est l'ordre naturel.

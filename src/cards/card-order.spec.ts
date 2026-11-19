@@ -61,6 +61,23 @@ describe('orderCards', () => {
     expect(ids(orderCards(cards, 'name_asc'))).toEqual(['1', '2', '3']);
   });
 
+  it('places accented names with their base letter, not after z', () => {
+    const cards = [
+      card('4', 's', '1', 'Zubat'),
+      card('3', 's', '2', 'Électhor'),
+      card('2', 's', '3', 'Flabébé'),
+      card('1', 's', '4', 'Flabebe'),
+      card('5', 's', '5', 'Abra'),
+    ];
+    expect(orderCards(cards, 'name_asc').map((c) => c.name)).toEqual([
+      'Abra',
+      'Électhor',
+      'Flabebe',
+      'Flabébé',
+      'Zubat',
+    ]);
+  });
+
   it('keeps the natural order for sort=relevance and does not change the input', () => {
     const cards = [card('b', 's', '10'), card('a', 's', '2')];
     expect(ids(orderCards(cards, 'relevance'))).toEqual(['a', 'b']);
