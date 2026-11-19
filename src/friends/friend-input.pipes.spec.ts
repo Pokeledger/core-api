@@ -108,6 +108,23 @@ describe('friend input pipes', () => {
     });
   });
 
+  describe('SearchQueryPipe error body', () => {
+    it('uses the VALIDATION_FAILED shape with field username', () => {
+      const pipe = new SearchQueryPipe();
+      for (const query of [{ username: ['a', 'b'] }, { username: 'a'.repeat(101) }]) {
+        try {
+          pipe.transform(query);
+          throw new Error('should have thrown');
+        } catch (error) {
+          expect((error as BadRequestException).getResponse()).toMatchObject({
+            code: 'VALIDATION_FAILED',
+            errors: [{ field: 'username', code: 'INVALID' }],
+          });
+        }
+      }
+    });
+  });
+
   describe('PagingQueryPipe', () => {
     it('accepts page and pageSize only', () => {
       const pipe = new PagingQueryPipe();

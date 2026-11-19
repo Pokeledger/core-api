@@ -398,7 +398,6 @@ describeDb('Friends and public profiles against a real PostgreSQL', () => {
       scanned: false,
     });
     try {
-      // Le service des offres renseigne `owner_id` : c'est lui qui rend l'offre visible des amis.
       const offer = await offers.create(owner, {
         itemId: Number(added.item.id),
         quantity: 1,

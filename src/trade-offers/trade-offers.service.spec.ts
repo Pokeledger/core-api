@@ -13,6 +13,16 @@ const USER = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
 const SESSION = { userId: USER, username: 'ash', role: 'user' as const };
 const VISIBLE = { OR: [{ item: { userId: USER } }] };
+// Own offers, or an offer whose stock still covers its quantity (one branch per quantity in use).
+const STOCK_COVERS_OFFERS_OF = (quantities: number[]) => ({
+  OR: [
+    { item: { userId: USER } },
+    ...quantities.map((quantity) => ({
+      quantity,
+      item: { quantity: { gte: quantity } },
+    })),
+  ],
+});
 const OWNER_ROW = {
   id: USER,
   username: 'ash',
@@ -364,7 +374,7 @@ describe('TradeOffersService.list and findById', () => {
     expect(prisma.tradeOffer.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          AND: [{ status: 'active' }, VISIBLE, { id: { notIn: [] } }],
+          AND: [{ status: 'active' }, VISIBLE, STOCK_COVERS_OFFERS_OF([])],
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip: 20,
@@ -375,16 +385,16 @@ describe('TradeOffersService.list and findById', () => {
     expect(page.items).toHaveLength(1);
   });
 
-  it('hides the offers of other accounts whose stock fell under the offered quantity', async () => {
+  it('keeps an offer of another account only while its stock covers the offered quantity, without any list of ids', async () => {
     const { prisma, service } = setup();
-    prisma.$queryRaw.mockResolvedValue([{ id: OFFER }]);
+    prisma.$queryRaw.mockResolvedValue([{ quantity: 1 }, { quantity: 3 }]);
 
     await service.list(SESSION, baseQuery);
 
     expect(prisma.tradeOffer.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          AND: [{ status: 'active' }, VISIBLE, { id: { notIn: [OFFER] } }],
+          AND: [{ status: 'active' }, VISIBLE, STOCK_COVERS_OFFERS_OF([1, 3])],
         },
       }),
     );
@@ -461,7 +471,7 @@ describe('TradeOffersService.list and findById', () => {
             { id: OFFER },
             { status: 'active' },
             VISIBLE,
-            { id: { notIn: [] } },
+            STOCK_COVERS_OFFERS_OF([]),
           ],
         },
       }),

@@ -169,23 +169,30 @@ export class TradeOffersService {
   // Offres actives vues du compte : les siennes (y compris `unavailable`, qu'il doit pouvoir
   // corriger) et, pour les autres comptes, celles des profils publics ou des amis dont le stock
   // couvre encore la quantite offerte. Une ancienne offre sans profil n'est vue que de son
-  // proprietaire. Colonnes comparees entre deux tables : Prisma ne sait pas le faire, d'ou le SQL.
+  // proprietaire. Prisma ne compare pas deux colonnes de tables differentes : on lit les
+  // quantites offertes distinctes (peu nombreuses, jamais une liste d'ids) et on ecrit une
+  // branche `stock >= quantite` par valeur.
   private async readableWhere(
     userId: string,
   ): Promise<Prisma.TradeOfferWhereInput[]> {
-    const [visible, unavailable] = await Promise.all([
+    const [visible, quantities] = await Promise.all([
       this.social.visibleOffersWhere(userId),
-      this.prisma.$queryRaw<{ id: string }[]>`
-        SELECT t.id::text AS id
-        FROM collection.trade_offers t
-        JOIN collection.items i ON i.id = t.item_id
-        WHERE t.status = 'active' AND i.quantity < t.quantity
-          AND i."userId" <> ${userId}::uuid`,
+      this.prisma.$queryRaw<{ quantity: number }[]>`
+        SELECT DISTINCT quantity FROM collection.trade_offers
+        WHERE status = 'active'`,
     ]);
     return [
       { status: 'active' },
       visible,
-      { id: { notIn: unavailable.map((row) => row.id) } },
+      {
+        OR: [
+          { item: { userId } },
+          ...quantities.map(({ quantity }) => ({
+            quantity,
+            item: { quantity: { gte: quantity } },
+          })),
+        ],
+      },
     ];
   }
 

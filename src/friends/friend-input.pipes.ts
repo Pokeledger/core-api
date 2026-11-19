@@ -74,8 +74,9 @@ export class SearchQueryPipe implements PipeTransform<
     rejectUnknownQuery(query, ['username', 'page', 'pageSize']);
     const raw = query.username ?? '';
     if (typeof raw !== 'string' || raw.trim().length > MAX_SEARCH_LENGTH) {
-      throw new BadRequestException(
+      throw validationFailed(
         `Query parameter username must be a single string of at most ${MAX_SEARCH_LENGTH} characters`,
+        [{ field: 'username', code: 'INVALID' }],
       );
     }
     return { username: raw.trim(), ...readPagination(query) };
