@@ -89,9 +89,10 @@ Une possession correspond à une carte et une finition (`normal`, `holo` ou
 | `GET /collection/sets` | `page`, `pageSize` ; filtres `name`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` ; `sort` (`name`, `cards`, `cards_asc`) | `200` : `{ items, page, pageSize, total }`, une ligne par extension |
 | `GET /collection/summary` | Filtres `name`, `setId`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` | `200` : `{ copies, distinctCards, duplicates }` |
 | `PATCH /collection/items/:id` | Au moins un de `quantity`, `finish`, `scanned` | `200` : possession résultante ; les finitions identiques sont fusionnées |
-| `PUT /collection/items/:id` | `multipart/form-data`, fichier `photo` JPEG ou PNG, 5 Mio maximum | `200` : `{ "updated": true }` |
+| `PUT /collection/items/:id/photo` | `multipart/form-data`, partie `image` JPEG, PNG ou WebP (type vérifié dans les octets), 5 Mio maximum | `200` : possession complète avec `photoUrl` ; `400` partie absente, `404` `ITEM_NOT_FOUND`, `413` `PHOTO_TOO_LARGE`, `415` `UNSUPPORTED_MEDIA_TYPE` |
+| `PUT /collection/items/:id` | Ancienne route, dépréciée : partie `photo`, mêmes règles | `200` : `{ "updated": true }` |
 | `GET /collection/items/:id/photo` | — | `200` : octets de l'image ; `404` si absente ou inaccessible |
-| `DELETE /collection/items/:id/photo` | — | `200` : `{ "deleted": true }` |
+| `DELETE /collection/items/:id/photo` | — | `200` : possession complète, `photoUrl: null` ; `404` `ITEM_NOT_FOUND` |
 | `DELETE /collection/items/:id` | — | `200` : `{ "id": "12" }` ; retire aussi les liens aux classeurs |
 
 La liste accepte `name`, `setId`, `supertype`, `rarity`, `number`,
@@ -108,8 +109,8 @@ la collection filtrée, jamais une page. Les deux routes refusent (`400`) un par
 s'applique pas (`setId` et `cardId` pour les rayons ; `page`, `pageSize`, `sort` et `cardId` pour le
 résumé). Contrat : [contrat d'inventaire](docs/api-inventaire.md).
 
-La photo est envoyée à `PUT /collection/items/:id`, **pas** à
-`PUT /collection/items/:id/photo`. Pour les règles de fusion, les filtres,
+Toute possession porte `photoUrl` (`null` sans photo, sinon l'URL absolue de `GET …/photo?v=<date>`,
+construite avec la variable `CORE_PUBLIC_URL`). Pour les règles de fusion, les filtres,
 réponses et erreurs détaillés, voir le [contrat d'inventaire](docs/api-inventaire.md).
 
 ## Historique
