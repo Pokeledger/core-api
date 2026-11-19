@@ -384,6 +384,60 @@ describeDb('Friends and public profiles against a real PostgreSQL', () => {
     });
   });
 
+  it('fills owner_id on offers created before the profile, and leaves other accounts alone', async () => {
+    const items = new ItemsService(prisma, new StubCatalogVerifier());
+    const offers = new TradeOffersService(prisma);
+    const owner = {
+      userId: randomUUID(),
+      username: tag(),
+      role: 'user' as const,
+    };
+    const stranger = {
+      userId: randomUUID(),
+      username: tag(),
+      role: 'user' as const,
+    };
+    created.push(owner.userId, stranger.userId);
+    const ownItem = await items.add(owner.userId, {
+      cardId: 'swsh3-136',
+      finish: 'normal',
+      quantity: 1,
+      scanned: false,
+    });
+    const otherItem = await items.add(stranger.userId, {
+      cardId: 'swsh3-136',
+      finish: 'reverse',
+      quantity: 1,
+      scanned: false,
+    });
+    try {
+      const ownOffer = await offers.create(owner.userId, {
+        itemId: Number(ownItem.item.id),
+        quantity: 1,
+      });
+      const otherOffer = await offers.create(stranger.userId, {
+        itemId: Number(otherItem.item.id),
+        quantity: 1,
+      });
+      const ownerIdOf = (id: string) =>
+        prisma.tradeOffer
+          .findUnique({ where: { id }, select: { ownerId: true } })
+          .then((row) => row?.ownerId ?? null);
+
+      expect(await ownerIdOf(ownOffer.id)).toBeNull();
+      await directory.ensure(owner);
+      expect(await ownerIdOf(ownOffer.id)).toBe(owner.userId);
+      expect(await ownerIdOf(otherOffer.id)).toBeNull();
+
+      await directory.ensure(owner);
+      expect(await ownerIdOf(ownOffer.id)).toBe(owner.userId);
+    } finally {
+      await prisma.item.deleteMany({
+        where: { userId: { in: [owner.userId, stranger.userId] } },
+      });
+    }
+  });
+
   it('hides the private offers of a former friend as soon as the friendship ends', async () => {
     const items = new ItemsService(prisma, new StubCatalogVerifier());
     const offers = new TradeOffersService(prisma);

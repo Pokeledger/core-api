@@ -19,5 +19,16 @@ export class ProfileDirectory {
       where: { id: userId, NOT: { username } },
       data: { username },
     });
+    // La migration ne peut remplir owner_id que si le profil existe deja (cle vers
+    // profiles). Les offres posees avant, par le service 163 qui n'ecrit pas cette
+    // colonne, restent nulles : on les rattache ici, sans ecraser une valeur deja pose.
+    await this.prisma.$executeRaw`
+      UPDATE collection.trade_offers AS offer
+      SET owner_id = ${userId}::uuid
+      FROM collection.items AS item
+      WHERE item.id = offer.item_id
+        AND item."userId" = ${userId}::uuid
+        AND offer.owner_id IS NULL
+    `;
   }
 }
