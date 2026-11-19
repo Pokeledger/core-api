@@ -2,6 +2,7 @@ import { Injectable, PipeTransform } from '@nestjs/common';
 import {
   badRequest,
   integerOf,
+  oneOf,
   rejectUnknownQuery,
   textOf,
 } from '../common/query-params';
@@ -11,14 +12,18 @@ import {
   readCardCriteria,
   readPagination,
 } from './card-criteria';
+import { FINISHES } from '../collection/finish';
+import { CARD_SORTS } from './card-order';
 import type { CardFilters } from './cards.service';
 
 // Memes criteres et meme pagination que l'inventaire (`card-criteria.ts`) ;
-// `type` (type d'energie de la carte) ne concerne que le catalogue.
+// `type` (type d'energie de la carte), `finish` et `sort` ne concernent que le catalogue.
 const CARD_FILTER_NAMES = [
   ...CARD_CRITERIA_NAMES,
   ...PAGINATION_NAMES,
   'type',
+  'finish',
+  'sort',
   'collectorNumber',
   'pokedexNumber',
 ] as const;
@@ -41,6 +46,8 @@ export class CardFiltersPipe implements PipeTransform<
         'nationalPokedexNumber',
         'secret',
         'type',
+        'finish',
+        'sort',
       ];
       if (incompatible.some((key) => query[key] !== undefined)) {
         throw badRequest(
@@ -60,6 +67,12 @@ export class CardFiltersPipe implements PipeTransform<
       ...readCardCriteria(query),
       ...readPagination(query),
       ...(query.type === undefined ? {} : { type: textOf(query.type, 'type') }),
+      ...(query.finish === undefined
+        ? {}
+        : { finish: oneOf(query.finish, 'finish', FINISHES) }),
+      ...(query.sort === undefined
+        ? {}
+        : { sort: oneOf(query.sort, 'sort', CARD_SORTS) }),
       ...(collectorNumber === undefined ? {} : { collectorNumber }),
       ...(query.pokedexNumber === undefined
         ? {}

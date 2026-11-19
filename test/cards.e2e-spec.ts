@@ -60,21 +60,28 @@ const cardView = {
   evolvesFrom: null,
   availableFinishes: ['normal', 'holo', 'reverse'],
   isLocal: false,
+  isSecret: false,
 };
-const listArgs = (where: unknown, extra: Record<string, unknown> = {}) => ({
+// Premiere lecture de la liste : colonnes d'ordre seulement ; la page est relue ensuite.
+const listArgs = (where: unknown) => ({
   where,
+  select: {
+    id: true,
+    name: true,
+    setId: true,
+    collectionNumber: true,
+    types: true,
+  },
+});
+const pageArgs = (ids: string[]) => ({
+  where: { id: { in: ids } },
   include: WITH_SET,
-  orderBy: { id: 'asc' },
-  skip: 0,
-  take: 20,
-  ...extra,
 });
 
 describe('Cards routes (e2e)', () => {
   let app: INestApplication<App>;
   const findMany = jest.fn();
   const findUnique = jest.fn();
-  const count = jest.fn();
   const queryRaw = jest.fn();
   const setFindMany = jest.fn();
 
@@ -82,7 +89,7 @@ describe('Cards routes (e2e)', () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue({
-        card: { findMany, findUnique, count },
+        card: { findMany, findUnique },
         $queryRaw: queryRaw,
         catalogSet: { findMany: setFindMany },
         $transaction: (operations: Promise<unknown>[]) =>
@@ -104,7 +111,6 @@ describe('Cards routes (e2e)', () => {
   beforeEach(() => {
     findMany.mockReset().mockResolvedValue([card]);
     findUnique.mockReset().mockResolvedValue(card);
-    count.mockReset().mockResolvedValue(1);
     queryRaw.mockReset().mockResolvedValue([{ ids: [card.id], total: 1n }]);
     setFindMany.mockReset().mockResolvedValue([]);
   });
@@ -305,21 +311,36 @@ describe('Cards routes (e2e)', () => {
   );
 
   it('answers the page the Android app reads: items, page, pageSize, total', async () => {
-    count.mockResolvedValue(45);
+    findMany.mockResolvedValue(
+      Array.from({ length: 11 }, (_, index) => ({
+        ...card,
+        id: `swsh3-${index}`,
+        collectionNumber: String(index),
+      })),
+    );
 
     await request(app.getHttpServer())
       .get(LIST)
       .set(asA)
       .query({ page: '2', pageSize: '10' })
       .expect(200)
-      .expect({ items: [cardView], page: 2, pageSize: 10, total: 45 });
+      .expect(({ body }) => {
+        expect(body).toEqual({
+          items: [{ ...cardView, id: 'swsh3-10', number: '10' }],
+          page: 2,
+          pageSize: 10,
+          total: 11,
+        });
+      });
+    expect(findMany).toHaveBeenNthCalledWith(2, pageArgs(['swsh3-10']));
   });
 
   it('lists cards using the session user, without opt-in', async () => {
     await request(app.getHttpServer()).get(LIST).set(asA).expect(200);
     await request(app.getHttpServer()).get(LIST).set(asB).expect(200);
+    // Deux lectures par requete (ordre, puis page) : la 1re de chaque requete.
     for (const [index, userId] of [MOCK_USER_A_ID, MOCK_USER_B_ID].entries()) {
-      expect(findMany.mock.calls[index][0]).toEqual(
+      expect(findMany.mock.calls[index * 2][0]).toEqual(
         listArgs({ OR: visibility(userId) }),
       );
     }
@@ -350,8 +371,7 @@ describe('Cards routes (e2e)', () => {
           { name: { contains: 'PIKACHU', mode: 'insensitive' } },
         ],
       },
-      select: { id: true, types: true },
-      orderBy: { id: 'asc' },
+      select: listArgs({}).select,
     });
   });
 
@@ -376,7 +396,6 @@ describe('Cards routes (e2e)', () => {
   });
 
   it.each([
-    'finish=holo',
     'doublesOnly=true',
     'name=',
     'pokedex=25',
@@ -402,20 +421,79 @@ describe('Cards routes (e2e)', () => {
     },
   );
 
-  it.each([
-    [{ page: '2' }, 20, 20],
-    [{ pageSize: '10' }, 0, 10],
-    [{ page: '3', pageSize: '10' }, 20, 10],
-  ])('passes pagination %j to the database', async (query, skip, take) => {
+  it('keeps the pagination stable: same order, no overlap between two pages', async () => {
+    const ordered = ['10', '2', '1', '30'].map((n) => ({
+      ...card,
+      id: `swsh3-${n}`,
+      collectionNumber: n,
+    }));
+    findMany.mockResolvedValue(ordered);
+    const read = async (page: number) =>
+      (
+        await request(app.getHttpServer())
+          .get(LIST)
+          .set(asA)
+          .query({ page, pageSize: 2 })
+          .expect(200)
+      ).body;
+
+    const first = await read(1);
+    const second = await read(2);
+
+    expect(first.items.map((i: { id: string }) => i.id)).toEqual([
+      'swsh3-1',
+      'swsh3-2',
+    ]);
+    expect(second.items.map((i: { id: string }) => i.id)).toEqual([
+      'swsh3-10',
+      'swsh3-30',
+    ]);
+    expect([first.total, second.total]).toEqual([4, 4]);
+  });
+
+  it('filters by finish, number and sort, the names the app sends', async () => {
     await request(app.getHttpServer())
       .get(LIST)
       .set(asA)
-      .query(query)
-      .expect(200);
-    expect(findMany).toHaveBeenCalledWith(
-      listArgs({ OR: visibility(MOCK_USER_A_ID) }, { skip, take }),
+      .query({ finish: 'reverse', number: '136', sort: 'name_asc' })
+      .expect(200)
+      .expect({ items: [cardView], page: 1, pageSize: 20, total: 1 });
+    expect(findMany).toHaveBeenNthCalledWith(
+      1,
+      listArgs({
+        AND: [
+          { OR: visibility(MOCK_USER_A_ID) },
+          { collectionNumber: { equals: '136', mode: 'insensitive' } },
+          { OR: [{ hasReverse: true }, { hasReverse: null }] },
+        ],
+      }),
     );
   });
+
+  it.each(['finish=promo', 'finish=Holo', 'finish=', 'sort=id_desc', 'sort='])(
+    'rejects the value %s with VALIDATION_FAILED, without querying',
+    async (query) => {
+      await request(app.getHttpServer())
+        .get(`${LIST}?${query}`)
+        .set(asA)
+        .expect(400)
+        .expect(({ body }) => {
+          expect(body.code).toBe('VALIDATION_FAILED');
+        });
+      expect(findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['finish=holo', 'sort=name_asc'])(
+    'still rejects %s on the scan route, whose rules do not change',
+    async (query) => {
+      await request(app.getHttpServer())
+        .get(`${LIST}/match?name=Eevee&${query}`)
+        .set(asA)
+        .expect(400);
+      expect(queryRaw).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(['page=0', 'page=1.5', 'pageSize=101', 'page=1&page=2'])(
     'rejects invalid pagination %s',
