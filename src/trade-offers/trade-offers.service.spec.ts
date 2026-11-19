@@ -5,9 +5,31 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
+import type { ProfileDirectory } from '../social/profile-directory.service';
+import type { SocialGraphService } from '../social/social-graph.service';
 import { TradeOffersService } from './trade-offers.service';
 
 const USER = '11111111-1111-4111-8111-111111111111';
+const OTHER = '22222222-2222-4222-8222-222222222222';
+const SESSION = { userId: USER, username: 'ash', role: 'user' as const };
+const VISIBLE = { OR: [{ item: { userId: USER } }] };
+// Own offers, or an offer whose stock still covers its quantity (one branch per quantity in use).
+const STOCK_COVERS_OFFERS_OF = (quantities: number[]) => ({
+  OR: [
+    { item: { userId: USER } },
+    ...quantities.map((quantity) => ({
+      quantity,
+      item: { quantity: { gte: quantity } },
+    })),
+  ],
+});
+const OWNER_ROW = {
+  id: USER,
+  username: 'ash',
+  displayName: 'Ash K.',
+  visibility: 'public' as const,
+  avatarId: null,
+};
 const OFFER = '0f1e2d3c-4b5a-4697-8a9b-0c1d2e3f4a5b';
 const CARD = {
   id: 'swsh3-136',
@@ -37,6 +59,7 @@ const record = (overrides: Record<string, unknown> = {}) => ({
   quantity: 2,
   revision: 1,
   status: 'active',
+  owner: OWNER_ROW,
   item: { userId: USER, finish: 'holo', quantity: 5, card: CARD },
   ...overrides,
 });
@@ -51,14 +74,23 @@ function setup() {
       create: jest.fn(),
       update: jest.fn(),
     },
+    $queryRaw: jest.fn().mockResolvedValue([]),
     $transaction: jest.fn(),
   };
+  const social = { visibleOffersWhere: jest.fn().mockResolvedValue(VISIBLE) };
+  const profiles = { ensure: jest.fn().mockResolvedValue(undefined) };
   prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) =>
     work(prisma),
   );
   return {
     prisma,
-    service: new TradeOffersService(prisma as unknown as PrismaService),
+    social,
+    profiles,
+    service: new TradeOffersService(
+      prisma as unknown as PrismaService,
+      social as unknown as SocialGraphService,
+      profiles as unknown as ProfileDirectory,
+    ),
   };
 }
 
@@ -78,26 +110,35 @@ describe('TradeOffersService.create', () => {
   const stock = { id: 7, quantity: 5, card: { ownerId: null } };
 
   it('declares a possession of the account and answers the offer', async () => {
-    const { prisma, service } = setup();
+    const { prisma, profiles, service } = setup();
     prisma.item.findFirst.mockResolvedValue(stock);
     prisma.tradeOffer.findFirst.mockResolvedValue(null);
     prisma.tradeOffer.create.mockResolvedValue(record());
 
-    const view = await service.create(USER, { itemId: 7, quantity: 2 });
+    const view = await service.create(SESSION, { itemId: 7, quantity: 2 });
 
     expect(prisma.item.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 7, userId: USER } }),
     );
     expect(prisma.tradeOffer.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { itemId: 7, quantity: 2 } }),
+      expect.objectContaining({
+        data: { itemId: 7, ownerId: USER, quantity: 2 },
+      }),
     );
     expect(view).toMatchObject({
       id: OFFER,
       quantity: 2,
       status: 'active',
       revision: 1,
-      owner: { id: USER },
+      owner: {
+        id: USER,
+        username: 'ash',
+        displayName: 'Ash K.',
+        visibility: 'public',
+        avatarUrl: null,
+      },
     });
+    expect(profiles.ensure).toHaveBeenCalledWith(SESSION);
   });
 
   it('refuses a possession that is not the account own (ITEM_NOT_FOUND)', async () => {
@@ -105,7 +146,7 @@ describe('TradeOffersService.create', () => {
     prisma.item.findFirst.mockResolvedValue(null);
 
     const error = await rejection(
-      service.create(USER, { itemId: 9, quantity: 1 }),
+      service.create(SESSION, { itemId: 9, quantity: 1 }),
     );
 
     expect(error).toBeInstanceOf(NotFoundException);
@@ -121,7 +162,7 @@ describe('TradeOffersService.create', () => {
     });
 
     const error = await rejection(
-      service.create(USER, { itemId: 7, quantity: 1 }),
+      service.create(SESSION, { itemId: 7, quantity: 1 }),
     );
 
     expect(error).toBeInstanceOf(BadRequestException);
@@ -136,7 +177,7 @@ describe('TradeOffersService.create', () => {
     prisma.item.findFirst.mockResolvedValue(stock);
 
     const error = await rejection(
-      service.create(USER, { itemId: 7, quantity: 6 }),
+      service.create(SESSION, { itemId: 7, quantity: 6 }),
     );
 
     expect(error).toBeInstanceOf(ConflictException);
@@ -151,7 +192,7 @@ describe('TradeOffersService.create', () => {
     prisma.tradeOffer.create.mockResolvedValue(record({ quantity: 5 }));
 
     await expect(
-      service.create(USER, { itemId: 7, quantity: 5 }),
+      service.create(SESSION, { itemId: 7, quantity: 5 }),
     ).resolves.toMatchObject({ quantity: 5 });
   });
 
@@ -161,7 +202,7 @@ describe('TradeOffersService.create', () => {
     prisma.tradeOffer.findFirst.mockResolvedValue({ id: OFFER });
 
     const error = await rejection(
-      service.create(USER, { itemId: 7, quantity: 1 }),
+      service.create(SESSION, { itemId: 7, quantity: 1 }),
     );
 
     expect(bodyOf(error)).toMatchObject({ code: 'OFFER_UNAVAILABLE' });
@@ -180,7 +221,7 @@ describe('TradeOffersService.create', () => {
     );
 
     const error = await rejection(
-      service.create(USER, { itemId: 7, quantity: 1 }),
+      service.create(SESSION, { itemId: 7, quantity: 1 }),
     );
 
     expect(error).toBeInstanceOf(ConflictException);
@@ -194,7 +235,7 @@ describe('TradeOffersService.create', () => {
     prisma.tradeOffer.create.mockRejectedValue(new Error('connection lost'));
 
     await expect(
-      service.create(USER, { itemId: 7, quantity: 1 }),
+      service.create(SESSION, { itemId: 7, quantity: 1 }),
     ).rejects.toThrow('connection lost');
   });
 });
@@ -207,7 +248,7 @@ describe('TradeOffersService.change', () => {
       record({ quantity: 4, revision: 2 }),
     );
 
-    const view = await service.change(USER, OFFER, {
+    const view = await service.change(SESSION, OFFER, {
       quantity: 4,
       expectedRevision: 1,
     });
@@ -231,7 +272,7 @@ describe('TradeOffersService.change', () => {
     prisma.tradeOffer.findFirst.mockResolvedValue(null);
 
     const error = await rejection(
-      service.change(USER, OFFER, { quantity: 1, expectedRevision: 1 }),
+      service.change(SESSION, OFFER, { quantity: 1, expectedRevision: 1 }),
     );
 
     expect(error).toBeInstanceOf(NotFoundException);
@@ -245,7 +286,7 @@ describe('TradeOffersService.change', () => {
     );
 
     const error = await rejection(
-      service.change(USER, OFFER, { quantity: 99, expectedRevision: 5 }),
+      service.change(SESSION, OFFER, { quantity: 99, expectedRevision: 5 }),
     );
 
     expect(bodyOf(error)).toMatchObject({ code: 'REVISION_CONFLICT' });
@@ -258,11 +299,11 @@ describe('TradeOffersService.change', () => {
       record({ status: 'withdrawn' }),
     );
     const withdrawn = await rejection(
-      service.change(USER, OFFER, { quantity: 1, expectedRevision: 1 }),
+      service.change(SESSION, OFFER, { quantity: 1, expectedRevision: 1 }),
     );
     prisma.tradeOffer.findFirst.mockResolvedValueOnce(record());
     const tooMany = await rejection(
-      service.change(USER, OFFER, { quantity: 6, expectedRevision: 1 }),
+      service.change(SESSION, OFFER, { quantity: 6, expectedRevision: 1 }),
     );
 
     expect(bodyOf(withdrawn)).toMatchObject({ code: 'OFFER_UNAVAILABLE' });
@@ -320,16 +361,21 @@ describe('TradeOffersService.withdraw', () => {
 });
 
 describe('TradeOffersService.list and findById', () => {
-  it('lists only the own active offers, newest first, one page at a time', async () => {
-    const { prisma, service } = setup();
+  const baseQuery = { page: 1, pageSize: 20 };
+
+  it('lists the visible active offers, newest first, one page at a time', async () => {
+    const { prisma, social, service } = setup();
     prisma.tradeOffer.findMany.mockResolvedValue([record()]);
     prisma.tradeOffer.count.mockResolvedValue(41);
 
-    const page = await service.list(USER, { page: 3, pageSize: 10 });
+    const page = await service.list(SESSION, { page: 3, pageSize: 10 });
 
+    expect(social.visibleOffersWhere).toHaveBeenCalledWith(USER);
     expect(prisma.tradeOffer.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { status: 'active', item: { userId: USER } },
+        where: {
+          AND: [{ status: 'active' }, VISIBLE, STOCK_COVERS_OFFERS_OF([])],
+        },
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip: 20,
         take: 10,
@@ -339,32 +385,106 @@ describe('TradeOffersService.list and findById', () => {
     expect(page.items).toHaveLength(1);
   });
 
-  it('accepts the own account as ownerId and refuses another one', async () => {
-    const { service } = setup();
+  it('keeps an offer of another account only while its stock covers the offered quantity, without any list of ids', async () => {
+    const { prisma, service } = setup();
+    prisma.$queryRaw.mockResolvedValue([{ quantity: 1 }, { quantity: 3 }]);
 
-    await expect(
-      service.list(USER, { page: 1, pageSize: 20, ownerId: USER }),
-    ).resolves.toMatchObject({ total: 0 });
-    const error = await rejection(
-      service.list(USER, { page: 1, pageSize: 20, ownerId: 'someone-else' }),
+    await service.list(SESSION, baseQuery);
+
+    expect(prisma.tradeOffer.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: [{ status: 'active' }, VISIBLE, STOCK_COVERS_OFFERS_OF([1, 3])],
+        },
+      }),
     );
-    expect(bodyOf(error)).toMatchObject({
-      code: 'VALIDATION_FAILED',
-      errors: [{ field: 'ownerId', code: 'INVALID' }],
+  });
+
+  it('combines every filter by AND', async () => {
+    const { prisma, service } = setup();
+
+    await service.list(SESSION, {
+      ...baseQuery,
+      cardId: 'swsh3-136',
+      setId: 'swsh3',
+      name: 'eev',
+      rarity: 'Rare',
+      finish: 'holo',
+      nationalPokedexNumber: 133,
+      ownerId: OTHER,
+      matchesMyWishlist: true,
+    });
+
+    const { where } = prisma.tradeOffer.findMany.mock.calls[0][0] as {
+      where: { AND: unknown[] };
+    };
+    expect(where.AND.slice(3)).toEqual([
+      {
+        item: {
+          card: {
+            name: { contains: 'eev', mode: 'insensitive' },
+            setId: { equals: 'swsh3', mode: 'insensitive' },
+            rarity: { equals: 'Rare', mode: 'insensitive' },
+            pokedexNumbers: { has: 133 },
+          },
+        },
+      },
+      { item: { cardId: 'swsh3-136' } },
+      { item: { finish: 'holo' } },
+      { item: { userId: OTHER } },
+      {
+        item: {
+          card: {
+            objectiveCards: { some: { objective: { userId: USER } } },
+          },
+        },
+      },
+    ]);
+  });
+
+  it('shows an old offer without profile to its owner with a minimal owner built from the session', async () => {
+    const { prisma, service } = setup();
+    prisma.tradeOffer.findMany.mockResolvedValue([record({ owner: null })]);
+
+    const page = await service.list(SESSION, baseQuery);
+
+    expect(page.items[0].owner).toEqual({
+      id: USER,
+      username: 'ash',
+      visibility: 'private',
+      displayName: 'ash',
+      avatarUrl: null,
     });
   });
 
-  it('answers OFFER_NOT_FOUND for an offer that is not the own active one', async () => {
+  it('answers the detail of a visible offer', async () => {
+    const { prisma, service } = setup();
+    prisma.tradeOffer.findFirst.mockResolvedValue(record());
+
+    await expect(service.findById(SESSION, OFFER)).resolves.toMatchObject({
+      id: OFFER,
+    });
+    expect(prisma.tradeOffer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: [
+            { id: OFFER },
+            { status: 'active' },
+            VISIBLE,
+            STOCK_COVERS_OFFERS_OF([]),
+          ],
+        },
+      }),
+    );
+  });
+
+  it('answers OFFER_NOT_FOUND for an offer that is not visible', async () => {
     const { prisma, service } = setup();
     prisma.tradeOffer.findFirst.mockResolvedValue(null);
 
-    const error = await rejection(service.findById(USER, OFFER));
+    const error = await rejection(service.findById(SESSION, OFFER));
 
+    expect(error).toBeInstanceOf(NotFoundException);
     expect(bodyOf(error)).toMatchObject({ code: 'OFFER_NOT_FOUND' });
-    expect(prisma.tradeOffer.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: OFFER, status: 'active', item: { userId: USER } },
-      }),
-    );
   });
 });

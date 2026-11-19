@@ -9,6 +9,7 @@ import { CatalogSyncModule } from './catalog/catalog-sync.module';
 import { CatalogSyncScheduler } from './catalog/catalog-sync-scheduler.service';
 import { BindersModule } from './binders/binders.module';
 import { TradeOffersModule } from './trade-offers/trade-offers.module';
+import { TradeProposalsModule } from './trade-proposals/trade-proposals.module';
 import { StatisticsModule } from './statistics/statistics.module';
 import { ValuationModule } from './valuation/valuation.module';
 import { CollectionModule } from './collection/collection.module';
@@ -28,6 +29,7 @@ import { ProfilesModule } from './profiles/profiles.module';
     CardsModule,
     BindersModule,
     TradeOffersModule,
+    TradeProposalsModule,
     StatisticsModule,
     ValuationModule,
     CollectionModule,

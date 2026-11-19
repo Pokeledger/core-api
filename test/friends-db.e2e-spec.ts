@@ -440,7 +440,7 @@ describeDb('Friends and public profiles against a real PostgreSQL', () => {
 
   it('hides the private offers of a former friend as soon as the friendship ends', async () => {
     const items = new ItemsService(prisma, new StubCatalogVerifier());
-    const offers = new TradeOffersService(prisma);
+    const offers = new TradeOffersService(prisma, graph, directory);
     const [owner, viewer] = [
       await account(tag(), 'private'),
       await account(tag()),
@@ -452,15 +452,9 @@ describeDb('Friends and public profiles against a real PostgreSQL', () => {
       scanned: false,
     });
     try {
-      const offer = await offers.create(owner.userId, {
+      const offer = await offers.create(owner, {
         itemId: Number(added.item.id),
         quantity: 1,
-      });
-      // Le service des offres (163) ne remplit pas encore `owner_id` : on le pose ici, comme
-      // le fera le ticket 163 une fois fusionne. Sans lui, une offre n'est vue que de son proprietaire.
-      await prisma.tradeOffer.update({
-        where: { id: offer.id },
-        data: { ownerId: owner.userId },
       });
       const visible = async () =>
         (

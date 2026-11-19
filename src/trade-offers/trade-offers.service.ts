@@ -1,9 +1,14 @@
 import { Injectable } from '@nestjs/common';
+import type { AuthenticatedSession } from '../auth-guard';
 import { CARD_WITH_SET } from '../cards/card-view';
 import { itemNotFound, validationFailed } from '../common/api-errors';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
+import { ProfileDirectory } from '../social/profile-directory.service';
+import { PUBLIC_PROFILE_SELECT } from '../social/public-profile';
+import { SocialGraphService } from '../social/social-graph.service';
+import { buildOfferFilters } from './trade-offer-criteria';
 import {
   offerNotFound,
   offerUnavailable,
@@ -17,6 +22,7 @@ import type {
 import { toOfferView, type OfferView } from './trade-offer-view';
 
 const OFFER_INCLUDE = {
+  owner: { select: PUBLIC_PROFILE_SELECT },
   item: {
     select: {
       userId: true,
@@ -31,16 +37,27 @@ const isUniqueViolation = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError &&
   error.code === 'P2002';
 
-// Les cartes que le compte declare disponibles a l'echange (P2A26E1-163). Chaque methode recoit
-// l'utilisateur de la session ; l'offre d'un autre compte est invisible (404). Les quantites
-// offertes ne depassent jamais le stock releve au moment de l'ecriture.
+// Les cartes declarees disponibles a l'echange (P2A26E1-163, 164, 165). Chaque methode recoit
+// la session ; creer, changer et retirer restent reserves au proprietaire (une autre offre est
+// un 404). Lire (liste, detail) montre les offres actives des profils publics, des amis et
+// les siennes. Les quantites offertes ne depassent jamais le stock releve a l'ecriture.
 @Injectable()
 export class TradeOffersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly social: SocialGraphService,
+    private readonly profiles: ProfileDirectory,
+  ) {}
 
   // Declarer une possession disponible : possession du compte, carte du catalogue (une carte
   // personnelle n'est pas publiable), quantite <= stock, une seule offre active par possession.
-  async create(userId: string, input: CreateOfferInput): Promise<OfferView> {
+  async create(
+    session: AuthenticatedSession,
+    input: CreateOfferInput,
+  ): Promise<OfferView> {
+    const userId = session.userId;
+    // Le proprietaire de l'offre est reference par son profil : on le cree au besoin.
+    await this.profiles.ensure(session);
     try {
       return await withSerializableRetry(
         () =>
@@ -67,10 +84,14 @@ export class TradeOffersService {
               });
               if (active) throw offerUnavailable();
               const created = await tx.tradeOffer.create({
-                data: { itemId: item.id, quantity: input.quantity },
+                data: {
+                  itemId: item.id,
+                  ownerId: userId,
+                  quantity: input.quantity,
+                },
                 include: OFFER_INCLUDE,
               });
-              return toOfferView(created);
+              return toOfferView(created, session);
             },
             { isolationLevel: 'Serializable' },
           ),
@@ -85,10 +106,11 @@ export class TradeOffersService {
 
   // Changer la quantite d'une offre active, avec la revision lue (deux telephones).
   change(
-    userId: string,
+    session: AuthenticatedSession,
     offerId: string,
     input: ChangeOfferInput,
   ): Promise<OfferView> {
+    const userId = session.userId;
     return withSerializableRetry(() =>
       this.prisma.$transaction(
         async (tx) => {
@@ -111,7 +133,7 @@ export class TradeOffersService {
             data: { quantity: input.quantity, revision: { increment: 1 } },
             include: OFFER_INCLUDE,
           });
-          return toOfferView(updated);
+          return toOfferView(updated, session);
         },
         { isolationLevel: 'Serializable' },
       ),
@@ -144,16 +166,43 @@ export class TradeOffersService {
     );
   }
 
-  // Les offres du compte, les plus recentes d'abord (puis par identifiant), sans les retirees.
-  async list(userId: string, query: OffersQuery & { ownerId?: string }) {
-    if (query.ownerId !== undefined && query.ownerId !== userId) {
-      throw validationFailed('Only your own offers can be listed here', [
-        { field: 'ownerId', code: 'INVALID' },
-      ]);
-    }
+  // Offres actives vues du compte : les siennes (y compris `unavailable`, qu'il doit pouvoir
+  // corriger) et, pour les autres comptes, celles des profils publics ou des amis dont le stock
+  // couvre encore la quantite offerte. Une ancienne offre sans profil n'est vue que de son
+  // proprietaire. Prisma ne compare pas deux colonnes de tables differentes : on lit les
+  // quantites offertes distinctes (peu nombreuses, jamais une liste d'ids) et on ecrit une
+  // branche `stock >= quantite` par valeur.
+  private async readableWhere(
+    userId: string,
+  ): Promise<Prisma.TradeOfferWhereInput[]> {
+    const [visible, quantities] = await Promise.all([
+      this.social.visibleOffersWhere(userId),
+      this.prisma.$queryRaw<{ quantity: number }[]>`
+        SELECT DISTINCT quantity FROM collection.trade_offers
+        WHERE status = 'active'`,
+    ]);
+    return [
+      { status: 'active' },
+      visible,
+      {
+        OR: [
+          { item: { userId } },
+          ...quantities.map(({ quantity }) => ({
+            quantity,
+            item: { quantity: { gte: quantity } },
+          })),
+        ],
+      },
+    ];
+  }
+
+  // Les plus recentes d'abord (puis par identifiant), filtres combines par ET.
+  async list(session: AuthenticatedSession, query: OffersQuery) {
     const where = {
-      status: 'active',
-      item: { userId },
+      AND: [
+        ...(await this.readableWhere(session.userId)),
+        ...buildOfferFilters(query, session.userId),
+      ],
     } satisfies Prisma.TradeOfferWhereInput;
     const [offers, total] = await Promise.all([
       this.prisma.tradeOffer.findMany({
@@ -166,19 +215,25 @@ export class TradeOffersService {
       this.prisma.tradeOffer.count({ where }),
     ]);
     return {
-      items: offers.map(toOfferView),
+      items: offers.map((offer) => toOfferView(offer, session)),
       page: query.page,
       pageSize: query.pageSize,
       total,
     };
   }
 
-  async findById(userId: string, offerId: string): Promise<OfferView> {
+  // Une offre non visible du compte (inconnue, retiree, privee, indisponible) est un 404.
+  async findById(
+    session: AuthenticatedSession,
+    offerId: string,
+  ): Promise<OfferView> {
     const offer = await this.prisma.tradeOffer.findFirst({
-      where: { id: offerId, status: 'active', item: { userId } },
+      where: {
+        AND: [{ id: offerId }, ...(await this.readableWhere(session.userId))],
+      },
       include: OFFER_INCLUDE,
     });
     if (!offer) throw offerNotFound();
-    return toOfferView(offer);
+    return toOfferView(offer, session);
   }
 }
