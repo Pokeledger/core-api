@@ -153,25 +153,115 @@ describe('Cards routes (e2e)', () => {
 
   it('lists catalog sets in Android shape, including sets without cards', async () => {
     setFindMany.mockResolvedValue([
-      { id: 'sv3pt5', name: '151', total: 165 },
-      { id: 'empty', name: 'A New Set', total: 20 },
-      { id: 'lower', name: 'a new set', total: 21 },
+      {
+        id: 'sv3pt5',
+        name: '151',
+        total: 165,
+        releaseDate: new Date('2023-09-22T00:00:00Z'),
+      },
+      { id: 'empty', name: 'A New Set', total: 20, releaseDate: null },
+      {
+        id: 'lower',
+        name: 'a new set',
+        total: 21,
+        releaseDate: new Date('2020-01-01T00:00:00Z'),
+      },
     ]);
     await request(app.getHttpServer())
       .get(SETS)
+      .query({ sort: 'name_asc' })
       .set(asA)
       .expect(200)
       .expect({
         items: [
-          { id: 'sv3pt5', name: '151', printedTotal: 165, supported: true },
-          { id: 'empty', name: 'A New Set', printedTotal: 20, supported: true },
-          { id: 'lower', name: 'a new set', printedTotal: 21, supported: true },
+          {
+            id: 'sv3pt5',
+            name: '151',
+            printedTotal: 165,
+            releaseDate: '2023-09-22',
+            supported: true,
+          },
+          {
+            id: 'empty',
+            name: 'A New Set',
+            printedTotal: 20,
+            releaseDate: null,
+            supported: true,
+          },
+          {
+            id: 'lower',
+            name: 'a new set',
+            printedTotal: 21,
+            releaseDate: '2020-01-01',
+            supported: true,
+          },
         ],
       });
     expect(setFindMany).toHaveBeenCalledWith({
-      select: { id: true, name: true, total: true },
+      where: {},
+      select: { id: true, name: true, total: true, releaseDate: true },
     });
   });
+
+  it('sorts the sets by most recent release date by default, unknown dates last', async () => {
+    setFindMany.mockResolvedValue([
+      { id: 'none', name: 'Aaa', total: 1, releaseDate: null },
+      {
+        id: 'old',
+        name: 'Old',
+        total: 1,
+        releaseDate: new Date('2001-01-01T00:00:00Z'),
+      },
+      {
+        id: 'new',
+        name: 'New',
+        total: 1,
+        releaseDate: new Date('2024-01-01T00:00:00Z'),
+      },
+    ]);
+    const { body } = await request(app.getHttpServer())
+      .get(SETS)
+      .set(asA)
+      .expect(200);
+    expect(body.items.map((s: { id: string }) => s.id)).toEqual([
+      'new',
+      'old',
+      'none',
+    ]);
+  });
+
+  it('filters the sets by name without regard to case', async () => {
+    await request(app.getHttpServer())
+      .get(SETS)
+      .query({ name: ' Scar ' })
+      .set(asA)
+      .expect(200);
+    expect(setFindMany).toHaveBeenCalledWith({
+      where: { name: { contains: 'Scar', mode: 'insensitive' } },
+      select: { id: true, name: true, total: true, releaseDate: true },
+    });
+  });
+
+  it.each([
+    { sort: 'cards' },
+    { sort: '' },
+    { name: '' },
+    { page: '1' },
+    { unknown: 'x' },
+  ])(
+    'refuses the invalid sets query %j with 400 VALIDATION_FAILED',
+    async (query) => {
+      await request(app.getHttpServer())
+        .get(SETS)
+        .query(query)
+        .set(asA)
+        .expect(400)
+        .expect(({ body }) => {
+          expect(body.code).toBe('VALIDATION_FAILED');
+        });
+      expect(setFindMany).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns an empty set list when the catalog is empty', async () => {
     await request(app.getHttpServer())
@@ -182,7 +272,9 @@ describe('Cards routes (e2e)', () => {
   });
 
   it('uses a returned set ID with the catalog card filter', async () => {
-    setFindMany.mockResolvedValue([{ id: 'sv3pt5', name: '151', total: 165 }]);
+    setFindMany.mockResolvedValue([
+      { id: 'sv3pt5', name: '151', total: 165, releaseDate: null },
+    ]);
     const sets = await request(app.getHttpServer())
       .get(SETS)
       .set(asA)

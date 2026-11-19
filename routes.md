@@ -44,7 +44,7 @@ Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
 | `GET /catalogue/cards` | Alias de la liste de cartes |
 | `GET /catalogue/cards/match` | Alias de la correspondance du scan |
 | `GET /catalogue/cards/:id` | Alias du détail d'une carte |
-| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, supported }] }`, sans pagination |
+| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, releaseDate, supported }] }`, sans pagination |
 | `GET /pokemon` | `200` : `{ items: [{ nationalPokedexNumber, name }] }`, trié par numéro, sans pagination |
 
 La liste des cartes accepte `name`, `setId`, `supertype`, `rarity`, `number`,
@@ -74,7 +74,12 @@ jamais inventé : l'espèce est écartée et signalée dans le journal.
 
 `GET /sets` lit les extensions du catalogue local, y compris celles sans carte.
 `supported` vaut actuellement toujours `true` : cette valeur ne garantit pas
-que toutes les cartes de l'extension sont disponibles.
+que toutes les cartes de l'extension sont disponibles. `releaseDate` est une date
+`AAAA-MM-JJ`, ou `null` quand la source n'en donne pas (`catalog.sets.release_date`).
+Paramètres facultatifs : `name` (le nom contient le texte, sans casse) et `sort` =
+`release_date_desc` (défaut : les plus récentes d'abord, dates inconnues à la fin) ou
+`name_asc` ; à critère égal, le nom (sans casse) puis l'`id` départagent. Une valeur
+vide, répétée ou invalide, et un paramètre inconnu, donnent `400 VALIDATION_FAILED`.
 
 ## Inventaire et photos
 

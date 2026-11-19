@@ -176,7 +176,7 @@ existante.
 | `GET /catalogue/cards`, `/catalogue/cards/match`, `/catalogue/cards/:id` | Alias des trois routes de catalogue ci-dessus | Session |
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
 | `POST /collection/items/local` | Crée ou réutilise une carte locale et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) | Session |
-| `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `supported`) | Session |
+| `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `releaseDate`, `supported`) ; filtre `name`, tri `sort` | Session |
 | `GET /pokemon` | Espèces Pokémon du catalogue (`nationalPokedexNumber`, `name`), filtres `name` et `nationalPokedexNumber`, non paginée ; détail dans [routes.md](routes.md) | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
 | `GET /collection/sets` | Inventaire par extension : une ligne par extension, paginée, avec ses premières cartes | Session |
@@ -293,7 +293,11 @@ curl 'http://localhost:3000/catalog/cards/swsh3-136' -H "Authorization: Bearer $
 
 `GET /sets` lit directement `catalog.sets`, sans dépendre des cartes associées :
 une extension sans carte apparaît aussi dans la liste. `printedTotal` reprend
-`CatalogSet.total`; les extensions sont triées par nom sans casse, puis par `id`.
+`CatalogSet.total`; `releaseDate` est la date de sortie `AAAA-MM-JJ` (`catalog.sets.release_date`),
+`null` si la source n'en donne pas. `?name=` garde les extensions dont le nom contient le texte (sans casse).
+`?sort=release_date_desc` (défaut) met les plus récentes d'abord et les dates inconnues à la fin ;
+`?sort=name_asc` trie par nom sans casse. À critère égal : nom, puis `id`.
+Une valeur invalide ou un paramètre inconnu donne `400 VALIDATION_FAILED`.
 Le modèle `CatalogSet` ne stocke pas le statut `supported` de RM-CAT-09. En
 l'absence de ce champ et d'une règle de statut exploitable dans les données locales,
 la réponse fixe `supported` à `true` pour chaque extension du catalogue. Cette
@@ -302,6 +306,7 @@ pas à elle seule que toutes ses cartes sont disponibles.
 
 ```sh
 curl 'http://localhost:3000/sets' -H "Authorization: Bearer $TOKEN"
+curl 'http://localhost:3000/sets?name=scarlet&sort=name_asc' -H "Authorization: Bearer $TOKEN"
 curl 'http://localhost:3000/catalog/cards?setId=sv3pt5&page=1&pageSize=20' -H "Authorization: Bearer $TOKEN"
 ```
 
