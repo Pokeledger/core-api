@@ -10,12 +10,17 @@ import {
   MOCK_USER_B_ID,
 } from '../src/auth-guard/mock-session.lookup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import {
+  CATALOG_QUEUE_EVENTS_TOKEN,
+  CATALOG_QUEUE_TOKEN,
+} from '../src/catalog/catalog-queue.service';
 
 const asA = { Authorization: `Bearer ${MOCK_TOKEN_USER_A}` };
 const asB = { Authorization: `Bearer ${MOCK_TOKEN_USER_B}` };
 const visibility = (userId: string) => [{ ownerId: null }, { ownerId: userId }];
 const WITH_SET = { set: { select: { name: true, total: true } } };
 const LIST = '/catalog/cards';
+const SETS = '/sets';
 const card = {
   id: 'swsh3-136',
   providerId: 'swsh3-136',
@@ -55,30 +60,46 @@ const cardView = {
   evolvesFrom: null,
   availableFinishes: ['normal', 'holo', 'reverse'],
   isLocal: false,
+  isSecret: false,
 };
-const listArgs = (where: unknown, extra: Record<string, unknown> = {}) => ({
+// Premiere lecture de la liste : colonnes d'ordre seulement ; la page est relue ensuite.
+const listArgs = (where: unknown) => ({
   where,
+  select: {
+    id: true,
+    name: true,
+    setId: true,
+    collectionNumber: true,
+    types: true,
+  },
+});
+const pageArgs = (ids: string[]) => ({
+  where: { id: { in: ids } },
   include: WITH_SET,
-  orderBy: { id: 'asc' },
-  skip: 0,
-  take: 20,
-  ...extra,
 });
 
 describe('Cards routes (e2e)', () => {
   let app: INestApplication<App>;
   const findMany = jest.fn();
   const findUnique = jest.fn();
-  const count = jest.fn();
+  const queryRaw = jest.fn();
+  const setFindMany = jest.fn();
+  const groupRarities = jest.fn();
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue({
-        card: { findMany, findUnique, count },
+        card: { findMany, findUnique, groupBy: groupRarities },
+        $queryRaw: queryRaw,
+        catalogSet: { findMany: setFindMany },
         $transaction: (operations: Promise<unknown>[]) =>
           Promise.all(operations),
       })
+      .overrideProvider(CATALOG_QUEUE_TOKEN)
+      .useValue(null)
+      .overrideProvider(CATALOG_QUEUE_EVENTS_TOKEN)
+      .useValue(null)
       .compile();
     app = module.createNestApplication();
     await app.init();
@@ -89,9 +110,11 @@ describe('Cards routes (e2e)', () => {
   });
 
   beforeEach(() => {
+    groupRarities.mockReset();
     findMany.mockReset().mockResolvedValue([card]);
     findUnique.mockReset().mockResolvedValue(card);
-    count.mockReset().mockResolvedValue(1);
+    queryRaw.mockReset().mockResolvedValue([{ ids: [card.id], total: 1n }]);
+    setFindMany.mockReset().mockResolvedValue([]);
   });
 
   it.each([LIST, `${LIST}/swsh3-136`])(
@@ -113,6 +136,205 @@ describe('Cards routes (e2e)', () => {
     },
   );
 
+  it('requires a valid session for scan search', async () => {
+    await request(app.getHttpServer())
+      .get(`${LIST}/match`)
+      .query({ name: 'Eevee', pokedexNumber: 133 })
+      .expect(401);
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('requires a session to list catalog rarities', async () => {
+    await request(app.getHttpServer()).get('/catalog/rarities').expect(401);
+    expect(groupRarities).not.toHaveBeenCalled();
+  });
+
+  it('returns distinct rarity names ordered by rank, retaining unknown names', async () => {
+    groupRarities.mockResolvedValue([
+      { rarity: '' },
+      { rarity: 'Common' },
+      { rarity: 'Rare' },
+      { rarity: 'Rare Holo' },
+      { rarity: 'rare' },
+      { rarity: 'Zeta' },
+    ]);
+    await request(app.getHttpServer())
+      .get('/catalog/rarities')
+      .set(asA)
+      .expect(200, {
+        items: [
+          { name: 'Rare Holo', rank: 19 },
+          { name: 'Rare', rank: 20 },
+          { name: 'Common', rank: 23 },
+          { name: 'Zeta', rank: 24 },
+        ],
+      });
+    expect(groupRarities).toHaveBeenCalledWith({
+      by: ['rarity'],
+      where: { ownerId: null, status: 'active', rarity: { not: null } },
+      orderBy: { rarity: 'asc' },
+    });
+  });
+
+  it('requires a valid session for the sets list', async () => {
+    for (const authorization of [
+      undefined,
+      'Bearer invalid-token',
+      'Basic invalid',
+    ]) {
+      const req = request(app.getHttpServer()).get(SETS);
+      if (authorization) req.set('Authorization', authorization);
+      await req.expect(401).expect(({ body }) => {
+        expect(body.code).toBe('UNAUTHORIZED');
+      });
+    }
+    expect(setFindMany).not.toHaveBeenCalled();
+  });
+
+  it('lists catalog sets in Android shape, including sets without cards', async () => {
+    setFindMany.mockResolvedValue([
+      {
+        id: 'sv3pt5',
+        name: '151',
+        total: 165,
+        releaseDate: new Date('2023-09-22T00:00:00Z'),
+      },
+      { id: 'empty', name: 'A New Set', total: 20, releaseDate: null },
+      {
+        id: 'lower',
+        name: 'a new set',
+        total: 21,
+        releaseDate: new Date('2020-01-01T00:00:00Z'),
+      },
+    ]);
+    await request(app.getHttpServer())
+      .get(SETS)
+      .query({ sort: 'name_asc' })
+      .set(asA)
+      .expect(200)
+      .expect({
+        items: [
+          {
+            id: 'sv3pt5',
+            name: '151',
+            printedTotal: 165,
+            releaseDate: '2023-09-22',
+            supported: true,
+          },
+          {
+            id: 'empty',
+            name: 'A New Set',
+            printedTotal: 20,
+            releaseDate: null,
+            supported: true,
+          },
+          {
+            id: 'lower',
+            name: 'a new set',
+            printedTotal: 21,
+            releaseDate: '2020-01-01',
+            supported: true,
+          },
+        ],
+      });
+    expect(setFindMany).toHaveBeenCalledWith({
+      where: {},
+      select: { id: true, name: true, total: true, releaseDate: true },
+    });
+  });
+
+  it('sorts the sets by most recent release date by default, unknown dates last', async () => {
+    setFindMany.mockResolvedValue([
+      { id: 'none', name: 'Aaa', total: 1, releaseDate: null },
+      {
+        id: 'old',
+        name: 'Old',
+        total: 1,
+        releaseDate: new Date('2001-01-01T00:00:00Z'),
+      },
+      {
+        id: 'new',
+        name: 'New',
+        total: 1,
+        releaseDate: new Date('2024-01-01T00:00:00Z'),
+      },
+    ]);
+    const { body } = await request(app.getHttpServer())
+      .get(SETS)
+      .set(asA)
+      .expect(200);
+    expect(body.items.map((s: { id: string }) => s.id)).toEqual([
+      'new',
+      'old',
+      'none',
+    ]);
+  });
+
+  it('filters the sets by name without regard to case', async () => {
+    await request(app.getHttpServer())
+      .get(SETS)
+      .query({ name: ' Scar ' })
+      .set(asA)
+      .expect(200);
+    expect(setFindMany).toHaveBeenCalledWith({
+      where: { name: { contains: 'Scar', mode: 'insensitive' } },
+      select: { id: true, name: true, total: true, releaseDate: true },
+    });
+  });
+
+  it.each([
+    { sort: 'cards' },
+    { sort: '' },
+    { name: '' },
+    { page: '1' },
+    { unknown: 'x' },
+  ])(
+    'refuses the invalid sets query %j with 400 VALIDATION_FAILED',
+    async (query) => {
+      await request(app.getHttpServer())
+        .get(SETS)
+        .query(query)
+        .set(asA)
+        .expect(400)
+        .expect(({ body }) => {
+          expect(body.code).toBe('VALIDATION_FAILED');
+        });
+      expect(setFindMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns an empty set list when the catalog is empty', async () => {
+    await request(app.getHttpServer())
+      .get(SETS)
+      .set(asA)
+      .expect(200)
+      .expect({ items: [] });
+  });
+
+  it('uses a returned set ID with the catalog card filter', async () => {
+    setFindMany.mockResolvedValue([
+      { id: 'sv3pt5', name: '151', total: 165, releaseDate: null },
+    ]);
+    const sets = await request(app.getHttpServer())
+      .get(SETS)
+      .set(asA)
+      .expect(200);
+    const setId = sets.body.items[0].id;
+    await request(app.getHttpServer())
+      .get(LIST)
+      .set(asA)
+      .query({ setId, page: 1, pageSize: 20 })
+      .expect(200);
+    expect(findMany).toHaveBeenCalledWith(
+      listArgs({
+        AND: [
+          { OR: visibility(MOCK_USER_A_ID) },
+          { setId: { equals: 'sv3pt5', mode: 'insensitive' } },
+        ],
+      }),
+    );
+  });
+
   it.each(['/cards', '/cards/swsh3-136'])(
     'no longer serves the legacy path %s',
     async (path) => {
@@ -123,21 +345,36 @@ describe('Cards routes (e2e)', () => {
   );
 
   it('answers the page the Android app reads: items, page, pageSize, total', async () => {
-    count.mockResolvedValue(45);
+    findMany.mockResolvedValue(
+      Array.from({ length: 11 }, (_, index) => ({
+        ...card,
+        id: `swsh3-${index}`,
+        collectionNumber: String(index),
+      })),
+    );
 
     await request(app.getHttpServer())
       .get(LIST)
       .set(asA)
       .query({ page: '2', pageSize: '10' })
       .expect(200)
-      .expect({ items: [cardView], page: 2, pageSize: 10, total: 45 });
+      .expect(({ body }) => {
+        expect(body).toEqual({
+          items: [{ ...cardView, id: 'swsh3-10', number: '10' }],
+          page: 2,
+          pageSize: 10,
+          total: 11,
+        });
+      });
+    expect(findMany).toHaveBeenNthCalledWith(2, pageArgs(['swsh3-10']));
   });
 
   it('lists cards using the session user, without opt-in', async () => {
     await request(app.getHttpServer()).get(LIST).set(asA).expect(200);
     await request(app.getHttpServer()).get(LIST).set(asB).expect(200);
+    // Deux lectures par requete (ordre, puis page) : la 1re de chaque requete.
     for (const [index, userId] of [MOCK_USER_A_ID, MOCK_USER_B_ID].entries()) {
-      expect(findMany.mock.calls[index][0]).toEqual(
+      expect(findMany.mock.calls[index * 2][0]).toEqual(
         listArgs({ OR: visibility(userId) }),
       );
     }
@@ -168,8 +405,7 @@ describe('Cards routes (e2e)', () => {
           { name: { contains: 'PIKACHU', mode: 'insensitive' } },
         ],
       },
-      select: { id: true, types: true },
-      orderBy: { id: 'asc' },
+      select: listArgs({}).select,
     });
   });
 
@@ -194,7 +430,6 @@ describe('Cards routes (e2e)', () => {
   });
 
   it.each([
-    'finish=holo',
     'doublesOnly=true',
     'name=',
     'pokedex=25',
@@ -220,20 +455,79 @@ describe('Cards routes (e2e)', () => {
     },
   );
 
-  it.each([
-    [{ page: '2' }, 20, 20],
-    [{ pageSize: '10' }, 0, 10],
-    [{ page: '3', pageSize: '10' }, 20, 10],
-  ])('passes pagination %j to the database', async (query, skip, take) => {
+  it('keeps the pagination stable: same order, no overlap between two pages', async () => {
+    const ordered = ['10', '2', '1', '30'].map((n) => ({
+      ...card,
+      id: `swsh3-${n}`,
+      collectionNumber: n,
+    }));
+    findMany.mockResolvedValue(ordered);
+    const read = async (page: number) =>
+      (
+        await request(app.getHttpServer())
+          .get(LIST)
+          .set(asA)
+          .query({ page, pageSize: 2 })
+          .expect(200)
+      ).body;
+
+    const first = await read(1);
+    const second = await read(2);
+
+    expect(first.items.map((i: { id: string }) => i.id)).toEqual([
+      'swsh3-1',
+      'swsh3-2',
+    ]);
+    expect(second.items.map((i: { id: string }) => i.id)).toEqual([
+      'swsh3-10',
+      'swsh3-30',
+    ]);
+    expect([first.total, second.total]).toEqual([4, 4]);
+  });
+
+  it('filters by finish, number and sort, the names the app sends', async () => {
     await request(app.getHttpServer())
       .get(LIST)
       .set(asA)
-      .query(query)
-      .expect(200);
-    expect(findMany).toHaveBeenCalledWith(
-      listArgs({ OR: visibility(MOCK_USER_A_ID) }, { skip, take }),
+      .query({ finish: 'reverse', number: '136', sort: 'name_asc' })
+      .expect(200)
+      .expect({ items: [cardView], page: 1, pageSize: 20, total: 1 });
+    expect(findMany).toHaveBeenNthCalledWith(
+      1,
+      listArgs({
+        AND: [
+          { OR: visibility(MOCK_USER_A_ID) },
+          { collectionNumber: { equals: '136', mode: 'insensitive' } },
+          { OR: [{ hasReverse: true }, { hasReverse: null }] },
+        ],
+      }),
     );
   });
+
+  it.each(['finish=promo', 'finish=Holo', 'finish=', 'sort=id_desc', 'sort='])(
+    'rejects the value %s with VALIDATION_FAILED, without querying',
+    async (query) => {
+      await request(app.getHttpServer())
+        .get(`${LIST}?${query}`)
+        .set(asA)
+        .expect(400)
+        .expect(({ body }) => {
+          expect(body.code).toBe('VALIDATION_FAILED');
+        });
+      expect(findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['finish=holo', 'sort=name_asc'])(
+    'still rejects %s on the scan route, whose rules do not change',
+    async (query) => {
+      await request(app.getHttpServer())
+        .get(`${LIST}/match?name=Eevee&${query}`)
+        .set(asA)
+        .expect(400);
+      expect(queryRaw).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(['page=0', 'page=1.5', 'pageSize=101', 'page=1&page=2'])(
     'rejects invalid pagination %s',
@@ -280,5 +574,145 @@ describe('Cards routes (e2e)', () => {
       where: { id: 'local-card', OR: visibility(MOCK_USER_B_ID) },
       include: WITH_SET,
     });
+  });
+
+  it.each(['/catalog/cards/match', '/catalogue/cards/match'])(
+    'does not serve the former POST route %s',
+    async (path) => {
+      await request(app.getHttpServer())
+        .post(path)
+        .set(asA)
+        .send({ name: 'Eevee' })
+        .expect(404);
+      expect(queryRaw).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['/catalog/cards/match', '/catalogue/cards/match'])(
+    'matches scanned text at %s and returns a page of complete cards',
+    async (path) => {
+      await request(app.getHttpServer())
+        .get(path)
+        .set(asA)
+        .query({
+          name: ' Eevee ',
+          collectorNumber: '133/165',
+          pokedexNumber: 133,
+          page: 1,
+          pageSize: 10,
+        })
+        .expect(200)
+        .expect({
+          items: [cardView],
+          page: 1,
+          pageSize: 10,
+          total: 1,
+        });
+
+      expect(queryRaw.mock.calls[0].slice(1)).toEqual([
+        'Eevee',
+        133,
+        '^0*133(/[0-9]+)?$',
+        '165',
+        MOCK_USER_A_ID,
+        10,
+        0,
+      ]);
+      expect(findMany).toHaveBeenCalledTimes(1);
+      expect(findMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: [card.id] },
+          status: 'active',
+          OR: visibility(MOCK_USER_A_ID),
+        },
+        include: WITH_SET,
+      });
+    },
+  );
+
+  it('uses scan matching when only a name is supplied', async () => {
+    await request(app.getHttpServer())
+      .get(`${LIST}/match`)
+      .set(asA)
+      .query({ name: 'Eevee' })
+      .expect(200)
+      .expect({ items: [cardView], page: 1, pageSize: 20, total: 1 });
+    expect(queryRaw.mock.calls[0].slice(1)).toEqual([
+      'Eevee',
+      null,
+      null,
+      null,
+      MOCK_USER_A_ID,
+      20,
+      0,
+    ]);
+    expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  it.each(['/catalog/cards/match', '/catalogue/cards/match', LIST])(
+    'accepts a collector number alone at %s',
+    async (path) => {
+      await request(app.getHttpServer())
+        .get(path)
+        .set(asA)
+        .query({ collectorNumber: '136/201', pageSize: 10 })
+        .expect(200)
+        .expect({ items: [cardView], page: 1, pageSize: 10, total: 1 });
+      expect(queryRaw.mock.calls[0].slice(1)).toEqual([
+        null,
+        null,
+        '^0*136(/[0-9]+)?$',
+        '201',
+        MOCK_USER_A_ID,
+        10,
+        0,
+      ]);
+    },
+  );
+
+  it('returns an empty page without querying when no scan criteria are supplied', async () => {
+    await request(app.getHttpServer())
+      .get(`${LIST}/match`)
+      .set(asA)
+      .expect(200)
+      .expect({ items: [], page: 1, pageSize: 20, total: 0 });
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('accepts a Pokédex number alone with the catalogue pagination default', async () => {
+    await request(app.getHttpServer())
+      .get(`${LIST}/match`)
+      .set(asA)
+      .query({ pokedexNumber: 133 })
+      .expect(200)
+      .expect({ items: [cardView], page: 1, pageSize: 20, total: 1 });
+    expect(queryRaw.mock.calls[0].slice(1)).toEqual([
+      null,
+      133,
+      null,
+      null,
+      MOCK_USER_A_ID,
+      20,
+      0,
+    ]);
+  });
+
+  it.each([
+    'pokedexNumber=0',
+    'pokedexNumber=1501',
+    'collectorNumber=133',
+    'collectorNumber=133/165&collectorNumber=1/2',
+    'pokedexNumber=133&nationalPokedexNumber=133',
+    'collectorNumber=133/165&type=fire',
+    'pokedexNumber=133&pageSize=101',
+    'setId=sv1',
+    'unknown=value',
+  ])('rejects invalid scan query %s', async (query) => {
+    await request(app.getHttpServer())
+      .get(`/catalogue/cards/match?${query}`)
+      .set(asA)
+      .expect(400);
+    expect(findMany).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
   });
 });

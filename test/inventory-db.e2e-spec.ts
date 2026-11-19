@@ -18,6 +18,7 @@ import { CardsService } from '../src/cards/cards.service';
 import { StubCatalogVerifier } from '../src/collection/catalog-verifier';
 import type { ItemFilters } from '../src/collection/item-input.pipes';
 import { ItemsService } from '../src/collection/items.service';
+import { ShelvesService } from '../src/collection/shelves.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const describeDb = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -32,6 +33,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
   let items: ItemsService;
   let binders: BindersService;
   let cards: CardsService;
+  let shelves: ShelvesService;
 
   const originalDatabaseUrl = process.env.DATABASE_URL;
 
@@ -41,6 +43,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
     items = new ItemsService(prisma, new StubCatalogVerifier());
     binders = new BindersService(prisma);
     cards = new CardsService(prisma);
+    shelves = new ShelvesService(prisma);
   });
 
   afterAll(async () => {
@@ -59,6 +62,584 @@ describeDb('Inventory against a real PostgreSQL', () => {
       .add(user, { cardId, finish, quantity, scanned: false })
       .then((result) => result.item);
 
+  it('answers 409 to every loser of a real race between two connections, and keeps one entry per card (RM-BND-04)', async () => {
+    // Un 2e client Prisma ouvre ses propres connexions : les demandes partent vraiment en
+    // parallele, contrairement a deux appels du meme client dans la meme boucle d'evenements.
+    const other = new PrismaService();
+    const otherBinders = new BindersService(other);
+    try {
+      for (let round = 0; round < 10; round += 1) {
+        const user = randomUUID();
+        const normal = await add(user, 'swsh3-136', 'normal');
+        const holo = await add(user, 'swsh3-136', 'holo');
+        const reverse = await add(user, 'swsh3-136', 'reverse');
+        const binder = await binders.create(user, {
+          name: 'Race',
+          complete: false,
+        });
+
+        const results = await Promise.allSettled([
+          binders.linkItem(user, binder.id, Number(normal.id)),
+          otherBinders.linkItem(user, binder.id, Number(holo.id)),
+          binders.linkItem(user, binder.id, Number(reverse.id)),
+          otherBinders.linkItem(user, binder.id, Number(holo.id)),
+        ]);
+
+        const entries = await binders.listItems(user, binder.id);
+        expect(entries).toHaveLength(1);
+        for (const result of results) {
+          if (result.status === 'fulfilled') {
+            // Une gagnante, ou la meme possession demandee deux fois : meme entree.
+            expect(result.value.itemId).toBe(entries[0].itemId);
+          } else {
+            expect(result.reason).toBeInstanceOf(ConflictException);
+            expect(
+              (result.reason as ConflictException).getResponse(),
+            ).toMatchObject({ code: 'CARD_ALREADY_IN_BINDER' });
+          }
+        }
+        expect(
+          results.filter(({ status }) => status === 'fulfilled').length,
+        ).toBeGreaterThanOrEqual(1);
+      }
+    } finally {
+      await other.$disconnect();
+    }
+  });
+
+  it('answers the color in every read of a binder', async () => {
+    const user = randomUUID();
+    const created = await binders.create(user, {
+      name: 'Couleur',
+      complete: false,
+      color: '#00AA11',
+    });
+
+    expect(created.color).toBe('#00AA11');
+    expect((await binders.list(user)).map((b) => b.color)).toEqual(['#00AA11']);
+    expect((await binders.listSummaries(user, {})).items[0].color).toBe(
+      '#00AA11',
+    );
+    expect((await binders.readDetail(user, created.id, 'custom')).color).toBe(
+      '#00AA11',
+    );
+    expect(
+      (await binders.update(user, created.id, { color: null })).color,
+    ).toBe(null);
+    expect((await binders.readDetail(user, created.id, 'number')).color).toBe(
+      null,
+    );
+  });
+
+  it('increments binder metadata revision once on changes and keeps it on no-ops', async () => {
+    const user = randomUUID();
+    const binder = await binders.create(user, {
+      name: 'Colors',
+      complete: false,
+    });
+    try {
+      const changed = await binders.update(user, binder.id, {
+        color: '#123ABC',
+      });
+      expect(changed).toMatchObject({
+        color: '#123ABC',
+        revision: binder.revision + 1,
+      });
+      const same = await binders.update(user, binder.id, { color: '#123ABC' });
+      expect(same.revision).toBe(changed.revision);
+      const removed = await binders.update(user, binder.id, { color: null });
+      expect(removed).toMatchObject({
+        color: null,
+        revision: changed.revision + 1,
+      });
+      const multiple = await binders.update(user, binder.id, {
+        name: 'Renamed',
+        complete: true,
+        color: '#000000',
+      });
+      expect(multiple.revision).toBe(removed.revision + 1);
+    } finally {
+      await binders.remove(user, binder.id);
+    }
+  });
+
+  it('stores binder color and accepts only one concurrent finish per card and binder', async () => {
+    const user = randomUUID();
+    const normal = await add(user, 'swsh3-136', 'normal');
+    const holo = await add(user, 'swsh3-136', 'holo');
+    const first = await binders.create(user, {
+      name: 'First',
+      complete: false,
+      color: '#123ABC',
+    });
+    const second = await binders.create(user, {
+      name: 'Second',
+      complete: false,
+    });
+
+    const results = await Promise.allSettled([
+      binders.linkItem(user, first.id, Number(normal.id)),
+      binders.linkItem(user, first.id, Number(holo.id)),
+    ]);
+    expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(
+      1,
+    );
+    expect(results.find(({ status }) => status === 'rejected')).toMatchObject({
+      reason: expect.any(ConflictException),
+    });
+    const [linked] = await binders.listItems(user, first.id);
+    expect(await binders.listItems(user, first.id)).toHaveLength(1);
+    await binders.linkItem(user, second.id, linked.itemId);
+    expect(await binders.listItems(user, second.id)).toHaveLength(1);
+    expect(await binders.findById(user, first.id)).toMatchObject({
+      color: '#123ABC',
+    });
+    expect((await items.list(user, filters)).items).toHaveLength(2);
+  });
+
+  it('keeps one cover per account and card through concurrent choices, merge and removal', async () => {
+    const user = randomUUID();
+    const other = randomUUID();
+    const normal = await add(user, 'swsh3-136', 'normal');
+    const holo = await add(user, 'swsh3-136', 'holo');
+    const unrelated = await add(user, 'sv1-1', 'normal');
+    const foreign = await add(other, 'swsh3-136', 'normal');
+
+    await items.setCover(other, Number(foreign.id));
+    await items.setCover(user, Number(unrelated.id));
+    await Promise.all([
+      items.setCover(user, Number(normal.id)),
+      items.setCover(user, Number(holo.id)),
+    ]);
+    const list = (owner: string) =>
+      items.list(owner, { ...filters, cardId: 'swsh3-136' });
+    expect((await list(user)).items.filter((item) => item.cover)).toHaveLength(
+      1,
+    );
+    expect((await list(other)).items[0].cover).toBe(true);
+
+    await items.setCover(user, Number(normal.id));
+    await expect(
+      items.update(user, Number(normal.id), { finish: 'holo' }),
+    ).resolves.toMatchObject({
+      id: holo.id,
+      cover: true,
+    });
+    const remaining = await add(user, 'swsh3-136', 'normal');
+    await items.remove(user, Number(holo.id));
+    expect((await list(user)).items).toMatchObject([
+      { id: remaining.id, cover: false },
+    ]);
+    expect(
+      (await items.list(user, { ...filters, cardId: 'sv1-1' })).items[0].cover,
+    ).toBe(true);
+  });
+
+  it('stores photos privately, excludes them from lists and preserves them on merge', async () => {
+    const user = randomUUID();
+    const other = randomUUID();
+    const source = await add(user, 'swsh3-136', 'normal');
+    const target = await add(user, 'swsh3-136', 'holo');
+    const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+    try {
+      process.env.CORE_PUBLIC_URL = 'https://core.example.test';
+      const stored = await items.updatePhoto(user, Number(source.id), image);
+      expect(stored.photoUrl).toMatch(
+        new RegExp(
+          `^https://core.example.test/collection/items/${source.id}/photo\\?v=\\d+$`,
+        ),
+      );
+      expect((await items.list(user, filters)).items[0].photoUrl).toBe(
+        stored.photoUrl,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const replaced = await items.updatePhoto(user, Number(source.id), image);
+      expect(replaced.photoUrl).not.toBe(stored.photoUrl);
+      await expect(
+        items.getPhoto(other, Number(source.id)),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect((await items.getPhoto(user, Number(source.id))).bytes).toEqual(
+        image,
+      );
+      expect((await items.list(user, filters)).items[0]).not.toHaveProperty(
+        'imageScanned',
+      );
+      await items.update(user, Number(source.id), { finish: 'holo' });
+      expect((await items.getPhoto(user, Number(target.id))).bytes).toEqual(
+        image,
+      );
+      expect(await items.removePhoto(user, Number(target.id))).toMatchObject({
+        photoUrl: null,
+      });
+      await expect(
+        items.getPhoto(user, Number(target.id)),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    } finally {
+      delete process.env.CORE_PUBLIC_URL;
+      await prisma.item.deleteMany({ where: { userId: user } });
+    }
+  });
+
+  it('ranks scan candidates by collection number before Pokédex, and paginates', async () => {
+    const user = randomUUID();
+    const criteria = {
+      name: 'Eevee',
+      pokedexNumber: 133,
+      collectorNumber: '0201/201',
+    };
+    const first = await cards.match(user, criteria, { page: 1, pageSize: 1 });
+    const second = await cards.match(user, criteria, { page: 2, pageSize: 1 });
+    expect(
+      await cards.findAll(user, { ...criteria, page: 1, pageSize: 1 }),
+    ).toEqual(first);
+    expect(
+      await cards.findAll(user, { ...criteria, page: 2, pageSize: 1 }),
+    ).toEqual(second);
+    expect(first.total).toBe(2);
+    expect(first.items.map((card) => card.id)).toEqual(['swsh3-201']);
+    expect(second.items.map((card) => card.id)).toEqual(['swsh3-136']);
+    expect(
+      await cards.match(user, criteria, { page: 3, pageSize: 1 }),
+    ).toMatchObject({ items: [], total: 2 });
+    expect(
+      (
+        await cards.match(
+          user,
+          { pokedexNumber: 133 },
+          { page: 1, pageSize: 10 },
+        )
+      ).items.map((card) => card.id),
+    ).toEqual(['swsh3-136', 'swsh3-201']);
+    expect(
+      (
+        await cards.match(
+          user,
+          {
+            name: 'Bulbasaur',
+            pokedexNumber: 999,
+          },
+          { page: 1, pageSize: 10 },
+        )
+      ).items.map((card) => card.id),
+    ).toEqual(['sv1-1']);
+    const numberFirst = await cards.match(
+      user,
+      { name: 'Bulbasaur', pokedexNumber: 133, collectorNumber: '1/198' },
+      { page: 1, pageSize: 10 },
+    );
+    expect(numberFirst.items.map((card) => card.id)).toEqual([
+      'sv1-1',
+      'swsh3-136',
+      'swsh3-201',
+    ]);
+  });
+
+  it('ranks similar names among number matches before other criteria across pages', async () => {
+    const owner = randomUUID();
+    const other = randomUUID();
+    const prefix = randomUUID();
+    const number = BigInt(`0x${prefix.replace(/-/g, '')}`).toString();
+    const ids = [
+      'exact',
+      'similar',
+      'different',
+      'name',
+      'private',
+      'retired',
+    ].map((suffix) => `${prefix}-${suffix}`);
+    await prisma.card.createMany({
+      data: [
+        {
+          id: ids[0],
+          ownerId: owner,
+          name: 'Pikachu',
+          collectionNumber: number,
+        },
+        {
+          id: ids[1],
+          ownerId: owner,
+          name: 'Pikachv',
+          collectionNumber: number,
+        },
+        {
+          id: ids[2],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: `${number}/165`,
+          pokedexNumbers: [25],
+        },
+        {
+          id: ids[3],
+          ownerId: owner,
+          name: 'Pikachu',
+          collectionNumber: '42',
+          pokedexNumbers: [25],
+        },
+        {
+          id: ids[4],
+          ownerId: other,
+          name: 'Pikachu',
+          collectionNumber: number,
+        },
+        {
+          id: ids[5],
+          ownerId: owner,
+          name: 'Pikachu',
+          collectionNumber: number,
+          status: 'retired',
+        },
+      ],
+    });
+    try {
+      const input = {
+        name: 'pikachu',
+        collectorNumber: `${number}/165`,
+        pokedexNumber: 25,
+      };
+      const pages = await Promise.all(
+        [1, 2, 3, 4].map((page) =>
+          cards.match(owner, input, { page, pageSize: 1 }),
+        ),
+      );
+      expect(pages.map((page) => page.items[0].id)).toEqual(ids.slice(0, 4));
+      expect(pages.map((page) => page.total)).toEqual([4, 4, 4, 4]);
+    } finally {
+      await prisma.card.deleteMany({ where: { id: { in: ids } } });
+    }
+  });
+
+  it('finds number matches despite a different name and ranks them before name-only matches', async () => {
+    const owner = randomUUID();
+    const prefix = randomUUID();
+    const name = `Scan ${prefix}`;
+    const fullId = `${prefix}-full`;
+    const numberId = `${prefix}-number`;
+    const nameId = `${prefix}-name`;
+    await prisma.card.createMany({
+      data: [
+        {
+          id: fullId,
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: '099991987/0165',
+        },
+        {
+          id: numberId,
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: '99991987',
+        },
+        { id: nameId, ownerId: owner, name, collectionNumber: '42' },
+      ],
+    });
+    try {
+      const input = { name, collectorNumber: '99991987/165' };
+      const first = await cards.match(owner, input, { page: 1, pageSize: 1 });
+      const second = await cards.match(owner, input, { page: 2, pageSize: 1 });
+      const third = await cards.match(owner, input, { page: 3, pageSize: 1 });
+      expect(first.total).toBe(3);
+      expect([
+        first.items[0].id,
+        second.items[0].id,
+        third.items[0].id,
+      ]).toEqual([fullId, numberId, nameId]);
+    } finally {
+      await prisma.card.deleteMany({
+        where: { id: { in: [fullId, numberId, nameId] } },
+      });
+    }
+  });
+
+  it('fetches only exact normalized number candidates visible to the user', async () => {
+    const owner = randomUUID();
+    const other = randomUUID();
+    const prefix = randomUUID();
+    const number = BigInt(`0x${prefix.replace(/-/g, '')}`).toString();
+    const ids = [
+      'plain',
+      'padded',
+      'fraction',
+      'partial',
+      'invalid',
+      'other',
+      'retired',
+    ].map((suffix) => `${prefix}-${suffix}`);
+    await prisma.card.createMany({
+      data: [
+        { id: ids[0], ownerId: owner, name: 'Other', collectionNumber: number },
+        {
+          id: ids[1],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: `000${number}`,
+        },
+        {
+          id: ids[2],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: `00${number}/00165`,
+        },
+        {
+          id: ids[3],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: `${number}1`,
+        },
+        {
+          id: ids[4],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: `${number}/165x`,
+        },
+        { id: ids[5], ownerId: other, name: 'Other', collectionNumber: number },
+        {
+          id: ids[6],
+          ownerId: owner,
+          name: 'Other',
+          collectionNumber: number,
+          status: 'retired',
+        },
+      ],
+    });
+    const findMany = jest.spyOn(prisma.card, 'findMany');
+    try {
+      const page = await cards.match(
+        owner,
+        { name: `No match ${prefix}`, collectorNumber: `${number}/165` },
+        { page: 1, pageSize: 10 },
+      );
+      expect(page.items.map(({ id }) => id)).toEqual([ids[2], ids[1], ids[0]]);
+      const fetched = await findMany.mock.results[0].value;
+      expect(fetched.map(({ id }: { id: string }) => id).sort()).toEqual(
+        [ids[0], ids[1], ids[2]].sort(),
+      );
+    } finally {
+      findMany.mockRestore();
+      await prisma.card.deleteMany({ where: { id: { in: ids } } });
+    }
+  });
+
+  it('counts and ranks a large match set before fetching only the requested page', async () => {
+    const owner = randomUUID();
+    const prefix = randomUUID();
+    const name = `Scan ${prefix}`;
+    const ids = Array.from(
+      { length: 125 },
+      (_, i) => `${prefix}-${String(i).padStart(3, '0')}`,
+    );
+    await prisma.card.createMany({
+      data: ids.map((id, i) => ({
+        id,
+        ownerId: owner,
+        name,
+        collectionNumber: i === 124 ? '000/00' : '0',
+      })),
+    });
+    const findMany = jest.spyOn(prisma.card, 'findMany');
+    try {
+      const input = { name, collectorNumber: '00/000' };
+      const first = await cards.match(owner, input, { page: 1, pageSize: 10 });
+      const last = await cards.match(owner, input, { page: 13, pageSize: 10 });
+      const empty = await cards.match(owner, input, { page: 14, pageSize: 10 });
+      expect(first.total).toBe(125);
+      expect(first.items.map(({ id }) => id)).toEqual([
+        ids[124],
+        ...ids.slice(0, 9),
+      ]);
+      expect(last.items.map(({ id }) => id)).toEqual(ids.slice(119, 124));
+      expect(empty).toMatchObject({ items: [], total: 125 });
+      expect(findMany).toHaveBeenCalledTimes(2);
+      for (const [args] of findMany.mock.calls) {
+        const idFilter = args?.where?.id as { in: string[] } | undefined;
+        expect(idFilter?.in.length).toBeLessThanOrEqual(10);
+      }
+    } finally {
+      findMany.mockRestore();
+      await prisma.card.deleteMany({ where: { id: { in: ids } } });
+    }
+  });
+
+  it('uses the set total to rank matching numbers, below an explicit matching fraction', async () => {
+    const user = randomUUID();
+    const suffix = randomUUID();
+    const number = BigInt(`0x${suffix.replace(/-/g, '')}`).toString();
+    const name = `Scan ${suffix}`;
+    const ids = {
+      wrongFraction: `a-${suffix}`,
+      wrongSet: `b-${suffix}`,
+      matchingSet: `y-${suffix}`,
+      full: `z-${suffix}`,
+    };
+    await prisma.card.createMany({
+      data: [
+        {
+          id: ids.wrongFraction,
+          name,
+          setId: 'sv1',
+          collectionNumber: `${number}/200`,
+        },
+        { id: ids.wrongSet, name, setId: 'swsh3', collectionNumber: number },
+        { id: ids.matchingSet, name, setId: 'sv1', collectionNumber: number },
+        { id: ids.full, name, collectionNumber: `${number}/198` },
+      ],
+    });
+    try {
+      const input = { collectorNumber: `${number}/198` };
+      const first = await cards.match(user, input, { page: 1, pageSize: 2 });
+      const second = await cards.match(user, input, { page: 2, pageSize: 2 });
+      expect(first.total).toBe(4);
+      expect([...first.items, ...second.items].map((card) => card.id)).toEqual([
+        ids.full,
+        ids.matchingSet,
+        ids.wrongFraction,
+        ids.wrongSet,
+      ]);
+    } finally {
+      await prisma.card.deleteMany({
+        where: { id: { in: Object.values(ids) } },
+      });
+    }
+  });
+
+  it('only matches active cards visible to the session and treats name literally', async () => {
+    const owner = randomUUID();
+    const other = randomUUID();
+    const prefix = randomUUID();
+    const ownId = `${prefix}-own`;
+    const otherId = `${prefix}-other`;
+    const retiredId = `${prefix}-retired`;
+    const name = `Scan ${prefix}`;
+    await prisma.card.createMany({
+      data: [
+        { id: ownId, ownerId: owner, name },
+        { id: otherId, ownerId: other, name },
+        { id: retiredId, ownerId: owner, name, status: 'retired' },
+      ],
+    });
+    try {
+      const page = await cards.match(
+        owner,
+        { name },
+        { page: 1, pageSize: 10 },
+      );
+      expect(page.items.map((card) => card.id)).toEqual([ownId]);
+      expect(page.total).toBe(1);
+      expect(
+        (
+          await cards.match(
+            owner,
+            { name: `${name}%` },
+            { page: 1, pageSize: 10 },
+          )
+        ).items,
+      ).toEqual([]);
+    } finally {
+      await prisma.card.deleteMany({
+        where: { id: { in: [ownId, otherId, retiredId] } },
+      });
+    }
+  });
+
   it('accumulates additions in one row and counts doubles per finish (S1, S3)', async () => {
     const user = randomUUID();
 
@@ -69,6 +650,55 @@ describeDb('Inventory against a real PostgreSQL', () => {
     expect(holo).toMatchObject({ quantity: 5, duplicates: 4 });
     expect(normal).toMatchObject({ quantity: 1, duplicates: 0 });
     expect((await items.list(user, filters)).total).toBe(2);
+  });
+
+  it('keeps one saved order when two clients use the same revision', async () => {
+    const user = randomUUID();
+    const binder = await binders.create(user, {
+      name: 'Two clients',
+      complete: false,
+    });
+    const a = await add(user, 'swsh3-136', 'holo');
+    const b = await add(user, 'sv1-1', 'normal');
+    const first = await binders.linkItem(user, binder.id, Number(a.id));
+    const second = await binders.linkItem(user, binder.id, Number(b.id));
+    const before = await binders.readDetail(user, binder.id, 'custom');
+
+    await expect(
+      binders.saveOrder(user, binder.id, {
+        entryIds: [second.id],
+        expectedRevision: before.revision,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(await binders.readDetail(user, binder.id, 'custom')).toEqual(before);
+
+    const attempts = await Promise.allSettled([
+      binders.saveOrder(user, binder.id, {
+        entryIds: [second.id, first.id],
+        expectedRevision: before.revision,
+      }),
+      binders.saveOrder(user, binder.id, {
+        entryIds: [first.id, second.id],
+        expectedRevision: before.revision,
+      }),
+    ]);
+    const saved = attempts.find((attempt) => attempt.status === 'fulfilled');
+    const denied = attempts.find((attempt) => attempt.status === 'rejected');
+    expect(denied?.reason).toBeInstanceOf(ConflictException);
+    expect(saved?.value.revision).toBe(before.revision + 1);
+    expect(saved?.value.entries.map(({ position }) => position)).toEqual([
+      1, 2,
+    ]);
+    expect(await binders.readDetail(user, binder.id, 'custom')).toEqual(
+      saved?.value,
+    );
+
+    await prisma.item.delete({ where: { id: Number(a.id) } });
+    const afterDelete = await binders.readDetail(user, binder.id, 'custom');
+    expect(afterDelete.revision).toBe(before.revision + 2);
+    expect(afterDelete.entries.map(({ id }) => id)).toEqual([
+      String(second.id),
+    ]);
   });
 
   it('loses no addition under concurrency (RM-ACC-13)', async () => {
@@ -376,5 +1006,230 @@ describeDb('Inventory against a real PostgreSQL', () => {
     await expect(
       binders.listItems(other, ownerBinder.id),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+  // docs/api/inventory.md : les vues que lit l'application Android sans agréger toutes les pages.
+  describe('shelves and summary (GET /collection/sets, GET /collection/summary)', () => {
+    const everything = { page: 1, pageSize: 10, sort: 'name' } as const;
+    const cleanUp = async (...users: string[]) => {
+      await prisma.item.deleteMany({ where: { userId: { in: users } } });
+      await prisma.card.deleteMany({ where: { ownerId: { in: users } } });
+    };
+
+    it('summarises the whole collection, doubles by card AND finish, and only for the account', async () => {
+      const user = randomUUID();
+      const other = randomUUID();
+      try {
+        await add(user, 'swsh3-136', 'holo', 3);
+        await add(user, 'swsh3-136', 'reverse', 2);
+        await add(user, 'sv1-1', 'normal', 1);
+        await add(user, 'sv1-1', 'holo', 1);
+        await add(other, 'sv1-1', 'normal', 9);
+
+        await expect(shelves.summary(user, {})).resolves.toEqual({
+          copies: 7,
+          distinctCards: 2,
+          duplicates: 3,
+        });
+        await expect(
+          shelves.summary(user, { minQuantity: 2 }),
+        ).resolves.toEqual({ copies: 5, distinctCards: 1, duplicates: 3 });
+        await expect(
+          shelves.summary(user, { setId: 'sv1', finish: 'normal' }),
+        ).resolves.toEqual({ copies: 1, distinctCards: 1, duplicates: 0 });
+        await expect(shelves.summary(randomUUID(), {})).resolves.toEqual({
+          copies: 0,
+          distinctCards: 0,
+          duplicates: 0,
+        });
+      } finally {
+        await cleanUp(user, other);
+      }
+    });
+
+    it('adds up to the same totals as walking every page of the list', async () => {
+      const user = randomUUID();
+      try {
+        await add(user, 'swsh3-136', 'holo', 3);
+        await add(user, 'swsh3-201', 'holo', 2);
+        await add(user, 'sv1-1', 'normal', 4);
+        await add(user, 'sv1-190', 'normal', 1);
+
+        const walked = [];
+        for (let page = 1; ; page += 1) {
+          const result = await items.list(user, {
+            ...filters,
+            page,
+            pageSize: 2,
+          });
+          walked.push(...result.items);
+          if (walked.length >= result.total) break;
+        }
+        const summary = await shelves.summary(user, {});
+
+        expect(summary.copies).toBe(
+          walked.reduce((sum, item) => sum + item.quantity, 0),
+        );
+        expect(summary.duplicates).toBe(
+          walked.reduce((sum, item) => sum + item.duplicates, 0),
+        );
+        expect(summary.distinctCards).toBe(
+          new Set(walked.map((item) => item.card.id)).size,
+        );
+      } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('makes one shelf per extension, personal cards last, paginated by extension', async () => {
+      const user = randomUUID();
+      try {
+        await add(user, 'sv1-1', 'normal', 1);
+        await add(user, 'swsh3-136', 'holo', 2);
+        await add(user, 'swsh3-136', 'normal', 1);
+        await add(user, 'swsh3-201', 'holo', 1);
+        await items.addLocal(user, {
+          name: 'Ma carte maison',
+          number: 'A1',
+          setId: 'swsh3',
+          finish: 'normal',
+          quantity: 1,
+          scanned: false,
+        });
+
+        const page = await shelves.listSets(user, everything);
+
+        expect(page.total).toBe(3);
+        expect(
+          page.items.map((shelf) => [shelf.setName, shelf.cardCount]),
+        ).toEqual([
+          ['Darkness Ablaze', 2],
+          ['Scarlet & Violet', 1],
+          [undefined, 1],
+        ]);
+        expect(page.items[2]).not.toHaveProperty('setId');
+        // Un rayon porte les possessions de ses cartes, les finitions d'une carte ensemble.
+        expect(
+          page.items[0].items.map((item) => [
+            item.card.id,
+            item.finish,
+            item.duplicates,
+          ]),
+        ).toEqual([
+          ['swsh3-136', 'normal', 0],
+          ['swsh3-136', 'holo', 1],
+          ['swsh3-201', 'holo', 0],
+        ]);
+
+        const second = await shelves.listSets(user, {
+          page: 2,
+          pageSize: 1,
+          sort: 'name',
+        });
+        expect(second.total).toBe(3);
+        expect(second.items.map((shelf) => shelf.setName)).toEqual([
+          'Scarlet & Violet',
+        ]);
+        const beyond = await shelves.listSets(user, {
+          page: 9,
+          pageSize: 1,
+          sort: 'name',
+        });
+        expect(beyond).toEqual({ items: [], page: 9, pageSize: 1, total: 3 });
+      } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('orders the extensions by number of cards owned with sort=cards and cards_asc', async () => {
+      const user = randomUUID();
+      try {
+        await add(user, 'swsh3-136', 'normal');
+        await add(user, 'swsh3-201', 'holo');
+        await add(user, 'sv1-1', 'normal');
+
+        const most = await shelves.listSets(user, {
+          ...everything,
+          sort: 'cards',
+        });
+        const fewest = await shelves.listSets(user, {
+          ...everything,
+          sort: 'cards_asc',
+        });
+
+        expect(most.items.map((shelf) => shelf.setId)).toEqual([
+          'swsh3',
+          'sv1',
+        ]);
+        expect(fewest.items.map((shelf) => shelf.setId)).toEqual([
+          'sv1',
+          'swsh3',
+        ]);
+      } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('applies the filters to the cards of each shelf and hides an extension without a match', async () => {
+      const user = randomUUID();
+      try {
+        await add(user, 'swsh3-136', 'holo', 2);
+        await add(user, 'sv1-1', 'normal', 1);
+
+        const doubles = await shelves.listSets(user, {
+          ...everything,
+          minQuantity: 2,
+        });
+        const named = await shelves.listSets(user, {
+          ...everything,
+          name: 'bulba',
+        });
+
+        expect(doubles.items.map((shelf) => shelf.setId)).toEqual(['swsh3']);
+        expect(doubles.total).toBe(1);
+        expect(named.items.map((shelf) => shelf.setId)).toEqual(['sv1']);
+      } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('shows the same possessions as the list of that extension ("Voir tout"), in the same order', async () => {
+      const user = randomUUID();
+      try {
+        await add(user, 'swsh3-201', 'holo');
+        await add(user, 'swsh3-136', 'reverse', 2);
+        await add(user, 'swsh3-136', 'normal');
+
+        const [shelf] = (await shelves.listSets(user, everything)).items;
+        const list = await items.list(user, {
+          ...filters,
+          setId: 'swsh3',
+          sort: 'set',
+        });
+
+        expect(shelf.items.map((item) => item.id)).toEqual(
+          list.items.map((item) => item.id),
+        );
+      } finally {
+        await cleanUp(user);
+      }
+    });
+
+    it('never shows the possessions of another account', async () => {
+      const user = randomUUID();
+      const other = randomUUID();
+      try {
+        await add(other, 'sv1-1', 'normal', 5);
+
+        await expect(shelves.listSets(user, everything)).resolves.toMatchObject(
+          {
+            items: [],
+            total: 0,
+          },
+        );
+        expect((await shelves.listSets(other, everything)).total).toBe(1);
+      } finally {
+        await cleanUp(user, other);
+      }
+    });
   });
 });

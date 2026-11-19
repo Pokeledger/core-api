@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { SocialModule } from '../social/social.module';
+import { FirstCallProfile } from './first-call-profile';
 import { MockSessionLookup } from './mock-session.lookup';
 import { PgSessionLookup } from './pg-session.lookup';
 import { SessionGuard } from './session.guard';
@@ -17,15 +19,16 @@ export const createSessionLookup = (
     : new MockSessionLookup();
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, SocialModule],
   providers: [
     {
       provide: SessionLookup,
       useFactory: (prisma: PrismaService) => createSessionLookup(prisma),
       inject: [PrismaService],
     },
+    FirstCallProfile,
     SessionGuard,
   ],
-  exports: [SessionLookup, SessionGuard],
+  exports: [SessionLookup, FirstCallProfile, SessionGuard],
 })
 export class AuthGuardModule {}

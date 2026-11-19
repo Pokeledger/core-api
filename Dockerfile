@@ -11,6 +11,9 @@ RUN npm ci
 
 FROM dependencies AS development
 COPY --chown=node:node . .
+USER root
+RUN install -d -o node -g node -m 0755 /app/src/generated/prisma
+USER node
 RUN npm run prisma:generate
 EXPOSE 3000
 CMD ["sh", "-c", "npm run prisma:generate && npm run start:dev"]

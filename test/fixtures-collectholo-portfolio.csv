@@ -1,0 +1,16 @@
+product_name,cardmarket_id,collector_number,set_name,product_kind,language,quantity,grade,condition,printing_variance,purchase_price,currency,shipping_cost,purchase_date,notes,portfolio,store,certification_id
+Charizard ex,,234/091,Pokemon Card 151,card,en,1,,Near Mint,holofoil,49.99,EUR,4.99,2026-01-15,Example ungraded English card row,,,
+Pikachu with Grey Felt Hat,,085/SVP,Scarlet & Violet Black Star Promos,card,en,1,PSA 10,,holofoil,189.00,EUR,6.50,2026-01-16,Example graded PSA row,,CollectHolo Store,82500123
+Umbreon VMAX,,095/203,Evolving Skies,card,en,1,BGS 9.5,,holofoil,1149.00,USD,18.00,2026-01-20,Example graded BGS row,High End,Gold Star Cards,44199881
+Gengar & Mimikyu GX,,038/095,Tag Bolt,card,ja,2,CGC 8.5,,holofoil,179.00,EUR,0,2026-01-25,Example graded Japanese row,,Tokyo Card Shop,CGC-A1029
+Glurak ex,,234/091,Karmesin & Purpur Paldean Fates,card,de,1,,Near Mint,holofoil,129.50,EUR,5.90,2026-02-01,Example German ungraded row,,,
+Charizard ex,,234/091,Destino di Paldea,card,it,1,,Near Mint,holofoil,119.00,EUR,5.90,2026-02-02,Example Italian ungraded row,,,
+Mew ex,,232/091,Paldean Fates,card,en,1,TAG 10,,holofoil,399.00,USD,0,2026-02-03,Example graded TAG row,Modern Hits,Certified Vault,TAG-77142
+Greninja ex,,214/167,Twilight Masquerade,card,en,1,ACE 10,,holofoil,289.00,EUR,5.00,2026-02-05,Example graded ACE row,Modern Hits,ACE Grading,ACE-1042
+Lugia V,,186/195,Silver Tempest,card,en,1,AGS 10 LG,,holofoil,249.00,EUR,5.00,2026-02-06,Example graded AGS row,Modern Hits,AGS Grading,AGS-10LG-186
+Pikachu ex,,219/191,Surging Sparks,card,en,1,ARS 10+,,holofoil,199.00,EUR,5.00,2026-02-07,Example graded ARS row,Modern Hits,ARS Grading,ARS-10PLUS-219
+Latias & Latios GX,,170,Team Up,card,en,1,,Excellent,Alt Art,899.00,EUR,12.00,2026-02-08,Example English alternate art row,,Private Seller,
+Prismatic Evolutions Elite Trainer Box,,,Prismatic Evolutions,sealed,en,1,,,Pokemon Center,79.99,EUR,0,2026-02-10,Example sealed ETB row,,CollectHolo Store,
+VSTAR Universe Booster Box,,,VSTAR Universe,sealed,ja,2,,,Shrink Wrapped,94.50,USD,14.00,2026-02-12,Example Japanese sealed booster box row,,Osaka Sealed,
+Sturm am Firmament Booster Box,,,Sturm am Firmament,sealed,de,1,,,First Wave,329.00,EUR,9.00,2026-02-14,Example German sealed booster box row,,Card Castle,
+Avventure Insieme Booster Box,,,Avventure Insieme,sealed,it,1,,,CardTrader sourced,149.00,EUR,8.00,2026-02-15,Example Italian sealed booster box row,,CardTrader Seller,

@@ -38,7 +38,7 @@ describe('CardsService', () => {
   let service: CardsService;
   const findMany = jest.fn();
   const findUnique = jest.fn();
-  const count = jest.fn();
+  const queryRaw = jest.fn();
   const transaction = jest.fn((operations: Promise<unknown>[]) =>
     Promise.all(operations),
   );
@@ -46,7 +46,7 @@ describe('CardsService', () => {
   beforeEach(async () => {
     findMany.mockReset();
     findUnique.mockReset();
-    count.mockReset().mockResolvedValue(0);
+    queryRaw.mockReset().mockResolvedValue([]);
     transaction.mockClear();
     const module = await Test.createTestingModule({
       providers: [
@@ -54,7 +54,8 @@ describe('CardsService', () => {
         {
           provide: PrismaService,
           useValue: {
-            card: { findMany, findUnique, count },
+            card: { findMany, findUnique },
+            $queryRaw: queryRaw,
             $transaction: transaction,
           },
         },
@@ -63,32 +64,135 @@ describe('CardsService', () => {
     service = module.get(CardsService);
   });
 
-  const listCall = (where: unknown, extra: Record<string, unknown> = {}) => ({
-    where,
-    include: WITH_SET,
-    orderBy: { id: 'asc' },
-    skip: 0,
-    take: 20,
-    ...extra,
+  it('loads only the ranked page and preserves its order and total', async () => {
+    queryRaw.mockResolvedValue([{ ids: ['fraction', 'set'], total: 5n }]);
+    findMany.mockResolvedValue([row('set'), row('fraction')]);
+
+    await expect(
+      service.match(
+        USER,
+        { name: 'Eevee', pokedexNumber: 133, collectorNumber: '0136/0201' },
+        { page: 2, pageSize: 2 },
+      ),
+    ).resolves.toEqual({
+      items: [
+        expect.objectContaining({
+          id: 'fraction',
+          setName: 'Base',
+          printedTotal: 102,
+        }),
+        expect.objectContaining({ id: 'set' }),
+      ],
+      page: 2,
+      pageSize: 2,
+      total: 5,
+    });
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['fraction', 'set'] },
+        status: 'active',
+        OR: visibility,
+      },
+      include: WITH_SET,
+    });
+    expect(queryRaw.mock.calls[0].slice(1)).toEqual([
+      'Eevee',
+      133,
+      '^0*136(/[0-9]+)?$',
+      '201',
+      USER,
+      2,
+      2,
+    ]);
   });
 
-  it('returns a page in the Android shape, ordered by ID, 20 per page by default', async () => {
-    count.mockResolvedValue(45);
-    findMany.mockResolvedValue([row('base1-1'), row('base1-10')]);
+  it('normalizes zero-padded zero in the number query', async () => {
+    findMany.mockResolvedValue([row('b'), row('A')]);
+    queryRaw.mockResolvedValue([{ ids: ['A', 'b'], total: 2n }]);
+    await expect(
+      service.match(
+        USER,
+        { name: 'absent', collectorNumber: '00/000' },
+        { page: 1, pageSize: 10 },
+      ),
+    ).resolves.toEqual({
+      items: [
+        expect.objectContaining({ id: 'A' }),
+        expect.objectContaining({ id: 'b' }),
+      ],
+      page: 1,
+      pageSize: 10,
+      total: 2,
+    });
+    expect(queryRaw.mock.calls[0].slice(1, 5)).toEqual([
+      'absent',
+      null,
+      '^0*0(/[0-9]+)?$',
+      '0',
+    ]);
+  });
+
+  it('passes scan names as parameters and skips empty pages', async () => {
+    queryRaw.mockResolvedValue([{ ids: [], total: 7n }]);
+    await expect(
+      service.match(
+        USER,
+        { name: String.raw`a%_\b` },
+        { page: 1, pageSize: 10 },
+      ),
+    ).resolves.toEqual({ items: [], page: 1, pageSize: 10, total: 7 });
+    expect(queryRaw.mock.calls[0][1]).toBe(String.raw`a%_\b`);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  // Premiere lecture : seulement les colonnes utiles a l'ordre et a `type` ; la page
+  // demandee est ensuite chargee en entier (voir `findAll`).
+  const SORT_COLUMNS = {
+    id: true,
+    name: true,
+    setId: true,
+    collectionNumber: true,
+    types: true,
+  };
+  const listCall = (where: unknown) => ({ where, select: SORT_COLUMNS });
+  const pageCall = (ids: string[]) => ({
+    where: { id: { in: ids } },
+    include: WITH_SET,
+  });
+  const sortable = (
+    id: string,
+    overrides: Record<string, unknown> = {},
+  ): Record<string, unknown> => ({
+    id,
+    name: `Card ${id}`,
+    setId: 'base1',
+    collectionNumber: '1',
+    types: [],
+    ...overrides,
+  });
+
+  it('returns a page in the Android shape, 20 per page by default', async () => {
+    findMany
+      .mockResolvedValueOnce([sortable('base1-1'), sortable('base1-10')])
+      .mockResolvedValueOnce([row('base1-10'), row('base1-1')]);
 
     const page = await service.findAll(USER);
 
-    expect(page).toMatchObject({ page: 1, pageSize: 20, total: 45 });
+    expect(page).toMatchObject({ page: 1, pageSize: 20, total: 2 });
     expect(page.items.map(({ id }) => id)).toEqual(['base1-1', 'base1-10']);
     expect(page.items[0]).toMatchObject({
       setName: 'Base',
       printedTotal: 102,
       number: '1',
       isLocal: false,
+      isSecret: null,
       availableFinishes: ['normal', 'holo', 'reverse'],
     });
-    expect(findMany).toHaveBeenCalledWith(listCall({ OR: visibility }));
-    expect(count).toHaveBeenCalledWith({ where: { OR: visibility } });
+    expect(findMany).toHaveBeenNthCalledWith(1, listCall({ OR: visibility }));
+    expect(findMany).toHaveBeenNthCalledWith(
+      2,
+      pageCall(['base1-1', 'base1-10']),
+    );
   });
 
   it('returns an empty page when there are no cards', async () => {
@@ -99,23 +203,80 @@ describe('CardsService', () => {
       pageSize: 20,
       total: 0,
     });
+    expect(findMany).toHaveBeenCalledTimes(1);
   });
 
-  it('skips the previous pages', async () => {
-    findMany.mockResolvedValue([]);
-    await service.findAll(USER, { page: 3, pageSize: 10 });
-    expect(findMany).toHaveBeenCalledWith(
-      listCall({ OR: visibility }, { skip: 20, take: 10 }),
+  it('puts the collection number 2 before 10, set by set', async () => {
+    findMany
+      .mockResolvedValueOnce([
+        sortable('sv3pt5-10', { setId: 'sv3pt5', collectionNumber: '10' }),
+        sortable('sv3pt5-2', { setId: 'sv3pt5', collectionNumber: '2' }),
+        sortable('base1-100', { setId: 'base1', collectionNumber: '100' }),
+      ])
+      .mockResolvedValueOnce([]);
+
+    await service.findAll(USER);
+
+    expect(findMany).toHaveBeenNthCalledWith(
+      2,
+      pageCall(['base1-100', 'sv3pt5-2', 'sv3pt5-10']),
+    );
+  });
+
+  it('skips the previous pages and keeps the total of all pages', async () => {
+    findMany
+      .mockResolvedValueOnce(
+        ['a', 'b', 'c', 'd', 'e'].map((id, index) =>
+          sortable(id, { collectionNumber: String(index + 1) }),
+        ),
+      )
+      .mockResolvedValueOnce([row('c'), row('d')]);
+
+    const page = await service.findAll(USER, { page: 2, pageSize: 2 });
+
+    expect(findMany).toHaveBeenNthCalledWith(2, pageCall(['c', 'd']));
+    expect(page).toMatchObject({ page: 2, pageSize: 2, total: 5 });
+    expect(page.items.map(({ id }) => id)).toEqual(['c', 'd']);
+  });
+
+  it('returns an empty page past the end, with the real total', async () => {
+    findMany.mockResolvedValueOnce([sortable('a'), sortable('b')]);
+    await expect(
+      service.findAll(USER, { page: 4, pageSize: 1 }),
+    ).resolves.toEqual({ items: [], page: 4, pageSize: 1, total: 2 });
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('orders by name then ID with sort=name_asc, and sort=relevance keeps the natural order', async () => {
+    const rows = [
+      sortable('z-1', { name: 'pikachu', collectionNumber: '1' }),
+      sortable('a-2', { name: 'Eevee', collectionNumber: '2' }),
+      sortable('a-1', { name: 'Eevee', collectionNumber: '9' }),
+    ];
+    findMany.mockResolvedValue(rows);
+
+    await service.findAll(USER, { sort: 'name_asc' });
+    expect(findMany).toHaveBeenNthCalledWith(
+      2,
+      pageCall(['a-1', 'a-2', 'z-1']),
+    );
+
+    findMany.mockClear();
+    await service.findAll(USER, { sort: 'relevance' });
+    expect(findMany).toHaveBeenNthCalledWith(
+      2,
+      pageCall(['z-1', 'a-2', 'a-1']),
     );
   });
 
   it.each(['setId', 'rarity', 'supertype'])(
     'filters by %s without case sensitivity',
     async (filter) => {
-      findMany.mockResolvedValue([row('card-1')]);
+      findMany.mockResolvedValue([sortable('card-1')]);
 
       await service.findAll(USER, { [filter]: 'Example' });
-      expect(findMany).toHaveBeenCalledWith(
+      expect(findMany).toHaveBeenNthCalledWith(
+        1,
         listCall({
           AND: [
             { OR: visibility },
@@ -185,8 +346,55 @@ describe('CardsService', () => {
     );
   });
 
+  describe('finish filter', () => {
+    it.each([
+      ['normal', 'hasNormal'],
+      ['holo', 'hasHolo'],
+      ['reverse', 'hasReverse'],
+    ] as const)(
+      'keeps the cards offered in %s: only an explicit false removes it',
+      async (finish, column) => {
+        findMany.mockResolvedValue([]);
+
+        await service.findAll(USER, { finish });
+
+        expect(findMany).toHaveBeenCalledWith(
+          listCall({
+            AND: [
+              { OR: visibility },
+              { OR: [{ [column]: true }, { [column]: null }] },
+            ],
+          }),
+        );
+      },
+    );
+
+    it('combines the finish with the number and the secret filter', async () => {
+      findMany.mockResolvedValue([]);
+
+      await service.findAll(USER, {
+        finish: 'holo',
+        number: '4',
+        secret: false,
+      });
+
+      expect(findMany).toHaveBeenCalledWith(
+        listCall({
+          AND: [
+            { OR: visibility },
+            {
+              collectionNumber: { equals: '4', mode: 'insensitive' },
+              OR: [{ isSecret: false }, { isSecret: null }],
+            },
+            { OR: [{ hasHolo: true }, { hasHolo: null }] },
+          ],
+        }),
+      );
+    });
+  });
+
   describe('type filter', () => {
-    const typed = (id: string, types: string[]) => ({ id, types });
+    const typed = (id: string, types: string[]) => sortable(id, { types });
 
     it('matches types without case, then loads only the requested page', async () => {
       findMany
@@ -199,15 +407,8 @@ describe('CardsService', () => {
 
       const page = await service.findAll(USER, { type: 'water' });
 
-      expect(findMany).toHaveBeenNthCalledWith(1, {
-        where: { OR: visibility },
-        select: { id: true, types: true },
-        orderBy: { id: 'asc' },
-      });
-      expect(findMany).toHaveBeenNthCalledWith(2, {
-        where: { id: { in: ['1', '3'] } },
-        include: WITH_SET,
-      });
+      expect(findMany).toHaveBeenNthCalledWith(1, listCall({ OR: visibility }));
+      expect(findMany).toHaveBeenNthCalledWith(2, pageCall(['1', '3']));
       expect(page.items.map(({ id }) => id)).toEqual(['1', '3']);
       expect(page.total).toBe(2);
     });
@@ -221,8 +422,9 @@ describe('CardsService', () => {
         type: 'LIGHTNING',
         rarity: 'Rare',
       });
-      expect(findMany).toHaveBeenNthCalledWith(1, {
-        where: {
+      expect(findMany).toHaveBeenNthCalledWith(
+        1,
+        listCall({
           AND: [
             { OR: visibility },
             {
@@ -230,10 +432,8 @@ describe('CardsService', () => {
               rarity: { equals: 'Rare', mode: 'insensitive' },
             },
           ],
-        },
-        select: { id: true, types: true },
-        orderBy: { id: 'asc' },
-      });
+        }),
+      );
     });
 
     it('paginates after filtering, not before, and reports the filtered total', async () => {
@@ -265,7 +465,7 @@ describe('CardsService', () => {
       );
       findMany
         .mockResolvedValueOnce(cards)
-        .mockResolvedValueOnce(cards.slice(0, 20).map(({ id }) => row(id)));
+        .mockResolvedValueOnce(cards.map((c) => row(c.id as string)));
 
       const page = await service.findAll(USER, { type: 'water' });
       expect(page.items).toHaveLength(20);
@@ -344,6 +544,7 @@ describe('CardsService', () => {
       number: '136',
       rarity: null,
       setName: 'Base',
+      isSecret: null,
     });
     expect(findUnique).toHaveBeenCalledWith({
       where: { id, OR: visibility },

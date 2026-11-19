@@ -3,24 +3,29 @@ import {
   Injectable,
   type PipeTransform,
 } from '@nestjs/common';
+import { MAX_INT4, validationFailed } from '../common/api-errors';
 import { MAX_NAME_LENGTH } from '../cards/card-criteria';
 import { rejectUnknownQuery, textOf } from '../common/query-params';
 
 export interface CreateBinderInput {
   name: string;
   complete: boolean;
+  color?: string | null;
 }
 
 export interface UpdateBinderInput {
   name?: string;
   complete?: boolean;
+  color?: string | null;
 }
 
 export interface BinderFilters {
   name?: string;
+  cardId?: string;
 }
 
 const bad = (message: string) => new BadRequestException(message);
+const MAX_BINDER_NAME_LENGTH = 100;
 
 function asObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -42,15 +47,39 @@ function rejectUnknown(
 }
 
 function nameOf(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) {
+  if (value !== null && value !== undefined && typeof value !== 'string') {
     throw bad('name must be a non-empty string');
   }
-  return value.trim();
+  const name = value?.trim();
+  if (!name) {
+    throw validationFailed('name must be a non-empty string', [
+      { field: 'name', code: 'REQUIRED' },
+    ]);
+  }
+  if (name.length > MAX_BINDER_NAME_LENGTH) {
+    throw validationFailed(
+      `name must be at most ${MAX_BINDER_NAME_LENGTH} characters`,
+      [{ field: 'name', code: 'TOO_LONG' }],
+    );
+  }
+  return name;
 }
 
 function completeOf(value: unknown): boolean {
   if (typeof value !== 'boolean') throw bad('complete must be a boolean');
   return value;
+}
+
+function colorOf(value: unknown): string | null {
+  if (value === null) return null;
+  if (
+    typeof value !== 'string' ||
+    value.length !== 7 ||
+    !/^#[0-9a-f]{6}$/i.test(value)
+  ) {
+    throw bad('color must be a #RRGGBB string or null');
+  }
+  return value.toUpperCase();
 }
 
 @Injectable()
@@ -60,8 +89,12 @@ export class CreateBinderPipe implements PipeTransform<
 > {
   transform(value: unknown): CreateBinderInput {
     const body = asObject(value);
-    rejectUnknown(body, ['name', 'complete']);
-    return { name: nameOf(body.name), complete: completeOf(body.complete) };
+    rejectUnknown(body, ['name', 'complete', 'color']);
+    return {
+      name: nameOf(body.name),
+      complete: body.complete === undefined ? false : completeOf(body.complete),
+      ...(body.color === undefined ? {} : { color: colorOf(body.color) }),
+    };
   }
 }
 
@@ -72,9 +105,10 @@ export class UpdateBinderPipe implements PipeTransform<
 > {
   transform(value: unknown): UpdateBinderInput {
     const body = asObject(value);
-    rejectUnknown(body, ['name', 'complete']);
+    rejectUnknown(body, ['name', 'complete', 'color']);
     const input: UpdateBinderInput = {
       ...(body.name === undefined ? {} : { name: nameOf(body.name) }),
+      ...(body.color === undefined ? {} : { color: colorOf(body.color) }),
       ...(body.complete === undefined
         ? {}
         : { complete: completeOf(body.complete) }),
@@ -128,8 +162,62 @@ export class BinderFiltersPipe implements PipeTransform<
   BinderFilters
 > {
   transform(query: Record<string, unknown>): BinderFilters {
-    rejectUnknownQuery(query, ['name']);
-    if (query.name === undefined) return {};
-    return { name: textOf(query.name, 'name', MAX_NAME_LENGTH) };
+    rejectUnknownQuery(query, ['name', 'cardId']);
+    return {
+      ...(query.name === undefined
+        ? {}
+        : { name: textOf(query.name, 'name', MAX_NAME_LENGTH) }),
+      ...(query.cardId === undefined
+        ? {}
+        : { cardId: textOf(query.cardId, 'cardId') }),
+    };
+  }
+}
+
+export interface BinderOrderInput {
+  entryIds: number[];
+  expectedRevision: number;
+}
+
+export const invalidOrder = () =>
+  new BadRequestException({
+    statusCode: 400,
+    code: 'INVALID_ORDER',
+    message: 'entryIds must contain every binder entry exactly once',
+    errors: [{ field: 'entryIds', code: 'INVALID' }],
+  });
+
+@Injectable()
+export class BinderOrderPipe implements PipeTransform<
+  unknown,
+  BinderOrderInput
+> {
+  transform(value: unknown): BinderOrderInput {
+    const body = asObject(value);
+    rejectUnknown(body, ['entryIds', 'expectedRevision']);
+    const { expectedRevision } = body;
+    if (
+      typeof expectedRevision !== 'number' ||
+      !Number.isInteger(expectedRevision) ||
+      expectedRevision < 0 ||
+      expectedRevision > MAX_INT4
+    ) {
+      throw validationFailed('expectedRevision must be a non-negative int32', [
+        { field: 'expectedRevision', code: 'INVALID' },
+      ]);
+    }
+    const ids: unknown = body.entryIds;
+    if (!Array.isArray(ids)) throw invalidOrder();
+    const entryIds = ids.map((id: unknown) => {
+      if (
+        typeof id !== 'string' ||
+        !/^[1-9]\d{0,9}$/.test(id) ||
+        Number(id) > MAX_INT4
+      )
+        throw invalidOrder();
+      return Number(id);
+    });
+    if (new Set(entryIds).size !== entryIds.length) throw invalidOrder();
+    return { entryIds, expectedRevision };
   }
 }

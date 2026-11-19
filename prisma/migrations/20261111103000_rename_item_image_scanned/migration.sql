@@ -1,0 +1,2 @@
+-- Keep develop's imageScanned text column and the separate user_image bytea.
+-- Neither column can be discarded or converted without knowing its contents.
