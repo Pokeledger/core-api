@@ -27,11 +27,30 @@ import {
   profilePatch,
 } from './profile-input';
 import { ProfilesService } from './profiles.service';
+import { profileNotFound } from '../friends/friend-errors';
+import {
+  SearchQueryPipe,
+  UuidParam,
+  type Paging,
+} from '../friends/friend-input.pipes';
+import { PeopleService } from '../friends/people.service';
 
 @Controller('profiles')
 @UseGuards(SessionGuard)
 export class ProfilesController {
-  constructor(private readonly profiles: ProfilesService) {}
+  constructor(
+    private readonly profiles: ProfilesService,
+    private readonly people: PeopleService,
+  ) {}
+
+  // Recherche par pseudo (P2A26E1-59).
+  @Get()
+  search(
+    @CurrentSession() session: AuthenticatedSession,
+    @Query(SearchQueryPipe) query: Paging & { username: string },
+  ) {
+    return this.people.search(session.userId, query);
+  }
 
   @Get('me')
   @Header('Cache-Control', 'private, no-store')
@@ -87,5 +106,15 @@ export class ProfilesController {
   ) {
     const bytes = await this.profiles.readAvatar(avatarId);
     return new StreamableFile(bytes, { type: 'image/jpeg' });
+  }
+
+  // Declaree en dernier : `me` et `avatars/:id` passent avant. Inconnu ou inaccessible : 404.
+  @Get(':profileId')
+  @Header('Cache-Control', 'private, no-store')
+  readPublic(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('profileId', new UuidParam(profileNotFound)) profileId: string,
+  ) {
+    return this.people.read(session.userId, profileId);
   }
 }

@@ -197,8 +197,8 @@ existante.
 | `PUT /binders/:binderId/items/:itemId` | Change la position (`position`) | Session |
 | `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
 | `POST /trade-offers` | Déclare une offre d'échange sur une de ses possessions (`itemId`, `quantity` ≤ stock) ; une offre active par possession | Session |
-| `GET /trade-offers` | Liste paginée de ses offres actives (les offres des autres comptes : ticket 164) | Session |
-| `GET /trade-offers/:id` | Détail d'une de ses offres actives | Session |
+| `GET /trade-offers` | Offres actives visibles du compte (siennes, profils publics, amis), filtres `cardId`, `setId`, `name`, `rarity`, `finish`, `nationalPokedexNumber`, `ownerId`, `matchesMyWishlist`, paginées | Session |
+| `GET /trade-offers/:id` | Détail d'une offre active visible du compte (sinon `404`) | Session |
 | `PATCH /trade-offers/:id` | Change la quantité (`quantity`, `expectedRevision`) | Session |
 | `DELETE /trade-offers/:id?expectedRevision=` | Retire l'offre ; le stock n'est jamais modifié | Session |
 | `POST /trade-proposals` | Propose d'acheter des copies d'une offre visible, avec ou sans cartes en retour (`offerId`, `quantity`, `offeredItems`) ; aucun stock modifié | Session |
@@ -209,6 +209,11 @@ existante.
 | `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
 | `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |
 | `POST /goals`, `PATCH /goals/:id`, `DELETE /goals/:id` | Crée, remplace le nom et les cartes, supprime un objectif ; détail dans [routes.md](routes.md#objectifs-et-wishlist) | Session |
+| `GET /profiles/:profileId` | Profil public d'un compte (`404 PROFILE_NOT_FOUND` si inconnu ou privé et non ami) | Session |
+| `GET /profiles?username=` | Recherche de comptes par sous-chaîne de pseudo : `{ profile, canView, relationship }` ; détail dans [routes.md](routes.md#amis-et-profils-publics-p2a26e1-59) | Session |
+| `POST /friend-requests`, `GET /friend-requests?direction=` | Envoie une demande d'ami (`recipientId`) ; liste les demandes en attente reçues ou envoyées | Session |
+| `POST /friend-requests/:id/accept`, `POST /friend-requests/:id/reject` | Le destinataire répond ; accepter crée l'amitié | Session |
+| `GET /friends`, `DELETE /friends/:profileId` | Liste paginée des amis ; retire un ami | Session |
 | `POST /catalog/verify` | Vérifie une carte ou une extension auprès de catalog-sync | Session en base |
 | `POST /admin/catalog/sync` | Lance une synchronisation | Session en base, rôle `admin` |
 | `GET /admin/catalog/sync/:id` | Consulte la synchronisation identifiée par `runId` | Session en base, rôle `admin` |

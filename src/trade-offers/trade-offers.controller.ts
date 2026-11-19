@@ -26,8 +26,8 @@ import {
 } from './trade-offer-input.pipes';
 import { TradeOffersService } from './trade-offers.service';
 
-// Les cartes declarees disponibles a l'echange (P2A26E1-163) : le cote proprietaire de
-// `trade-offers` du frontend. Les offres des autres comptes arrivent avec P2A26E1-164.
+// Les cartes declarees disponibles a l'echange : `trade-offers` du frontend. Ecrire reste
+// reserve au proprietaire (163) ; lire montre aussi les offres des autres comptes (164, 165).
 @Controller('trade-offers')
 @UseGuards(SessionGuard)
 export class TradeOffersController {
@@ -38,15 +38,15 @@ export class TradeOffersController {
     @CurrentSession() session: AuthenticatedSession,
     @Body(CreateOfferPipe) input: CreateOfferInput,
   ) {
-    return this.tradeOffers.create(session.userId, input);
+    return this.tradeOffers.create(session, input);
   }
 
   @Get()
   list(
     @CurrentSession() session: AuthenticatedSession,
-    @Query(OffersQueryPipe) query: OffersQuery & { ownerId?: string },
+    @Query(OffersQueryPipe) query: OffersQuery,
   ) {
-    return this.tradeOffers.list(session.userId, query);
+    return this.tradeOffers.list(session, query);
   }
 
   @Get(':id')
@@ -54,7 +54,7 @@ export class TradeOffersController {
     @CurrentSession() session: AuthenticatedSession,
     @Param('id', OfferIdPipe) id: string,
   ) {
-    return this.tradeOffers.findById(session.userId, id);
+    return this.tradeOffers.findById(session, id);
   }
 
   @Patch(':id')
@@ -63,7 +63,7 @@ export class TradeOffersController {
     @Param('id', OfferIdPipe) id: string,
     @Body(ChangeOfferPipe) input: ChangeOfferInput,
   ) {
-    return this.tradeOffers.change(session.userId, id, input);
+    return this.tradeOffers.change(session, id, input);
   }
 
   @Delete(':id')

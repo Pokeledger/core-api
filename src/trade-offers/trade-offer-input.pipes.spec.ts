@@ -147,17 +147,55 @@ describe('OffersQueryPipe', () => {
     expect(pipe.transform({})).toEqual({ page: 1, pageSize: 20 });
   });
 
-  it('reads page, page size and owner id', () => {
+  const OWNER = '0f1e2d3c-4b5a-4697-8a9b-0c1d2e3f4a5b';
+
+  it('reads page, page size and every filter', () => {
     expect(
-      pipe.transform({ page: '2', pageSize: '50', ownerId: 'abc' }),
-    ).toEqual({ page: 2, pageSize: 50, ownerId: 'abc' });
+      pipe.transform({
+        page: '2',
+        pageSize: '50',
+        cardId: 'swsh3-136',
+        setId: 'swsh3',
+        name: ' eevee ',
+        rarity: 'Rare',
+        finish: 'reverse',
+        nationalPokedexNumber: '133',
+        ownerId: OWNER.toUpperCase(),
+        matchesMyWishlist: 'true',
+      }),
+    ).toEqual({
+      page: 2,
+      pageSize: 50,
+      cardId: 'swsh3-136',
+      setId: 'swsh3',
+      name: 'eevee',
+      rarity: 'Rare',
+      finish: 'reverse',
+      nationalPokedexNumber: 133,
+      ownerId: OWNER,
+      matchesMyWishlist: true,
+    });
+  });
+
+  it('does not treat matchesMyWishlist=false as a filter', () => {
+    expect(pipe.transform({ matchesMyWishlist: 'false' })).toEqual({
+      page: 1,
+      pageSize: 20,
+    });
   });
 
   it.each([
     [{ page: '0' }],
     [{ pageSize: '101' }],
     [{ ownerId: '' }],
-    [{ finish: 'holo' }],
+    [{ ownerId: 'abc' }],
+    [{ cardId: '' }],
+    [{ name: 'x'.repeat(101) }],
+    [{ finish: 'promo' }],
+    [{ nationalPokedexNumber: '0' }],
+    [{ nationalPokedexNumber: 'abc' }],
+    [{ matchesMyWishlist: 'yes' }],
+    [{ unknown: '1' }],
   ])('refuses %j with a 400', (query) => {
     expect(() => pipe.transform(query)).toThrow(BadRequestException);
   });
