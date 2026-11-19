@@ -192,6 +192,38 @@ Erreurs de `POST` et `PATCH` : `400 VALIDATION_FAILED` avec `errors: [{ field, c
 `TOO_LARGE` ; `targets[i].priority` : `INVALID`). Une carte locale d'un autre
 compte est `CARD_NOT_FOUND`.
 
+## Amis et profils publics (P2A26E1-59)
+
+Le côté « amis » de `friend-requests` / `friends` et la lecture des profils des autres comptes,
+tels que l'application Android les appelle (`TradesApi`, `SocialApi`, `ProfileApi`). Tout exige une
+session. Un profil est créé au premier passage d'un compte qui agit (envoi d'une demande).
+
+| Méthode et route | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `GET /profiles/:profileId` | — | `200` : `PublicProfile` ; `404 PROFILE_NOT_FOUND` si inconnu, mal formé ou privé et non ami (le sien est toujours lisible) |
+| `GET /profiles?username=&page=&pageSize=` | sous-chaîne de `username`, sans casse ; `pageSize` ≤ 100 (défaut 20) | `200` : `{ items: [{ profile, canView, relationship }], page, pageSize, total }` |
+| `POST /friend-requests` | `{ "recipientId": "…" }` | `201` : `FriendRequest` |
+| `GET /friend-requests?direction=incoming\|outgoing` | `page`, `pageSize` | `200` : page de `FriendRequest` en attente, plus récentes d'abord |
+| `POST /friend-requests/:id/accept` · `/reject` | — | `200` : `FriendRequest` (`accepted` / `rejected`) |
+| `GET /friends` | `page`, `pageSize` | `200` : page de `PublicProfile`, par pseudo (minuscules) puis id |
+| `DELETE /friends/:profileId` | — | `200` : `{ "id": "…" }` |
+
+`PublicProfile` : `id`, `username`, `visibility`, `displayName`, `avatarUrl`. `FriendRequest` :
+`id`, `sender`, `recipient` (deux `PublicProfile`), `status`. `relationship` : `none`, `friend`,
+`incoming` (le compte a reçu une demande en attente) ou `outgoing`. La recherche ne porte que sur
+`username`, ne renvoie jamais le compte connecté et classe : pseudo exact d'abord, puis pseudo en
+minuscules, puis id ; une recherche vide donne `items: []`. `%` et `_` sont du texte ordinaire.
+
+Erreurs : `POST /friend-requests` : `400 VALIDATION_FAILED` (`recipientId` : `REQUIRED`, `INVALID`,
+`SELF`), `404 PROFILE_NOT_FOUND`, `409 FRIEND_REQUEST_ALREADY_EXISTS` (déjà amis, ou demande en
+attente dans un sens ou l'autre). `GET /friend-requests` sans `direction` valide : `400 INVALID_QUERY`
+(`errors: [{ field: "direction", code: "INVALID" }]`). `accept` / `reject` : `404
+FRIEND_REQUEST_NOT_FOUND` (inconnue ou le compte n'est pas le destinataire), `409 INVALID_TRANSITION`
+(déjà traitée) ; accepter crée l'amitié dans la même transaction. `DELETE /friends/:profileId` : `404
+FRIEND_NOT_FOUND`. Un identifiant qui n'est pas un UUID répond comme un inconnu (`404`). Retirer un ami
+fait disparaître aussitôt ses offres privées pour le compte (la visibilité suit l'amitié). Hors de ce
+ticket : `GET /profiles/:id/binders` et `/binders/:binderId` (classeurs d'autrui).
+
 ## Vérification et synchronisation du catalogue
 
 Core passe par Redis et le worker `catalog-sync` ; il ne contacte jamais Cardex.
@@ -209,28 +241,76 @@ ou l'extension est absente. La lecture d'un travail retourne `id`, `mode`,
 `status`, `created_at`, `started_at`, `finished_at`, `counters`, `error` et
 `checkpoint`. Les routes administrateur exigent le rôle `admin`.
 
-## Cartes à l'échange (P2A26E1-163)
+## Cartes à l'échange (P2A26E1-163, 164, 165)
 
-Le côté propriétaire de `trade-offers` du frontend : déclarer qu'on offre des copies d'une
-de **ses** possessions. Une offre ne modifie jamais le stock. Une seule offre active par
-possession. Les offres des autres comptes (consultation) arrivent avec P2A26E1-164.
+`trade-offers` du frontend. **Écrire** (créer, changer, retirer) reste réservé au propriétaire : une offre
+d'un autre compte donne `404`. **Lire** (liste, détail) montre les offres actives du compte et celles des
+profils publics et des amis. Une offre ne modifie jamais le stock. Une seule offre active par possession.
 
 | Méthode et route | Corps ou paramètres | Réponse |
 | --- | --- | --- |
-| `POST /trade-offers` | `{ "itemId": "12", "quantity": 2 }` (`itemId` texte ou entier) | `201` : `OfferDto` |
-| `GET /trade-offers` | `page`, `pageSize`, `ownerId` facultatif (doit être le compte lui-même) | `200` : `{ items, page, pageSize, total }`, offres actives du compte |
-| `GET /trade-offers/:id` | — | `200` : `OfferDto` |
+| `POST /trade-offers` | `{ "itemId": "12", "quantity": 2 }` (`itemId` texte ou entier) | `201` : `OfferDto` (crée le profil du compte au besoin) |
+| `GET /trade-offers` | `page`, `pageSize` (défaut 20, max 100) et filtres facultatifs combinés par ET : `cardId` (identifiant fournisseur exact), `setId` (sans casse), `name` (sous-chaîne sans casse, 100 car. max), `rarity` (sans casse), `finish` (`normal`, `holo`, `reverse`), `nationalPokedexNumber` (entier ≥ 1, jamais un numéro de collection), `ownerId` (UUID d'un profil), `matchesMyWishlist` (`true` filtre, `false` ne filtre pas) | `200` : `{ items, page, pageSize, total }` |
+| `GET /trade-offers/:id` | — | `200` : `OfferDto` ; sinon `404 OFFER_NOT_FOUND` |
 | `PATCH /trade-offers/:id` | `{ "quantity": 3, "expectedRevision": 1 }` | `200` : `OfferDto` (`revision` + 1) |
 | `DELETE /trade-offers/:id?expectedRevision=2` | — | `200` : `{ "id": "…" }` (offre retirée) |
 
-`OfferDto` : `id`, `owner { id }`, `offeredCard { card, finish }`, `quantity`, `status`
-(`active`, `withdrawn` ou `unavailable` quand le stock est tombé sous la quantité offerte),
-`revision`. Erreurs : `400 VALIDATION_FAILED` (dont `LOCAL_CARD_NOT_ALLOWED` : carte
-personnelle refusée), `404 ITEM_NOT_FOUND` (possession d'un autre compte ou absente),
-`404 OFFER_NOT_FOUND`, `409 OFFER_UNAVAILABLE` (quantité > stock, offre déjà active, offre
-retirée), `409 REVISION_CONFLICT`. Une offre retirée n'est plus visible : `GET /trade-offers/:id` et la liste
-répondent `404 OFFER_NOT_FOUND` / ne la montrent pas (le `DELETE` répond déjà `{ id }`). Écart connu : `owner` ne porte que l'`id` ; le pseudo
-viendra de `auth.sessions.username` quand le ticket 11 (profil) sera fusionné.
+`GET /trade-offers` : offres `active` visibles du compte, de la plus récente à la plus ancienne (puis par
+identifiant croissant). « Mes offres » de l'application est `ownerId` = son propre identifiant. Visibilité : ses
+offres, celles d'un profil `public`, celles d'un ami (profil `private`) ; un retrait d'amitié les cache aussitôt.
+`matchesMyWishlist=true` : offres dont la carte (toute finition) est cible d'un objectif du compte, quel que soit
+le type d'objectif et que la carte soit déjà possédée ou non (comme le mock du frontend). Un paramètre inconnu ou
+une valeur invalide (dont un `ownerId` qui n'est pas un UUID) donne `400 VALIDATION_FAILED`.
+
+`OfferDto` : `id`, `owner` (`PublicProfile` : `id`, `username`, `visibility`, `displayName`, `avatarUrl`),
+`offeredCard { card, finish }`, `quantity`, `status` (`active`, `withdrawn` ou `unavailable`), `revision`. L'offre
+est expurgée : jamais la possession, le stock total, les doubles ni la photo. `unavailable` (stock tombé sous la
+quantité offerte) n'est montré qu'au propriétaire, qui doit la corriger ; les autres comptes ne voient plus l'offre
+(liste et détail : `404`). Une ancienne offre sans profil propriétaire (créée avant les profils) n'est vue que de son
+propriétaire, avec un `owner` minimal tiré de la session (pseudo Auth, `visibility` `private`, sans avatar).
+Erreurs : `400 VALIDATION_FAILED` (dont `LOCAL_CARD_NOT_ALLOWED` : carte personnelle refusée), `404 ITEM_NOT_FOUND`
+(possession d'un autre compte ou absente), `404 OFFER_NOT_FOUND` (offre inconnue, retirée, non visible ou d'un autre
+compte pour `PATCH` et `DELETE`), `409 OFFER_UNAVAILABLE` (quantité > stock, offre déjà active, offre retirée),
+`409 REVISION_CONFLICT`.
+
+## Propositions d'échange
+
+Contrat lu par l'application : `docs/api/trades-contract.md` et `TradesApi.kt` du dépôt
+`pokeledger-frontend` (`ProposalDto`, `ProposalPageDto`, `ContactDto`). Seuls le demandeur et le
+propriétaire de l'offre voient une proposition ; pour tout autre compte elle n'existe pas (`404`).
+**Aucune route ne modifie un stock** : un échange ne change jamais les quantités.
+
+| Méthode et route | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `POST /trade-proposals` | `{ "offerId", "quantity", "offeredItems": [{ "itemId", "quantity" }] }` (`offeredItems` facultatif) | `201` : `ProposalDto` |
+| `GET /trade-proposals` | `direction=incoming\|outgoing` (obligatoire), `status` (`pending`, `accepted`, `rejected`, `cancelled`, `completed`), `page`, `pageSize` | `200` : `{ items, page, pageSize, total }`, plus récentes d'abord |
+| `GET /trade-proposals/:id` | — | `200` : `ProposalDto` |
+| `POST /trade-proposals/:id/accept` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` (`revision` + 1) |
+| `POST /trade-proposals/:id/reject` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` |
+| `POST /trade-proposals/:id/cancel` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` |
+| `GET /trade-proposals/:id/contact` | — | `200` : `{ participants: [{ profileId, username, contactMessage }] }` (demandeur puis propriétaire) |
+
+`ProposalDto` : `id`, `offerId`, `requester` et `owner` (`PublicProfile`), `quantity`, `status`
+(`pending`, `accepted`, `rejected`, `cancelled`), `revision`, `offeredCards` `[{ card, finish, quantity }]`.
+Les cartes proposées sont un instantané : jamais l'identifiant de la possession, la photo, le stock
+total ni les classeurs. Elles sont rendues par carte puis finition.
+
+Règles de création (ordre du mock) : corps (`400 VALIDATION_FAILED`, champs `quantity`,
+`offerId`, `offeredItems` avec `REQUIRED`, `NOT_INTEGER`, `NOT_POSITIVE`, `TOO_LARGE`, `INVALID` ;
+`offeredItems` refuse aussi un `itemId` en double) ; cartes proposées = possessions du demandeur,
+du catalogue, quantité ≤ stock, sinon `409 OFFER_UNAVAILABLE` ; offre visible du demandeur, sinon
+`404 OFFER_NOT_FOUND` ; sa propre offre : `400 VALIDATION_FAILED` avec `offerId: OWN_OFFER` ; offre
+active, quantité ≤ offerte et ≤ stock relu du propriétaire, sinon `409 OFFER_UNAVAILABLE`.
+
+Transitions : accepter ou refuser = propriétaire, proposition en attente ; annuler = demandeur
+si en attente, ou l'un ou l'autre une fois acceptée ; sinon `409 INVALID_TRANSITION`. Contrôles
+dans l'ordre : participant (`404 PROPOSAL_NOT_FOUND`), `409 REVISION_CONFLICT`, transition permise,
+puis, à l'acceptation, offre et stocks relus (offre active, propriétaire, demandeur : identité,
+carte, finition, quantité) sinon `409 OFFER_UNAVAILABLE`. Chaque transition ajoute 1 à `revision`
+(transaction sérialisable, rejouée en cas de course). Contact : proposition acceptée seulement,
+sinon `403 CONTACT_NOT_AVAILABLE` ; il vient des profils de Core (jamais de courriel ni de
+`auth.users`). `status=completed` est accepté et renvoie une page vide (aucune route de
+confirmation physique, N3.10). `direction` ou `status` invalide : `400`.
 
 ## Statistiques de la collection
 

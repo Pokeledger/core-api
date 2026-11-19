@@ -26,6 +26,14 @@ model Profile {
   avatarId       String?           @unique @map("avatar_id") @db.Uuid
   avatarBytes    Bytes?            @map("avatar_bytes")
 
+  tradeOffers       TradeOffer[]
+  sentRequests      FriendRequest[] @relation("FriendRequestSender")
+  receivedRequests  FriendRequest[] @relation("FriendRequestRecipient")
+  friendshipsAsLow  Friendship[]    @relation("FriendshipLow")
+  friendshipsAsHigh Friendship[]    @relation("FriendshipHigh")
+  proposalsSent     TradeProposal[] @relation("ProposalRequester")
+  proposalsReceived TradeProposal[] @relation("ProposalOwner")
+
   @@map("profiles")
   @@schema("collection")
 }
@@ -122,7 +130,8 @@ model Card {
   objectiveCards ObjectiveCard[]
 
   // Copie du modele de catalog-sync : prix de reference, ecrits par le worker, lus par Core.
-  prices CardPrice[]
+  prices        CardPrice[]
+  proposalCards TradeProposalCard[]
 
   @@index([setId, collectionNumber], map: "cards_set_number_idx")
   @@index([ownerId, id], map: "cards_owner_id_idx")
@@ -203,17 +212,115 @@ enum TradeOfferStatus {
 model TradeOffer {
   id        String           @id @default(uuid()) @db.Uuid
   itemId    Int              @map("item_id")
+  ownerId   String?          @map("owner_id") @db.Uuid
   quantity  Int
   revision  Int              @default(1)
   status    TradeOfferStatus @default(active)
   createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  item Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item      Item            @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  owner     Profile?        @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  proposals TradeProposal[]
 
   @@index([itemId])
+  @@index([ownerId])
   @@index([status, createdAt, id])
   @@map("trade_offers")
+  @@schema("collection")
+}
+
+enum FriendRequestStatus {
+  pending
+  accepted
+  rejected
+
+  @@map("friend_request_status")
+  @@schema("collection")
+}
+
+enum TradeProposalStatus {
+  pending
+  accepted
+  rejected
+  cancelled
+
+  @@map("trade_proposal_status")
+  @@schema("collection")
+}
+
+// Marketplace (P2A26E1-59, 164 a 169). Les comptes sont les profils (id = id du compte Auth).
+// Index partiel et CHECK : dans la migration seulement (Prisma ne sait pas les decrire).
+model FriendRequest {
+  id          String              @id @default(uuid()) @db.Uuid
+  senderId    String              @map("sender_id") @db.Uuid
+  recipientId String              @map("recipient_id") @db.Uuid
+  status      FriendRequestStatus @default(pending)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sender    Profile @relation("FriendRequestSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient Profile @relation("FriendRequestRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, status, createdAt, id], map: "friend_requests_recipient_status_idx")
+  @@index([senderId, status, createdAt, id], map: "friend_requests_sender_status_idx")
+  @@map("friend_requests")
+  @@schema("collection")
+}
+
+// Une amitie = une ligne, userLowId < userHighId (CHECK dans la migration).
+model Friendship {
+  userLowId  String   @map("user_low_id") @db.Uuid
+  userHighId String   @map("user_high_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  low  Profile @relation("FriendshipLow", fields: [userLowId], references: [id], onDelete: Cascade)
+  high Profile @relation("FriendshipHigh", fields: [userHighId], references: [id], onDelete: Cascade)
+
+  @@id([userLowId, userHighId])
+  @@index([userHighId])
+  @@map("friendships")
+  @@schema("collection")
+}
+
+model TradeProposal {
+  id          String              @id @default(uuid()) @db.Uuid
+  offerId     String              @map("offer_id") @db.Uuid
+  requesterId String              @map("requester_id") @db.Uuid
+  ownerId     String              @map("owner_id") @db.Uuid
+  quantity    Int
+  status      TradeProposalStatus @default(pending)
+  revision    Int                 @default(1)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  offer     TradeOffer          @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  requester Profile             @relation("ProposalRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  owner     Profile             @relation("ProposalOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  cards     TradeProposalCard[]
+
+  @@index([ownerId, status, createdAt, id], map: "trade_proposals_owner_status_idx")
+  @@index([requesterId, status, createdAt, id], map: "trade_proposals_requester_status_idx")
+  @@index([offerId])
+  @@map("trade_proposals")
+  @@schema("collection")
+}
+
+// Cartes proposees en retour : `itemId` est une reference privee (jamais montree), le reste est
+// l'instantane que voient les deux participants. Pas de relation vers Item (voir la migration).
+model TradeProposalCard {
+  id         String @id @default(uuid()) @db.Uuid
+  proposalId String @map("proposal_id") @db.Uuid
+  itemId     Int    @map("item_id")
+  cardId     String @map("card_id")
+  finish     Finish
+  quantity   Int
+
+  proposal TradeProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  card     Card          @relation(fields: [cardId], references: [id])
+
+  @@unique([proposalId, itemId], map: "trade_proposal_cards_proposal_item_key")
+  @@map("trade_proposal_cards")
   @@schema("collection")
 }
 
@@ -298,11 +405,11 @@ model Binder {
 // RM-BND-03/10 : un classeur ne fait que pointer vers une possession et fixer
 // sa position. Aucune quantite ici.
 model BinderCard {
-  id       Int @id @default(autoincrement())
+  id       Int    @id @default(autoincrement())
   binderId Int
   itemId   Int
   cardId   String
-  position Int @default(0)
+  position Int    @default(0)
 
   binder Binder @relation(fields: [binderId], references: [id], onDelete: Cascade)
   item   Item   @relation(fields: [itemId, cardId], references: [id, cardId], onDelete: Cascade)

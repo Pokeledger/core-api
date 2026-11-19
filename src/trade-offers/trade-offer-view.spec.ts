@@ -30,6 +30,13 @@ const offer = (overrides: Partial<OfferRecord> = {}): OfferRecord => ({
   quantity: 2,
   revision: 3,
   status: 'active',
+  owner: {
+    id: '11111111-1111-4111-8111-111111111111',
+    username: 'ash',
+    displayName: 'Ash K.',
+    visibility: 'public',
+    avatarId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  },
   item: {
     userId: '11111111-1111-4111-8111-111111111111',
     finish: 'holo',
@@ -56,13 +63,25 @@ describe('statusOf', () => {
   });
 });
 
+const SESSION = {
+  userId: '11111111-1111-4111-8111-111111111111',
+  username: 'ash',
+  role: 'user' as const,
+};
+
 describe('toOfferView', () => {
   it('shows the offered card and finish, never the possession or the total stock', () => {
-    const view = toOfferView(offer());
+    const view = toOfferView(offer(), SESSION);
 
     expect(view).toEqual({
       id: '0f1e2d3c-4b5a-4697-8a9b-0c1d2e3f4a5b',
-      owner: { id: '11111111-1111-4111-8111-111111111111' },
+      owner: {
+        id: '11111111-1111-4111-8111-111111111111',
+        username: 'ash',
+        visibility: 'public',
+        displayName: 'Ash K.',
+        avatarUrl: 'profiles/avatars/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      },
       offeredCard: {
         card: expect.objectContaining({
           id: 'swsh3-136',
@@ -77,5 +96,17 @@ describe('toOfferView', () => {
       revision: 3,
     });
     expect(JSON.stringify(view)).not.toContain('"itemId"');
+  });
+
+  it('builds a minimal private owner from the session for an offer without profile', () => {
+    const view = toOfferView(offer({ owner: null }), SESSION);
+
+    expect(view.owner).toEqual({
+      id: SESSION.userId,
+      username: 'ash',
+      visibility: 'private',
+      displayName: 'ash',
+      avatarUrl: null,
+    });
   });
 });
