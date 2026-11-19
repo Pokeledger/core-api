@@ -10,6 +10,7 @@ pas nécessairement celui du code courant.
 ## [Non publié]
 
 ### Ajouté
+- Profil créé dès la première requête authentifiée d'un compte (P2A26E1-177) : le garde de session appelle `FirstCallProfile`, qui crée le profil (privé, pseudo de la session) puis le mémorise par compte (borné, 10 min, ré-aligné si le pseudo change). Un compte inscrit est trouvé par pseudo sans avoir ouvert Échanges.
 - `GET /collection/valuation` (P2A26E1-49) : estimation de la collection au format attendu par l'application (une ligne par possession avec le prix de sa finition en USD ou `missingReason`, total exact ou `null`). Lit `catalog.card_prices`, écrite par catalog-sync.
 - Copie du modèle `CardPrice` de catalog-sync dans `prisma/schema.prisma` (aucune migration côté Core).
 

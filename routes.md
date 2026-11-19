@@ -196,7 +196,7 @@ compte est `CARD_NOT_FOUND`.
 
 Le côté « amis » de `friend-requests` / `friends` et la lecture des profils des autres comptes,
 tels que l'application Android les appelle (`TradesApi`, `SocialApi`, `ProfileApi`). Tout exige une
-session. Un profil est créé au premier passage d'un compte qui agit (envoi d'une demande).
+session. Le profil d'un compte est créé dès sa première requête authentifiée, sur toute route protégée (P2A26E1-177), donc un compte inscrit est trouvé par pseudo même sans avoir ouvert Échanges.
 
 | Méthode et route | Corps ou paramètres | Réponse |
 | --- | --- | --- |
