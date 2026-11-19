@@ -77,12 +77,13 @@ describe('Cards routes (e2e)', () => {
   const count = jest.fn();
   const queryRaw = jest.fn();
   const setFindMany = jest.fn();
+  const groupRarities = jest.fn();
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue({
-        card: { findMany, findUnique, count },
+        card: { findMany, findUnique, count, groupBy: groupRarities },
         $queryRaw: queryRaw,
         catalogSet: { findMany: setFindMany },
         $transaction: (operations: Promise<unknown>[]) =>
@@ -102,6 +103,7 @@ describe('Cards routes (e2e)', () => {
   });
 
   beforeEach(() => {
+    groupRarities.mockReset();
     findMany.mockReset().mockResolvedValue([card]);
     findUnique.mockReset().mockResolvedValue(card);
     count.mockReset().mockResolvedValue(1);
@@ -134,6 +136,38 @@ describe('Cards routes (e2e)', () => {
       .query({ name: 'Eevee', pokedexNumber: 133 })
       .expect(401);
     expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('requires a session to list catalog rarities', async () => {
+    await request(app.getHttpServer()).get('/catalog/rarities').expect(401);
+    expect(groupRarities).not.toHaveBeenCalled();
+  });
+
+  it('returns distinct rarity names ordered by rank, retaining unknown names', async () => {
+    groupRarities.mockResolvedValue([
+      { rarity: '' },
+      { rarity: 'Common' },
+      { rarity: 'Rare' },
+      { rarity: 'Rare Holo' },
+      { rarity: 'rare' },
+      { rarity: 'Zeta' },
+    ]);
+    await request(app.getHttpServer())
+      .get('/catalog/rarities')
+      .set(asA)
+      .expect(200, {
+        items: [
+          { name: 'Rare Holo', rank: 19 },
+          { name: 'Rare', rank: 20 },
+          { name: 'Common', rank: 23 },
+          { name: 'Zeta', rank: 24 },
+        ],
+      });
+    expect(groupRarities).toHaveBeenCalledWith({
+      by: ['rarity'],
+      where: { ownerId: null, status: 'active', rarity: { not: null } },
+      orderBy: { rarity: 'asc' },
+    });
   });
 
   it('requires a valid session for the sets list', async () => {
