@@ -584,6 +584,113 @@ describeDb('Trade offers against a real PostgreSQL', () => {
     }
   });
 
+  // P2A26E1-176 : le demandeur et le proprietaire d'une proposition relisent l'offre visee,
+  // meme retiree ou indisponible ; tout autre compte garde la regle de visibilite (404).
+  describe('reading the offer aimed at by a proposal', () => {
+    const proposalOn = (
+      offerId: string,
+      requesterId: string,
+      ownerId: string,
+      status: 'pending' | 'accepted' = 'pending',
+    ) =>
+      prisma.tradeProposal.create({
+        data: { offerId, requesterId, ownerId, quantity: 1, status },
+      });
+
+    const setup = async () => {
+      const [seller, buyer, stranger] = [
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+      ];
+      // Un proprietaire prive : sans proposition, personne d'autre ne voit son offre.
+      const offer = await offerOf(seller, 'swsh3-136', 'holo', 3);
+      for (const id of [buyer, stranger]) {
+        await prisma.profile.create({
+          data: { id, username: 'x', displayName: 'x' },
+        });
+      }
+      return { seller, buyer, stranger, offer };
+    };
+
+    it('shows a withdrawn offer to both participants, redacted, and keeps it hidden from everyone else and from the list', async () => {
+      const { seller, buyer, stranger, offer } = await setup();
+      try {
+        await proposalOn(offer.id, buyer, seller);
+        await offers.withdraw(seller, offer.id, 1);
+
+        for (const viewer of [seller, buyer]) {
+          const view = await offers.findById(sess(viewer), offer.id);
+          expect(view).toMatchObject({ id: offer.id, status: 'withdrawn' });
+          expect(Object.keys(view).sort()).toEqual([
+            'id',
+            'offeredCard',
+            'owner',
+            'quantity',
+            'revision',
+            'status',
+          ]);
+          expect(Object.keys(view.offeredCard).sort()).toEqual([
+            'card',
+            'finish',
+          ]);
+        }
+        expect(await codeOf(offers.findById(sess(stranger), offer.id))).toBe(
+          'OFFER_NOT_FOUND',
+        );
+        expect(await idsFor(buyer)).not.toContain(offer.id);
+        expect(await idsFor(seller)).not.toContain(offer.id);
+      } finally {
+        await clean(seller, buyer, stranger);
+      }
+    });
+
+    it('shows an unavailable offer to the requester without touching the stock, and 404 to a non-participant', async () => {
+      const { seller, buyer, stranger, offer } = await setup();
+      try {
+        await setVisibility(seller, 'public');
+        await proposalOn(offer.id, buyer, seller);
+        await prisma.item.updateMany({
+          where: { userId: seller, cardId: 'swsh3-136' },
+          data: { quantity: 1 },
+        });
+
+        await expect(
+          offers.findById(sess(buyer), offer.id),
+        ).resolves.toMatchObject({ id: offer.id, status: 'unavailable' });
+        expect(await codeOf(offers.findById(sess(stranger), offer.id))).toBe(
+          'OFFER_NOT_FOUND',
+        );
+        const row = await prisma.item.findFirstOrThrow({
+          where: { userId: seller, cardId: 'swsh3-136' },
+        });
+        expect(row.quantity).toBe(1);
+      } finally {
+        await clean(seller, buyer, stranger);
+      }
+    });
+
+    it('still shows the offer after an accepted proposal, even withdrawn and from a private profile', async () => {
+      const { seller, buyer, stranger, offer } = await setup();
+      try {
+        await proposalOn(offer.id, buyer, seller, 'accepted');
+        await offers.withdraw(seller, offer.id, 1);
+
+        await expect(
+          offers.findById(sess(buyer), offer.id),
+        ).resolves.toMatchObject({ status: 'withdrawn' });
+        await expect(
+          offers.findById(sess(seller), offer.id),
+        ).resolves.toMatchObject({ status: 'withdrawn' });
+        expect(await codeOf(offers.findById(sess(stranger), offer.id))).toBe(
+          'OFFER_NOT_FOUND',
+        );
+      } finally {
+        await clean(seller, buyer, stranger);
+      }
+    });
+  });
+
   it('keeps writing reserved to the owner even when the offer is visible', async () => {
     const [seller, viewer] = [randomUUID(), randomUUID()];
     try {

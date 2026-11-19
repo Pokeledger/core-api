@@ -198,7 +198,7 @@ existante.
 | `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
 | `POST /trade-offers` | Déclare une offre d'échange sur une de ses possessions (`itemId`, `quantity` ≤ stock) ; une offre active par possession | Session |
 | `GET /trade-offers` | Offres actives visibles du compte (siennes, profils publics, amis), filtres `cardId`, `setId`, `name`, `rarity`, `finish`, `nationalPokedexNumber`, `ownerId`, `matchesMyWishlist`, paginées | Session |
-| `GET /trade-offers/:id` | Détail d'une offre active visible du compte (sinon `404`) | Session |
+| `GET /trade-offers/:id` | Détail d'une offre active visible du compte ; relue aussi, même retirée ou indisponible, par le demandeur et le propriétaire d'une proposition qui la vise (sinon `404`) | Session |
 | `PATCH /trade-offers/:id` | Change la quantité (`quantity`, `expectedRevision`) | Session |
 | `DELETE /trade-offers/:id?expectedRevision=` | Retire l'offre ; le stock n'est jamais modifié | Session |
 | `POST /trade-proposals` | Propose d'acheter des copies d'une offre visible, avec ou sans cartes en retour (`offerId`, `quantity`, `offeredItems`) ; aucun stock modifié | Session |

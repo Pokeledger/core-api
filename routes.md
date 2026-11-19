@@ -251,7 +251,7 @@ profils publics et des amis. Une offre ne modifie jamais le stock. Une seule off
 | --- | --- | --- |
 | `POST /trade-offers` | `{ "itemId": "12", "quantity": 2 }` (`itemId` texte ou entier) | `201` : `OfferDto` (crée le profil du compte au besoin) |
 | `GET /trade-offers` | `page`, `pageSize` (défaut 20, max 100) et filtres facultatifs combinés par ET : `cardId` (identifiant fournisseur exact), `setId` (sans casse), `name` (sous-chaîne sans casse, 100 car. max), `rarity` (sans casse), `finish` (`normal`, `holo`, `reverse`), `nationalPokedexNumber` (entier ≥ 1, jamais un numéro de collection), `ownerId` (UUID d'un profil), `matchesMyWishlist` (`true` filtre, `false` ne filtre pas) | `200` : `{ items, page, pageSize, total }` |
-| `GET /trade-offers/:id` | — | `200` : `OfferDto` ; sinon `404 OFFER_NOT_FOUND` |
+| `GET /trade-offers/:id` | — | `200` : `OfferDto` (y compris `withdrawn` ou `unavailable` pour un participant d'une proposition qui la vise) ; sinon `404 OFFER_NOT_FOUND` |
 | `PATCH /trade-offers/:id` | `{ "quantity": 3, "expectedRevision": 1 }` | `200` : `OfferDto` (`revision` + 1) |
 | `DELETE /trade-offers/:id?expectedRevision=2` | — | `200` : `{ "id": "…" }` (offre retirée) |
 
@@ -268,8 +268,12 @@ est expurgée : jamais la possession, le stock total, les doubles ni la photo. `
 quantité offerte) n'est montré qu'au propriétaire, qui doit la corriger ; les autres comptes ne voient plus l'offre
 (liste et détail : `404`). Une ancienne offre sans profil propriétaire (créée avant les profils) n'est vue que de son
 propriétaire, avec un `owner` minimal tiré de la session (pseudo Auth, `visibility` `private`, sans avatar).
+Exception du détail (P2A26E1-176) : `GET /trade-offers/:id` renvoie l'offre, quel que soit son statut (`withdrawn`
+et `unavailable` inclus), au demandeur et au propriétaire d'une proposition qui la vise (toute proposition, quel que
+soit son statut, acceptée comprise), même si l'offre n'est plus visible du compte. Elle reste expurgée comme ci-dessus.
+Tout autre compte garde la règle de visibilité (`404`), et la liste `GET /trade-offers` ne change pas.
 Erreurs : `400 VALIDATION_FAILED` (dont `LOCAL_CARD_NOT_ALLOWED` : carte personnelle refusée), `404 ITEM_NOT_FOUND`
-(possession d'un autre compte ou absente), `404 OFFER_NOT_FOUND` (offre inconnue, retirée, non visible ou d'un autre
+(possession d'un autre compte ou absente), `404 OFFER_NOT_FOUND` (offre inconnue, retirée ou non visible sans proposition en commun, ou d'un autre
 compte pour `PATCH` et `DELETE`), `409 OFFER_UNAVAILABLE` (quantité > stock, offre déjà active, offre retirée),
 `409 REVISION_CONFLICT`.
 
