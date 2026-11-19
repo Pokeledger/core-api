@@ -15,6 +15,7 @@ import {
   type CardCriteria,
   type Pagination,
 } from './card-criteria';
+import { rarityRank } from './rarity-rank';
 
 export interface CardFilters extends CardCriteria, Partial<Pagination> {
   type?: string;
@@ -53,6 +54,27 @@ function finishCondition(finish: FinishName): Prisma.CardWhereInput {
 @Injectable()
 export class CardsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async listRarities(): Promise<{ items: { name: string; rank: number }[] }> {
+    const rows = await this.prisma.card.groupBy({
+      by: ['rarity'],
+      where: { ownerId: null, status: 'active', rarity: { not: null } },
+      orderBy: { rarity: 'asc' },
+    });
+    const items = new Map<string, { name: string; rank: number }>();
+    for (const { rarity } of rows) {
+      // Le filtre exact retire les espaces externes et refuse les valeurs vides.
+      if (!rarity || rarity !== rarity.trim()) continue;
+      const key = rarity.toLowerCase();
+      if (!items.has(key))
+        items.set(key, { name: rarity, rank: rarityRank(rarity) });
+    }
+    return {
+      items: [...items.values()].sort(
+        (a, b) => a.rank - b.rank || a.name.localeCompare(b.name, 'en'),
+      ),
+    };
+  }
 
   async match(
     userId: string,
