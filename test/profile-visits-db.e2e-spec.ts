@@ -26,7 +26,12 @@ describeDb('Shared binders over HTTP against PostgreSQL', () => {
     const module = await Test.createTestingModule({ imports: [ProfilesModule] })
       .overrideProvider(SessionLookup)
       .useValue({
-        find: () => Promise.resolve({ userId: viewer, role: 'user' }),
+        find: () =>
+          Promise.resolve({
+            userId: viewer,
+            username: 'Visitor',
+            role: 'user',
+          }),
       })
       .compile();
     prisma = module.get(PrismaService);

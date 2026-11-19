@@ -44,13 +44,19 @@ Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
 | `GET /catalogue/cards` | Alias de la liste de cartes |
 | `GET /catalogue/cards/match` | Alias de la correspondance du scan |
 | `GET /catalogue/cards/:id` | Alias du détail d'une carte |
-| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, supported }] }`, sans pagination |
+| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, releaseDate, supported }] }`, sans pagination |
 | `GET /pokemon` | `200` : `{ items: [{ nationalPokedexNumber, name }] }`, trié par numéro, sans pagination |
 
 La liste des cartes accepte `name`, `setId`, `supertype`, `rarity`, `number`,
-`nationalPokedexNumber`, `secret`, `type`, `page` et `pageSize`. Les critères
+`nationalPokedexNumber`, `secret`, `type`, `finish`, `sort`, `page` et `pageSize`. Les critères
 sont combinés ; la pagination vaut par défaut `page=1`, `pageSize=20`, avec un
 maximum de 100 éléments par page. `setId=personal` cible les cartes locales.
+`finish` (`normal`, `holo` ou `reverse`) garde les cartes offertes dans cette finition
+(`availableFinishes` la contient). `number` est le numéro imprimé de la carte, sans le total,
+en égalité sans casse. `sort` vaut `relevance` (défaut) ou `name_asc` (nom sans casse, puis
+identifiant) ; sans `sort`, l'ordre est naturel : extension, puis numéro de collection
+numérique (2 avant 10), puis identifiant. Une valeur invalide donne `400`. Chaque carte du
+catalogue porte `isSecret` (`true`, `false` ou `null` si le fournisseur ne le dit pas).
 
 `GET /catalog/cards/match` accepte uniquement `name`, `collectorNumber`
 (`numéro/total`), `pokedexNumber` (entier de 1 à 1500), `page` et `pageSize`.
@@ -74,7 +80,12 @@ jamais inventé : l'espèce est écartée et signalée dans le journal.
 
 `GET /sets` lit les extensions du catalogue local, y compris celles sans carte.
 `supported` vaut actuellement toujours `true` : cette valeur ne garantit pas
-que toutes les cartes de l'extension sont disponibles.
+que toutes les cartes de l'extension sont disponibles. `releaseDate` est une date
+`AAAA-MM-JJ`, ou `null` quand la source n'en donne pas (`catalog.sets.release_date`).
+Paramètres facultatifs : `name` (le nom contient le texte, sans casse) et `sort` =
+`release_date_desc` (défaut : les plus récentes d'abord, dates inconnues à la fin) ou
+`name_asc` ; à critère égal, le nom (sans casse) puis l'`id` départagent. Une valeur
+vide, répétée ou invalide, et un paramètre inconnu, donnent `400 VALIDATION_FAILED`.
 
 ## Inventaire et photos
 
@@ -89,9 +100,10 @@ Une possession correspond à une carte et une finition (`normal`, `holo` ou
 | `GET /collection/sets` | `page`, `pageSize` ; filtres `name`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` ; `sort` (`name`, `cards`, `cards_asc`) | `200` : `{ items, page, pageSize, total }`, une ligne par extension |
 | `GET /collection/summary` | Filtres `name`, `setId`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` | `200` : `{ copies, distinctCards, duplicates }` |
 | `PATCH /collection/items/:id` | Au moins un de `quantity`, `finish`, `scanned` | `200` : possession résultante ; les finitions identiques sont fusionnées |
-| `PUT /collection/items/:id` | `multipart/form-data`, fichier `photo` JPEG ou PNG, 5 Mio maximum | `200` : `{ "updated": true }` |
+| `PUT /collection/items/:id/photo` | `multipart/form-data`, partie `image` JPEG, PNG ou WebP (type vérifié dans les octets), 5 Mio maximum | `200` : possession complète avec `photoUrl` ; `400` partie absente, `404` `ITEM_NOT_FOUND`, `413` `PHOTO_TOO_LARGE`, `415` `UNSUPPORTED_MEDIA_TYPE` |
+| `PUT /collection/items/:id` | Ancienne route, dépréciée : partie `photo`, mêmes règles | `200` : `{ "updated": true }` |
 | `GET /collection/items/:id/photo` | — | `200` : octets de l'image ; `404` si absente ou inaccessible |
-| `DELETE /collection/items/:id/photo` | — | `200` : `{ "deleted": true }` |
+| `DELETE /collection/items/:id/photo` | — | `200` : possession complète, `photoUrl: null` ; `404` `ITEM_NOT_FOUND` |
 | `DELETE /collection/items/:id` | — | `200` : `{ "id": "12" }` ; retire aussi les liens aux classeurs |
 
 La liste accepte `name`, `setId`, `supertype`, `rarity`, `number`,
@@ -108,8 +120,8 @@ la collection filtrée, jamais une page. Les deux routes refusent (`400`) un par
 s'applique pas (`setId` et `cardId` pour les rayons ; `page`, `pageSize`, `sort` et `cardId` pour le
 résumé). Contrat : [contrat d'inventaire](docs/api-inventaire.md).
 
-La photo est envoyée à `PUT /collection/items/:id`, **pas** à
-`PUT /collection/items/:id/photo`. Pour les règles de fusion, les filtres,
+Toute possession porte `photoUrl` (`null` sans photo, sinon l'URL absolue de `GET …/photo?v=<date>`,
+construite avec la variable `CORE_PUBLIC_URL`). Pour les règles de fusion, les filtres,
 réponses et erreurs détaillés, voir le [contrat d'inventaire](docs/api-inventaire.md).
 
 ## Historique
@@ -192,11 +204,24 @@ Erreurs de `POST` et `PATCH` : `400 VALIDATION_FAILED` avec `errors: [{ field, c
 `TOO_LARGE` ; `targets[i].priority` : `INVALID`). Une carte locale d'un autre
 compte est `CARD_NOT_FOUND`.
 
+## Profil du compte connecté (P2A26E1-11)
+
+Contrat détaillé, règles et erreurs : [docs/api-profils.md](docs/api-profils.md). Le profil est créé privé
+au premier accès, avec le pseudo Auth comme nom affiché.
+
+| Méthode et route | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `GET /profiles/me` | — | `200` : profil du compte (`id`, `username`, `displayName`, `visibility`, `contactMessage`, `avatarUrl`, `revision`) |
+| `PATCH /profiles/me` | `expectedRevision` et au moins un de `displayName`, `visibility`, `contactMessage` | `200` : profil, `revision` + 1 ; `409 REVISION_CONFLICT` |
+| `PUT /profiles/me/avatar` | multipart : `photo` (JPEG) et `expectedRevision` | `200` : profil avec la nouvelle `avatarUrl` |
+| `DELETE /profiles/me/avatar?expectedRevision=` | — | `200` : profil, `avatarUrl` à `null` |
+| `GET /profiles/avatars/:avatarId` | — | `200` : le JPEG (`Cache-Control: private, no-store`) |
+
 ## Amis et profils publics (P2A26E1-59)
 
 Le côté « amis » de `friend-requests` / `friends` et la lecture des profils des autres comptes,
 tels que l'application Android les appelle (`TradesApi`, `SocialApi`, `ProfileApi`). Tout exige une
-session. Un profil est créé au premier passage d'un compte qui agit (envoi d'une demande).
+session. Le profil d'un compte est créé dès sa première requête authentifiée, sur toute route protégée (P2A26E1-177), donc un compte inscrit est trouvé par pseudo même sans avoir ouvert Échanges.
 
 | Méthode et route | Corps ou paramètres | Réponse |
 | --- | --- | --- |
@@ -252,7 +277,7 @@ profils publics et des amis. Une offre ne modifie jamais le stock. Une seule off
 | --- | --- | --- |
 | `POST /trade-offers` | `{ "itemId": "12", "quantity": 2 }` (`itemId` texte ou entier) | `201` : `OfferDto` (crée le profil du compte au besoin) |
 | `GET /trade-offers` | `page`, `pageSize` (défaut 20, max 100) et filtres facultatifs combinés par ET : `cardId` (identifiant fournisseur exact), `setId` (sans casse), `name` (sous-chaîne sans casse, 100 car. max), `rarity` (sans casse), `finish` (`normal`, `holo`, `reverse`), `nationalPokedexNumber` (entier ≥ 1, jamais un numéro de collection), `ownerId` (UUID d'un profil), `matchesMyWishlist` (`true` filtre, `false` ne filtre pas) | `200` : `{ items, page, pageSize, total }` |
-| `GET /trade-offers/:id` | — | `200` : `OfferDto` ; sinon `404 OFFER_NOT_FOUND` |
+| `GET /trade-offers/:id` | — | `200` : `OfferDto` (y compris `withdrawn` ou `unavailable` pour un participant d'une proposition qui la vise) ; sinon `404 OFFER_NOT_FOUND` |
 | `PATCH /trade-offers/:id` | `{ "quantity": 3, "expectedRevision": 1 }` | `200` : `OfferDto` (`revision` + 1) |
 | `DELETE /trade-offers/:id?expectedRevision=2` | — | `200` : `{ "id": "…" }` (offre retirée) |
 
@@ -269,8 +294,12 @@ est expurgée : jamais la possession, le stock total, les doubles ni la photo. `
 quantité offerte) n'est montré qu'au propriétaire, qui doit la corriger ; les autres comptes ne voient plus l'offre
 (liste et détail : `404`). Une ancienne offre sans profil propriétaire (créée avant les profils) n'est vue que de son
 propriétaire, avec un `owner` minimal tiré de la session (pseudo Auth, `visibility` `private`, sans avatar).
+Exception du détail (P2A26E1-176) : `GET /trade-offers/:id` renvoie l'offre, quel que soit son statut (`withdrawn`
+et `unavailable` inclus), au demandeur et au propriétaire d'une proposition qui la vise (toute proposition, quel que
+soit son statut, acceptée comprise), même si l'offre n'est plus visible du compte. Elle reste expurgée comme ci-dessus.
+Tout autre compte garde la règle de visibilité (`404`), et la liste `GET /trade-offers` ne change pas.
 Erreurs : `400 VALIDATION_FAILED` (dont `LOCAL_CARD_NOT_ALLOWED` : carte personnelle refusée), `404 ITEM_NOT_FOUND`
-(possession d'un autre compte ou absente), `404 OFFER_NOT_FOUND` (offre inconnue, retirée, non visible ou d'un autre
+(possession d'un autre compte ou absente), `404 OFFER_NOT_FOUND` (offre inconnue, retirée ou non visible sans proposition en commun, ou d'un autre
 compte pour `PATCH` et `DELETE`), `409 OFFER_UNAVAILABLE` (quantité > stock, offre déjà active, offre retirée),
 `409 REVISION_CONFLICT`.
 

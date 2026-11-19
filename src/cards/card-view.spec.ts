@@ -1,4 +1,9 @@
-import { availableFinishesOf, toCardView, type CardRow } from './card-view';
+import {
+  availableFinishesOf,
+  toCardView,
+  toCatalogCardView,
+  type CardRow,
+} from './card-view';
 
 const row = (overrides: Partial<CardRow> = {}): CardRow =>
   ({
@@ -71,6 +76,18 @@ describe('toCardView', () => {
       printedTotal: null,
     });
   });
+});
+
+describe('toCatalogCardView', () => {
+  it.each([true, false, null])(
+    'adds isSecret=%s to the card, the other fields unchanged',
+    (isSecret) => {
+      expect(toCatalogCardView(row({ isSecret }))).toEqual({
+        ...toCardView(row({ isSecret })),
+        isSecret,
+      });
+    },
+  );
 });
 
 describe('availableFinishesOf', () => {

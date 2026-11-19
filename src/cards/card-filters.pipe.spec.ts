@@ -43,13 +43,48 @@ describe('CardFiltersPipe', () => {
   });
 
   it('rejects the possession filters, which belong to the inventory', () => {
-    expect(() => pipe.transform({ finish: 'holo' })).toThrow(
-      new BadRequestException('Unknown query parameter: finish'),
-    );
     expect(() => pipe.transform({ doublesOnly: 'true' })).toThrow(
+      new BadRequestException('Unknown query parameter: doublesOnly'),
+    );
+    expect(() => pipe.transform({ owned: 'true' })).toThrow(
       BadRequestException,
     );
   });
+
+  it('accepts the finish and the sort of the app', () => {
+    expect(pipe.transform({ finish: 'reverse', sort: 'name_asc' })).toEqual({
+      page: 1,
+      pageSize: 20,
+      finish: 'reverse',
+      sort: 'name_asc',
+    });
+    expect(pipe.transform({ sort: 'relevance' })).toMatchObject({
+      sort: 'relevance',
+    });
+  });
+
+  it.each([
+    { finish: 'promo' },
+    { finish: 'Holo' },
+    { finish: '' },
+    { finish: ['holo', 'normal'] },
+    { sort: 'id_desc' },
+    { sort: 'NAME_ASC' },
+    { sort: ['name_asc', 'relevance'] },
+  ])('rejects the invalid value %j', (query) => {
+    expect(() => pipe.transform(query)).toThrow(BadRequestException);
+  });
+
+  it.each([{ collectorNumber: '1/2' }, { pokedexNumber: '133' }])(
+    'does not combine finish or sort with the scan parameters %j',
+    (scan) => {
+      for (const extra of [{ finish: 'holo' }, { sort: 'name_asc' }]) {
+        expect(() => pipe.transform({ ...scan, ...extra })).toThrow(
+          BadRequestException,
+        );
+      }
+    },
+  );
 
   it('accepts each pagination parameter independently', () => {
     expect(pipe.transform({ page: '3' })).toEqual({ page: 3, pageSize: 20 });

@@ -177,14 +177,17 @@ model CatalogSyncRun {
 // sans cle etrangere vers auth.users. La contrainte quantity >= 1 (RM-INV-02)
 // est dans la migration car Prisma ne sait pas la decrire.
 model Item {
-  id           Int     @id @default(autoincrement())
-  userId       String  @db.Uuid
-  cardId       String
-  finish       Finish
-  quantity     Int
-  scanned      Boolean @default(false)
-  imageScanned Bytes?
-  cover        Boolean @default(false)
+  id             Int       @id @default(autoincrement())
+  userId         String    @db.Uuid
+  cardId         String
+  finish         Finish
+  quantity       Int
+  scanned        Boolean   @default(false)
+  imageScanned   Bytes?
+  // Date du dernier envoi de la photo ; null = pas de photo. Versionne `photoUrl`
+  // (P2A26E1-171) sans lire les octets. Toujours ecrit avec `imageScanned`.
+  photoUpdatedAt DateTime? @db.Timestamptz(3)
+  cover          Boolean   @default(false)
 
   card        Card         @relation(fields: [cardId], references: [id])
   binderCards BinderCard[]

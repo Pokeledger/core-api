@@ -23,6 +23,12 @@ const STOCK_COVERS_OFFERS_OF = (quantities: number[]) => ({
     })),
   ],
 });
+// Participant of a proposal aiming at the offer: its requester or its owner.
+const PARTICIPANT = {
+  proposals: {
+    some: { OR: [{ requesterId: USER }, { ownerId: USER }] },
+  },
+};
 const OWNER_ROW = {
   id: USER,
   username: 'ash',
@@ -469,13 +475,55 @@ describe('TradeOffersService.list and findById', () => {
         where: {
           AND: [
             { id: OFFER },
-            { status: 'active' },
-            VISIBLE,
-            STOCK_COVERS_OFFERS_OF([]),
+            {
+              OR: [
+                PARTICIPANT,
+                {
+                  AND: [
+                    { status: 'active' },
+                    VISIBLE,
+                    STOCK_COVERS_OFFERS_OF([]),
+                  ],
+                },
+              ],
+            },
           ],
         },
       }),
     );
+  });
+
+  it('also reads a withdrawn offer for the requester or the owner of a proposal aiming at it, redacted like any offer', async () => {
+    const { prisma, service } = setup();
+    prisma.tradeOffer.findFirst.mockResolvedValue(
+      record({ status: 'withdrawn' }),
+    );
+
+    const view = await service.findById(SESSION, OFFER);
+
+    expect(view).toMatchObject({ id: OFFER, status: 'withdrawn' });
+    expect(Object.keys(view).sort()).toEqual([
+      'id',
+      'offeredCard',
+      'owner',
+      'quantity',
+      'revision',
+      'status',
+    ]);
+    expect(Object.keys(view.offeredCard).sort()).toEqual(['card', 'finish']);
+  });
+
+  it('also reads an unavailable offer for a participant of a proposal', async () => {
+    const { prisma, service } = setup();
+    prisma.tradeOffer.findFirst.mockResolvedValue(
+      record({
+        item: { userId: OTHER, finish: 'holo', quantity: 1, card: CARD },
+      }),
+    );
+
+    await expect(service.findById(SESSION, OFFER)).resolves.toMatchObject({
+      status: 'unavailable',
+    });
   });
 
   it('answers OFFER_NOT_FOUND for an offer that is not visible', async () => {

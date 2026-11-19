@@ -21,11 +21,16 @@ describe('Profile visitor routes', () => {
     avatarId: null,
   };
   const db = {
-    profile: { findUnique: jest.fn() },
+    profile: {
+      findUnique: jest.fn(),
+      createMany: jest.fn(),
+      updateMany: jest.fn(),
+    },
     friendship: { findUnique: jest.fn() },
     binder: { findMany: jest.fn(), count: jest.fn(), findFirst: jest.fn() },
     binderCard: { findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn() },
     $transaction: (run: (tx: unknown) => unknown) => run(db),
+    $executeRaw: jest.fn(),
   };
   let app: INestApplication<App>;
 
@@ -35,7 +40,12 @@ describe('Profile visitor routes', () => {
       .useValue(db)
       .overrideProvider(SessionLookup)
       .useValue({
-        find: () => Promise.resolve({ userId: visitorId, role: 'user' }),
+        find: () =>
+          Promise.resolve({
+            userId: visitorId,
+            username: 'Visitor',
+            role: 'user',
+          }),
       })
       .compile();
     app = module.createNestApplication();

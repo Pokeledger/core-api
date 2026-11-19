@@ -20,7 +20,7 @@ import { withSerializableRetry } from '../prisma/serializable-retry';
 import { recordMovement } from '../history/history-recorder';
 import { CatalogVerifier } from './catalog-verifier';
 import type { FinishName } from './finish';
-import { itemPhotoContentType } from './item-photo';
+import { itemPhotoContentType, photoUrlOf } from './item-photo';
 import { buildItemWhere } from './item-where';
 import { sortItems } from './item-sort';
 import type {
@@ -48,6 +48,7 @@ export function toView(row: ItemRow) {
     finish: row.finish,
     quantity: row.quantity,
     duplicates: Math.max(row.quantity - 1, 0),
+    photoUrl: photoUrlOf(row.id, row.photoUpdatedAt),
     scanned: row.scanned,
     cover: row.cover,
   };
@@ -347,13 +348,12 @@ export class ItemsService {
     return toView(row);
   }
 
+  // Ecrit toujours les octets et leur date ensemble : la date versionne `photoUrl`.
   async updatePhoto(userId: string, id: number, image: Uint8Array) {
-    const result = await this.prisma.item.updateMany({
-      where: { id, userId },
-      data: { imageScanned: new Uint8Array(image) },
+    return this.writePhoto(userId, id, {
+      imageScanned: new Uint8Array(image),
+      photoUpdatedAt: new Date(),
     });
-    if (result.count === 0) throw new NotFoundException('Item not found');
-    return { updated: true };
   }
 
   async getPhoto(userId: string, id: number) {
@@ -368,12 +368,34 @@ export class ItemsService {
   }
 
   async removePhoto(userId: string, id: number) {
+    return this.writePhoto(userId, id, {
+      imageScanned: null,
+      photoUpdatedAt: null,
+    });
+  }
+
+  // Les deux routes rendent la possession complete (contrat Android). `updateMany` filtre par
+  // utilisateur : une possession d'autrui donne 0 ligne, donc 404 (jamais P2025 -> 500).
+  private async writePhoto(
+    userId: string,
+    id: number,
+    data: {
+      imageScanned: Uint8Array<ArrayBuffer> | null;
+      photoUpdatedAt: Date | null;
+    },
+  ) {
     const result = await this.prisma.item.updateMany({
       where: { id, userId },
-      data: { imageScanned: null },
+      data,
     });
-    if (result.count === 0) throw new NotFoundException('Item not found');
-    return { deleted: true };
+    if (result.count === 0) throw itemNotFound();
+    const row = await this.prisma.item.findFirst({
+      where: { id, userId },
+      include: WITH_CARD,
+      omit: WITHOUT_IMAGE,
+    });
+    if (!row) throw itemNotFound();
+    return toView(row);
   }
 
   // RM-INV-09 : les associations aux classeurs partent avec la possession
@@ -499,7 +521,7 @@ export class ItemsService {
       data: {
         quantity: { increment: quantity },
         scanned,
-        ...(imageScanned ? { imageScanned } : {}),
+        ...(imageScanned ? { imageScanned, photoUpdatedAt: new Date() } : {}),
         ...(sourceWasCover ? { cover: true } : {}),
       },
       include: WITH_CARD,
