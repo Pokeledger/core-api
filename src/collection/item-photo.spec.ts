@@ -103,10 +103,17 @@ describe('photoUrlOf', () => {
     expect(photoUrlOf(7, undefined, env('https://c.test'))).toBeNull();
   });
 
-  it.each([undefined, '', '  ', 'not a url', 'ftp://c.test', '/relative'])(
-    'is null when CORE_PUBLIC_URL is %p',
-    (value) => {
-      expect(photoUrlOf(7, date, env(value))).toBeNull();
-    },
-  );
+  it.each([
+    undefined,
+    '',
+    '  ',
+    'not a url',
+    'ftp://c.test',
+    '/relative',
+    'https://c.test?x=1',
+    'https://c.test#a',
+    'https://c.test/a b',
+  ])('is null when CORE_PUBLIC_URL is %p', (value) => {
+    expect(photoUrlOf(7, date, env(value))).toBeNull();
+  });
 });
