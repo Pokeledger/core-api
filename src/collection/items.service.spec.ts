@@ -563,6 +563,7 @@ describe('ItemsService.list', () => {
       finish: 'holo',
       quantity: 3,
       duplicates: 2,
+      photoUrl: null,
       scanned: false,
       cover: false,
     });
@@ -1386,5 +1387,51 @@ describe('ItemsService.setCover', () => {
     });
     expect(prisma.item.updateMany).not.toHaveBeenCalled();
     expect(prisma.item.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('ItemsService photos', () => {
+  const image = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+  const photoDate = new Date('2026-11-19T12:00:00.000Z');
+
+  it('stamps the photo date on upload and returns the whole possession', async () => {
+    const { prisma, service } = setup();
+    prisma.item.updateMany.mockResolvedValue({ count: 1 });
+    prisma.item.findFirst.mockResolvedValue(row({ photoUpdatedAt: photoDate }));
+
+    const view = await service.updatePhoto(USER_A, 1, image);
+
+    expect(prisma.item.updateMany).toHaveBeenCalledWith({
+      where: { id: 1, userId: USER_A },
+      data: { imageScanned: image, photoUpdatedAt: expect.any(Date) },
+    });
+    expect(view).toMatchObject({ id: '1', quantity: 3, finish: 'holo' });
+  });
+
+  it('answers ITEM_NOT_FOUND when the possession belongs to someone else', async () => {
+    const { prisma, service } = setup();
+    prisma.item.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.updatePhoto(USER_B, 1, image)).rejects.toMatchObject({
+      response: { code: 'ITEM_NOT_FOUND' },
+    });
+    await expect(service.removePhoto(USER_B, 1)).rejects.toMatchObject({
+      response: { code: 'ITEM_NOT_FOUND' },
+    });
+    expect(prisma.item.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('clears the photo and its date on removal and returns the possession', async () => {
+    const { prisma, service } = setup();
+    prisma.item.updateMany.mockResolvedValue({ count: 1 });
+    prisma.item.findFirst.mockResolvedValue(row({ photoUpdatedAt: null }));
+
+    const view = await service.removePhoto(USER_A, 1);
+
+    expect(prisma.item.updateMany).toHaveBeenCalledWith({
+      where: { id: 1, userId: USER_A },
+      data: { imageScanned: null, photoUpdatedAt: null },
+    });
+    expect(view).toMatchObject({ id: '1', photoUrl: null });
   });
 });

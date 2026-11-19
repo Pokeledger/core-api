@@ -13,6 +13,7 @@ import {
   StreamableFile,
   UploadedFile,
   Res,
+  UseFilters,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
@@ -34,7 +35,11 @@ import {
   type UpdateItemInput,
 } from './item-input.pipes';
 import { ItemsService } from './items.service';
-import { MAX_ITEM_PHOTO_BYTES, validateItemPhoto } from './item-photo';
+import {
+  MAX_ITEM_PHOTO_BYTES,
+  PhotoTooLargeFilter,
+  validateItemPhoto,
+} from './item-photo';
 
 // « Mon inventaire » : le classeur par defaut, virtuel (RM-BND-09). Chaque
 // requete est filtree par l'utilisateur de la session, jamais par un id client
@@ -94,13 +99,15 @@ export class ItemsController {
     return this.itemsService.setCover(session.userId, id);
   }
 
-  @Put(':id')
+  // Contrat Android : partie `image`, rend la possession complete.
+  @Put(':id/photo')
+  @UseFilters(PhotoTooLargeFilter)
   @UseInterceptors(
-    FileInterceptor('photo', {
+    FileInterceptor('image', {
       limits: { fileSize: MAX_ITEM_PHOTO_BYTES + 1, fields: 0 },
     }),
   )
-  updatePhoto(
+  uploadPhoto(
     @CurrentSession() session: AuthenticatedSession,
     @Param('id', ParseIntPipe) id: number,
     @UploadedFile() file: { buffer: Buffer; mimetype: string } | undefined,
@@ -108,8 +115,30 @@ export class ItemsController {
     return this.itemsService.updatePhoto(
       session.userId,
       id,
-      validateItemPhoto(file),
+      validateItemPhoto(file, 'image'),
     );
+  }
+
+  // Ancienne route (partie `photo`, reponse `{ updated: true }`), gardee pour les clients
+  // existants. Memes verifications et memes erreurs que `PUT :id/photo`.
+  @Put(':id')
+  @UseFilters(PhotoTooLargeFilter)
+  @UseInterceptors(
+    FileInterceptor('photo', {
+      limits: { fileSize: MAX_ITEM_PHOTO_BYTES + 1, fields: 0 },
+    }),
+  )
+  async updatePhoto(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFile() file: { buffer: Buffer; mimetype: string } | undefined,
+  ) {
+    await this.itemsService.updatePhoto(
+      session.userId,
+      id,
+      validateItemPhoto(file, 'photo'),
+    );
+    return { updated: true };
   }
 
   @Get(':id/photo')

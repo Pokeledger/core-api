@@ -82,6 +82,7 @@ Modifiez `.env` avec les paramètres de votre base :
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
 | `PORT` | Port HTTP ; `3000` par défaut |
+| `CORE_PUBLIC_URL` | Adresse publique de Core (ex. `https://core.example.com`), base des `photoUrl` des possessions. Sans elle, `photoUrl` vaut `null` |
 
 Le port PostgreSQL est configuré dans `DATABASE_URL`. Les routes du catalogue
 supposent que les migrations de catalog-sync ont créé la table `catalog.cards`.
@@ -182,9 +183,10 @@ existante.
 | `GET /collection/sets` | Inventaire par extension : une ligne par extension, paginée, avec ses premières cartes | Session |
 | `GET /collection/summary` | Totaux de la collection filtrée : exemplaires, cartes différentes, doubles | Session |
 | `PATCH /collection/items/:id` | Modifie la quantité ou la finition ; une finition déjà présente est fusionnée sans perte | Session |
-| `PUT /collection/items/:id` | Remplace la photo personnelle (`multipart/form-data`, champ `photo`) | Session |
+| `PUT /collection/items/:id/photo` | Remplace la photo personnelle (`multipart/form-data`, partie `image`, JPEG/PNG/WebP) ; rend la possession complète | Session |
+| `PUT /collection/items/:id` | Ancienne route de photo (champ `photo`), dépréciée ; rend `{ "updated": true }` | Session |
 | `GET /collection/items/:id/photo` | Récupère la photo personnelle | Session |
-| `DELETE /collection/items/:id/photo` | Supprime la photo personnelle | Session |
+| `DELETE /collection/items/:id/photo` | Supprime la photo personnelle ; rend la possession complète | Session |
 | `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
 | `GET /history/events` | Historique de la collection par curseur (`limit`, `cursor`, `type`, `order`) : `{ items, nextCursor }` ; lecture seule | Session |
 | `GET /binders?name=...` | Liste les classeurs de l'utilisateur | Session |
@@ -354,8 +356,7 @@ Pour compatibilité, `GET /catalog/cards` utilise aussi ce classement si
 `collectorNumber` ou `pokedexNumber` est fourni, sans les autres filtres du
 catalogue (sauf `name`). Avec `name` seul, il garde sa recherche habituelle.
 La photo et son téléversement ne sont pas pris en charge par cette route.
-La photo personnelle d'une possession est gérée par `PUT /collection/items/:id`,
-et par `GET` et `DELETE /collection/items/:id/photo` ; voir
+La photo personnelle d'une possession est gérée par `PUT`, `GET` et `DELETE /collection/items/:id/photo` ; voir
 [le contrat d'inventaire](docs/api-inventaire.md#photo-dune-possession).
 
 ### Synchronisation du catalogue
