@@ -16,6 +16,7 @@ import { GoalsModule } from './goals/goals.module';
 import { HistoryModule } from './history/history.module';
 import { PokemonModule } from './pokemon/pokemon.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { FriendsModule } from './friends/friends.module';
 import { ProfilesModule } from './profiles/profiles.module';
 
 @Module({
@@ -23,6 +24,7 @@ import { ProfilesModule } from './profiles/profiles.module';
     ScheduleModule.forRoot(),
     PrismaModule,
     ProfilesModule,
+    FriendsModule,
     CardsModule,
     BindersModule,
     TradeOffersModule,

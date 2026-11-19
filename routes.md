@@ -192,6 +192,38 @@ Erreurs de `POST` et `PATCH` : `400 VALIDATION_FAILED` avec `errors: [{ field, c
 `TOO_LARGE` ; `targets[i].priority` : `INVALID`). Une carte locale d'un autre
 compte est `CARD_NOT_FOUND`.
 
+## Amis et profils publics (P2A26E1-59)
+
+Le côté « amis » de `friend-requests` / `friends` et la lecture des profils des autres comptes,
+tels que l'application Android les appelle (`TradesApi`, `SocialApi`, `ProfileApi`). Tout exige une
+session. Un profil est créé au premier passage d'un compte qui agit (envoi d'une demande).
+
+| Méthode et route | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `GET /profiles/:profileId` | — | `200` : `PublicProfile` ; `404 PROFILE_NOT_FOUND` si inconnu, mal formé ou privé et non ami (le sien est toujours lisible) |
+| `GET /profiles?username=&page=&pageSize=` | sous-chaîne de `username`, sans casse ; `pageSize` ≤ 100 (défaut 20) | `200` : `{ items: [{ profile, canView, relationship }], page, pageSize, total }` |
+| `POST /friend-requests` | `{ "recipientId": "…" }` | `201` : `FriendRequest` |
+| `GET /friend-requests?direction=incoming\|outgoing` | `page`, `pageSize` | `200` : page de `FriendRequest` en attente, plus récentes d'abord |
+| `POST /friend-requests/:id/accept` · `/reject` | — | `200` : `FriendRequest` (`accepted` / `rejected`) |
+| `GET /friends` | `page`, `pageSize` | `200` : page de `PublicProfile`, par pseudo (minuscules) puis id |
+| `DELETE /friends/:profileId` | — | `200` : `{ "id": "…" }` |
+
+`PublicProfile` : `id`, `username`, `visibility`, `displayName`, `avatarUrl`. `FriendRequest` :
+`id`, `sender`, `recipient` (deux `PublicProfile`), `status`. `relationship` : `none`, `friend`,
+`incoming` (le compte a reçu une demande en attente) ou `outgoing`. La recherche ne porte que sur
+`username`, ne renvoie jamais le compte connecté et classe : pseudo exact d'abord, puis pseudo en
+minuscules, puis id ; une recherche vide donne `items: []`. `%` et `_` sont du texte ordinaire.
+
+Erreurs : `POST /friend-requests` : `400 VALIDATION_FAILED` (`recipientId` : `REQUIRED`, `INVALID`,
+`SELF`), `404 PROFILE_NOT_FOUND`, `409 FRIEND_REQUEST_ALREADY_EXISTS` (déjà amis, ou demande en
+attente dans un sens ou l'autre). `GET /friend-requests` sans `direction` valide : `400 INVALID_QUERY`
+(`errors: [{ field: "direction", code: "INVALID" }]`). `accept` / `reject` : `404
+FRIEND_REQUEST_NOT_FOUND` (inconnue ou le compte n'est pas le destinataire), `409 INVALID_TRANSITION`
+(déjà traitée) ; accepter crée l'amitié dans la même transaction. `DELETE /friends/:profileId` : `404
+FRIEND_NOT_FOUND`. Un identifiant qui n'est pas un UUID répond comme un inconnu (`404`). Retirer un ami
+fait disparaître aussitôt ses offres privées pour le compte (la visibilité suit l'amitié). Hors de ce
+ticket : `GET /profiles/:id/binders` et `/binders/:binderId` (classeurs d'autrui).
+
 ## Vérification et synchronisation du catalogue
 
 Core passe par Redis et le worker `catalog-sync` ; il ne contacte jamais Cardex.

@@ -205,6 +205,11 @@ existante.
 | `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
 | `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |
 | `POST /goals`, `PATCH /goals/:id`, `DELETE /goals/:id` | Crée, remplace le nom et les cartes, supprime un objectif ; détail dans [routes.md](routes.md#objectifs-et-wishlist) | Session |
+| `GET /profiles/:profileId` | Profil public d'un compte (`404 PROFILE_NOT_FOUND` si inconnu ou privé et non ami) | Session |
+| `GET /profiles?username=` | Recherche de comptes par sous-chaîne de pseudo : `{ profile, canView, relationship }` ; détail dans [routes.md](routes.md#amis-et-profils-publics-p2a26e1-59) | Session |
+| `POST /friend-requests`, `GET /friend-requests?direction=` | Envoie une demande d'ami (`recipientId`) ; liste les demandes en attente reçues ou envoyées | Session |
+| `POST /friend-requests/:id/accept`, `POST /friend-requests/:id/reject` | Le destinataire répond ; accepter crée l'amitié | Session |
+| `GET /friends`, `DELETE /friends/:profileId` | Liste paginée des amis ; retire un ami | Session |
 | `POST /catalog/verify` | Vérifie une carte ou une extension auprès de catalog-sync | Session en base |
 | `POST /admin/catalog/sync` | Lance une synchronisation | Session en base, rôle `admin` |
 | `GET /admin/catalog/sync/:id` | Consulte la synchronisation identifiée par `runId` | Session en base, rôle `admin` |
