@@ -71,6 +71,7 @@ describe('Friends and public profiles over HTTP (e2e, mocked Prisma)', () => {
       count: jest.fn(),
     },
     $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
     $transaction: jest.fn(),
   };
 
@@ -99,6 +100,7 @@ describe('Friends and public profiles over HTTP (e2e, mocked Prisma)', () => {
       ...Object.values(prisma.friendship),
       ...Object.values(prisma.friendRequest),
       prisma.$queryRaw,
+      prisma.$executeRaw,
       prisma.$transaction,
     ];
     for (const fn of fns) fn.mockReset();
@@ -108,6 +110,7 @@ describe('Friends and public profiles over HTTP (e2e, mocked Prisma)', () => {
     prisma.friendRequest.findFirst.mockResolvedValue(null);
     prisma.profile.createMany.mockResolvedValue({ count: 0 });
     prisma.profile.updateMany.mockResolvedValue({ count: 0 });
+    prisma.$executeRaw.mockResolvedValue(0);
     prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) =>
       work(prisma),
     );
