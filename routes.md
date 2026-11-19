@@ -192,6 +192,19 @@ Erreurs de `POST` et `PATCH` : `400 VALIDATION_FAILED` avec `errors: [{ field, c
 `TOO_LARGE` ; `targets[i].priority` : `INVALID`). Une carte locale d'un autre
 compte est `CARD_NOT_FOUND`.
 
+## Profil du compte connecté (P2A26E1-11)
+
+Contrat détaillé, règles et erreurs : [docs/api-profils.md](docs/api-profils.md). Le profil est créé privé
+au premier accès, avec le pseudo Auth comme nom affiché.
+
+| Méthode et route | Corps ou paramètres | Réponse |
+| --- | --- | --- |
+| `GET /profiles/me` | — | `200` : profil du compte (`id`, `username`, `displayName`, `visibility`, `contactMessage`, `avatarUrl`, `revision`) |
+| `PATCH /profiles/me` | `expectedRevision` et au moins un de `displayName`, `visibility`, `contactMessage` | `200` : profil, `revision` + 1 ; `409 REVISION_CONFLICT` |
+| `PUT /profiles/me/avatar` | multipart : `photo` (JPEG) et `expectedRevision` | `200` : profil avec la nouvelle `avatarUrl` |
+| `DELETE /profiles/me/avatar?expectedRevision=` | — | `200` : profil, `avatarUrl` à `null` |
+| `GET /profiles/avatars/:avatarId` | — | `200` : le JPEG (`Cache-Control: private, no-store`) |
+
 ## Amis et profils publics (P2A26E1-59)
 
 Le côté « amis » de `friend-requests` / `friends` et la lecture des profils des autres comptes,

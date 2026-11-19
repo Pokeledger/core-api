@@ -8,7 +8,9 @@ d'authentification et les workers sont des services distincts.
 > les sessions et l'intégration avec le worker `catalog-sync` sont implémentés.
 > L'historique de la collection est lisible (`GET /history/events`, lecture seule) : un seul flux pour
 > les acquisitions, retraits, corrections et imports confirmés. Les objectifs (et la wishlist), les
-> statistiques et l'import CSV avec aperçu sont aussi implémentés.
+> statistiques et l'import CSV avec aperçu sont aussi implémentés. Le marketplace d'échange est implémenté :
+> profil du compte, amis, offres d'échange visibles selon la visibilité du profil et propositions d'échange
+> avec contact après acceptation (aucun stock n'est modifié par un échange).
 
 ## Architecture cible
 
@@ -20,7 +22,7 @@ une base PostgreSQL, organisée par schémas, tandis que Core et le worker
 | Composant | Responsabilité prévue |
 | --- | --- |
 | Auth | Comptes, connexion, renouvellement des jetons et schéma `auth` |
-| Core API | Catalogue, collection, objectifs, historique et import/export |
+| Core API | Catalogue, collection, objectifs, historique, import/export, profils, amis et échanges |
 | Worker `catalog-sync` | Seul service à parler à Cardex : synchronisation du catalogue en anglais et vérifications unitaires |
 
 Le worker `catalog-sync` n'est pas exposé publiquement en HTTP. Les travaux
@@ -40,16 +42,18 @@ présente les livrables et contraintes du projet de cours.
 ## Base de données
 
 La cible est une base PostgreSQL partagée avec les schémas `auth`, `catalog`,
-`collection`, `goals` et `history`. Les modèles et migrations métier sont
-gérés par des dépôts ou services distincts. Leur mécanisme de partage avec
-Core et les droits d'accès par service restent à définir.
+`collection`, `goals` et `history`. Core gère les migrations de `collection`, `goals` et
+`history` (rôle `core_svc`), catalog-sync celles de `catalog`, Auth celles de `auth`.
 
 Le schéma Prisma de ce dépôt décrit les cartes du catalogue, les modèles `Item`, `Binder`, `BinderCard` et
-`InventoryImport` du schéma `collection`, `ImportEvent` et `MovementEvent` du schéma `history`, et les modèles
+`InventoryImport` du schéma `collection`, les modèles du marketplace (`Profile`, `FriendRequest`, `Friendship`,
+`TradeOffer`, `TradeProposal`, `TradeProposalCard`, aussi dans `collection`), `ImportEvent` et `MovementEvent` du schéma `history`, et les modèles
 `Objective` et `ObjectiveCard` du schéma `goals` (aucune progression stockée). `collection.items` porte
 la quantité (une ligne par utilisateur, carte et finition) ; `binder_cards` n'est
 qu'un lien vers une possession avec sa position. L'inventaire est le classeur par
-défaut, virtuel : il n'a aucune ligne dans `Binder`. L'historique vit dans le
+défaut, virtuel : il n'a aucune ligne dans `Binder`. Le marketplace ne modifie jamais `collection.items` :
+une offre, une proposition ou son acceptation ne déplacent aucun stock. Un profil a l'identifiant du compte Auth
+(pas de clé étrangère SQL vers `auth.users`) ; il est privé par défaut. L'historique vit dans le
 schéma `history` : `history.movement_events` garde un événement par acquisition, retrait ou
 correction validé, écrit dans la même transaction que la mutation ; `history.import_events` garde
 un événement par import confirmé. Les deux prennent leur `id` dans la même séquence
@@ -209,6 +213,8 @@ existante.
 | `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
 | `GET /goals`, `GET /goals/missing`, `GET /goals/:id` | Objectifs et wishlist (type `wishlist`) avec leur progression, cartes manquantes, détail (`sort=number`) | Session |
 | `POST /goals`, `PATCH /goals/:id`, `DELETE /goals/:id` | Crée, remplace le nom et les cartes, supprime un objectif ; détail dans [routes.md](routes.md#objectifs-et-wishlist) | Session |
+| `GET /profiles/me`, `PATCH /profiles/me` | Profil du compte connecté (créé privé au premier accès) ; modification avec `expectedRevision` ; détail dans [docs/api-profils.md](docs/api-profils.md) | Session |
+| `PUT /profiles/me/avatar`, `DELETE /profiles/me/avatar`, `GET /profiles/avatars/:avatarId` | Avatar du profil (JPEG, 5 Mio au plus) ; lecture par tout compte connecté qui connaît l'URL versionnée | Session |
 | `GET /profiles/:profileId` | Profil public d'un compte (`404 PROFILE_NOT_FOUND` si inconnu ou privé et non ami) | Session |
 | `GET /profiles?username=` | Recherche de comptes par sous-chaîne de pseudo : `{ profile, canView, relationship }` ; détail dans [routes.md](routes.md#amis-et-profils-publics-p2a26e1-59) | Session |
 | `POST /friend-requests`, `GET /friend-requests?direction=` | Envoie une demande d'ami (`recipientId`) ; liste les demandes en attente reçues ou envoyées | Session |
@@ -399,7 +405,7 @@ alors être réconciliées manuellement sans perte de données. Utiliser `npm ru
 migrate:deploy`, pas `migrate dev` ni une remise à zéro de cette base.
 
 `npm run test:db` exécute les specs `*-db.e2e-spec.ts` (inventaire, historique, objectifs,
-statistiques, estimation) contre un vrai
+statistiques, estimation, Pokémon, profils, amis, offres et propositions d'échange) contre un vrai
 PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migrations.
 Il est ignoré tant que `TEST_DATABASE_URL` n'est pas défini. Préparer une base
 jetable dans cet ordre : (0) les schémas `catalog`, `collection` et `history`,
@@ -431,6 +437,10 @@ et export partagé est disponible sur cette branche. Contrats et preuves :
 - Compatibilité d’échange complète avec une application externe à démontrer
   au-delà des tests du modèle CSV officiel et du format partagé livré ici.
 - File `catalog-sync`, avec les travaux `sync` et `verify`.
+- Marketplace d'échange (livré) : profil (visibilité `public` ou `private`, privé par défaut, message de contact,
+  avatar), demandes d'ami et amis, offres d'échange sur ses possessions, propositions d'échange
+  (accepter, refuser, annuler) et contact des deux participants une fois la proposition acceptée. Routes : [routes.md](routes.md#amis-et-profils-publics-p2a26e1-59).
+  Pas encore livré : la lecture des classeurs ou de l'inventaire d'un autre compte et la confirmation de l'échange physique.
 
-Les amis, la restauration de l'historique et les notifications push sont hors MVP.
+La restauration de l'historique et les notifications push sont hors MVP.
 Les prix ne servent qu'à l'estimation de la collection : pas de suivi ni d'historique de prix.
