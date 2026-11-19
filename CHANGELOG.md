@@ -12,6 +12,7 @@ pas nécessairement celui du code courant.
 ### Ajouté
 - Profil créé dès la première requête authentifiée d'un compte (P2A26E1-177) : le garde de session appelle `FirstCallProfile`, qui crée le profil (privé, pseudo de la session) puis le mémorise par compte (borné, 10 min, ré-aligné si le pseudo change). Un compte inscrit est trouvé par pseudo sans avoir ouvert Échanges.
 - `GET /collection/valuation` (P2A26E1-49) : estimation de la collection au format attendu par l'application (une ligne par possession avec le prix de sa finition en USD ou `missingReason`, total exact ou `null`). Lit `catalog.card_prices`, écrite par catalog-sync.
+- Marketplace d'échange (P2A26E1-11, 59, 163, 164, 166) : profil du compte et avatar, demandes d'ami et amis, recherche de comptes par pseudo, offres d'échange (`/trade-offers`), propositions d'échange avec contact après acceptation (`/trade-proposals`) ; migrations `20261118111000_add_profiles`, `20261118120000_trade_offers` et `20261118130000_marketplace_social`. Aucun stock n'est modifié. Détail dans [routes.md](routes.md).
 - Copie du modèle `CardPrice` de catalog-sync dans `prisma/schema.prisma` (aucune migration côté Core).
 
 ## [0.1.0] - 2026-11-12

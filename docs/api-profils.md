@@ -42,5 +42,5 @@ le schéma existant `collection`.
 
 Pour vérifier le contrat HTTP sur une base de test migrée, définir
 `TEST_DATABASE_URL` et exécuter `npm run test:e2e -- --runInBand profiles-db.e2e-spec`.
-La consultation détaillée d'autrui et les règles d'amitié sont suivies dans
-P2A26E1-62.
+La lecture du profil d'un autre compte (`GET /profiles/:profileId`), la recherche par pseudo
+et les amis sont décrites dans [routes.md](../routes.md#amis-et-profils-publics-p2a26e1-59).
