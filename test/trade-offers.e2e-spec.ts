@@ -306,6 +306,44 @@ describe('Trade offers over HTTP (e2e, mocked Prisma)', () => {
       .expect(404);
   });
 
+  it('GET :id also answers a withdrawn offer to a participant of a proposal, with the same OfferDto keys', async () => {
+    prisma.tradeOffer.findFirst.mockResolvedValueOnce(
+      record({ status: 'withdrawn' }),
+    );
+
+    const response = await request(app.getHttpServer())
+      .get(`/trade-offers/${OFFER}`)
+      .set(asA)
+      .expect(200);
+
+    expect(response.body).toMatchObject({ id: OFFER, status: 'withdrawn' });
+    expect(Object.keys(response.body).sort()).toEqual(OFFER_KEYS);
+    expect(prisma.tradeOffer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: [
+            { id: OFFER },
+            {
+              OR: [
+                {
+                  proposals: {
+                    some: {
+                      OR: [
+                        { requesterId: MOCK_USER_A_ID },
+                        { ownerId: MOCK_USER_A_ID },
+                      ],
+                    },
+                  },
+                },
+                expect.anything(),
+              ],
+            },
+          ],
+        },
+      }),
+    );
+  });
+
   it('PATCH changes the quantity; a stale revision answers 409 REVISION_CONFLICT', async () => {
     prisma.tradeOffer.findFirst.mockResolvedValue(record());
     prisma.tradeOffer.update.mockResolvedValue(
