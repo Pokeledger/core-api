@@ -51,9 +51,8 @@ export class FirstCallProfile {
       await this.directory.ensure(session);
     } catch (error) {
       this.logger.warn(
-        `Profile of account ${session.userId} not created: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        `Profile of account ${session.userId} not created`,
+        error instanceof Error ? error.stack : String(error),
       );
       return;
     }

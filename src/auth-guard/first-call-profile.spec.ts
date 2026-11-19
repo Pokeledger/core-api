@@ -126,6 +126,10 @@ describe('FirstCallProfile', () => {
     await firstCall.ensureOnce(session());
 
     expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(session().userId),
+      expect.stringContaining('db down'),
+    );
     expect(ensure).toHaveBeenCalledTimes(2);
   });
 });

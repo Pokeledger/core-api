@@ -11,6 +11,7 @@ import { ApiExceptionFilter } from '../src/common/http-exception.filter';
 import { GoalsModule } from '../src/goals/goals.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ProfilesModule } from '../src/profiles/profiles.module';
+import { ProfileDirectory } from '../src/social/profile-directory.service';
 
 const describeDb = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 const searcher = {
@@ -24,19 +25,26 @@ const newcomer = {
   role: 'user',
 };
 const racer = { userId: randomUUID(), username: 'Racer_177', role: 'user' };
+const quiet = {
+  userId: randomUUID(),
+  username: 'Quiet_177',
+  role: 'user',
+};
 const sessions = new Map<string, typeof searcher>([
   [hashToken('first-call-searcher-token'), searcher],
   [hashToken('first-call-newcomer-token'), newcomer],
   [hashToken('first-call-racer-token'), racer],
+  [hashToken('first-call-quiet-token'), quiet],
 ]);
 const auth = (name: string) => `Bearer first-call-${name}-token`;
-const ids = [searcher.userId, newcomer.userId, racer.userId];
+const ids = [searcher.userId, newcomer.userId, racer.userId, quiet.userId];
 
 describeDb(
   'Profile created at the first authenticated call (PostgreSQL)',
   () => {
     let app: INestApplication<App>;
     let prisma: PrismaService;
+    let directory: ProfileDirectory;
     const originalDatabaseUrl = process.env.DATABASE_URL;
 
     beforeAll(async () => {
@@ -53,6 +61,7 @@ describeDb(
         })
         .compile();
       prisma = module.get(PrismaService);
+      directory = module.get(ProfileDirectory);
       await removeTestProfiles();
       app = module.createNestApplication();
       app.useGlobalFilters(new ApiExceptionFilter());
@@ -157,6 +166,23 @@ describeDb(
       expect(await prisma.profile.count({ where: { id: racer.userId } })).toBe(
         1,
       );
+    });
+
+    it('does not ask the database again on the next calls of a known account', async () => {
+      const ensure = jest.spyOn(directory, 'ensure');
+      const call = () =>
+        request(app.getHttpServer())
+          .get('/goals')
+          .set('Authorization', auth('quiet'))
+          .expect(200);
+
+      await call();
+      await call();
+      await call();
+
+      // `quiet` n'est pas encore connu de ce processus : une seule creation, puis rien.
+      expect(ensure).toHaveBeenCalledTimes(1);
+      ensure.mockRestore();
     });
   },
 );
