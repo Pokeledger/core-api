@@ -197,8 +197,8 @@ existante.
 | `PUT /binders/:binderId/items/:itemId` | Change la position (`position`) | Session |
 | `DELETE /binders/:binderId/items/:itemId` | Retire le lien, sans toucher à la quantité | Session |
 | `POST /trade-offers` | Déclare une offre d'échange sur une de ses possessions (`itemId`, `quantity` ≤ stock) ; une offre active par possession | Session |
-| `GET /trade-offers` | Liste paginée de ses offres actives (les offres des autres comptes : ticket 164) | Session |
-| `GET /trade-offers/:id` | Détail d'une de ses offres actives | Session |
+| `GET /trade-offers` | Offres actives visibles du compte (siennes, profils publics, amis), filtres `cardId`, `setId`, `name`, `rarity`, `finish`, `nationalPokedexNumber`, `ownerId`, `matchesMyWishlist`, paginées | Session |
+| `GET /trade-offers/:id` | Détail d'une offre active visible du compte (sinon `404`) | Session |
 | `PATCH /trade-offers/:id` | Change la quantité (`quantity`, `expectedRevision`) | Session |
 | `DELETE /trade-offers/:id?expectedRevision=` | Retire l'offre ; le stock n'est jamais modifié | Session |
 | `GET /collection/valuation` | Estimation de la collection : une ligne par possession avec le prix de sa finition (USD, TCGplayer) ou `missingReason`, et le total exact ; détail dans [routes.md](routes.md#estimation-de-la-collection) | Session |

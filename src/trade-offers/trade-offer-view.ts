@@ -1,13 +1,15 @@
 import { toCardView, type CardRow, type CardView } from '../cards/card-view';
 import type { FinishName } from '../collection/finish';
+import type { AuthenticatedSession } from '../auth-guard';
+import {
+  toPublicProfile,
+  type PublicProfileRow,
+  type PublicProfileView,
+} from '../social/public-profile';
 
 // Forme d'une offre dans les reponses (`OfferDto` du frontend). L'offre est « expurgee » :
 // la carte et la finition offertes, jamais la possession, le stock total, la couverture ni
 // la photo du proprietaire.
-//
-// ECART CONNU : `owner` ne porte que l'identifiant. Le profil public (pseudo, nom affiche,
-// avatar, visibilite) n'existe pas encore dans Core (ticket P2A26E1-11) et le pseudo vit dans
-// Auth, que Core ne lit pas : aucune de ces donnees n'est inventee.
 
 export type OfferStatusName = 'active' | 'withdrawn' | 'unavailable';
 
@@ -16,6 +18,8 @@ export interface OfferRecord {
   quantity: number;
   revision: number;
   status: 'active' | 'withdrawn';
+  // Nul pour une ancienne offre creee avant les profils.
+  owner: PublicProfileRow | null;
   item: {
     userId: string;
     finish: FinishName;
@@ -26,7 +30,7 @@ export interface OfferRecord {
 
 export interface OfferView {
   id: string;
-  owner: { id: string };
+  owner: PublicProfileView;
   offeredCard: { card: CardView; finish: FinishName };
   quantity: number;
   status: OfferStatusName;
@@ -41,10 +45,29 @@ export function statusOf(offer: OfferRecord): OfferStatusName {
   return offer.item.quantity < offer.quantity ? 'unavailable' : 'active';
 }
 
-export function toOfferView(offer: OfferRecord): OfferView {
+// Une ancienne offre n'a pas de profil proprietaire : seul son proprietaire la voit, et son
+// profil minimal vient de la session (pseudo Auth, visibilite par defaut `private`, sans avatar).
+export function ownerOf(
+  offer: OfferRecord,
+  session: AuthenticatedSession,
+): PublicProfileView {
+  if (offer.owner) return toPublicProfile(offer.owner);
+  return {
+    id: session.userId,
+    username: session.username,
+    visibility: 'private',
+    displayName: session.username,
+    avatarUrl: null,
+  };
+}
+
+export function toOfferView(
+  offer: OfferRecord,
+  session: AuthenticatedSession,
+): OfferView {
   return {
     id: offer.id,
-    owner: { id: offer.item.userId },
+    owner: ownerOf(offer, session),
     offeredCard: {
       card: toCardView(offer.item.card),
       finish: offer.item.finish,

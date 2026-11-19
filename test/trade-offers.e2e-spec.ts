@@ -20,7 +20,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 const asA = { Authorization: `Bearer ${MOCK_TOKEN_USER_A}` };
 const OFFER = '0f1e2d3c-4b5a-4697-8a9b-0c1d2e3f4a5b';
 
-// Forme lue par l'application Android (`OfferDto` du frontend) :
+// Formes lues par l'application Android (`OfferDto` et `PublicProfileDto` du frontend) :
 // id, owner, offeredCard{card, finish}, quantity, status, revision.
 const OFFER_KEYS = [
   'id',
@@ -30,6 +30,21 @@ const OFFER_KEYS = [
   'revision',
   'status',
 ];
+
+const PROFILE_KEYS = [
+  'avatarUrl',
+  'displayName',
+  'id',
+  'username',
+  'visibility',
+];
+const OWNER_ROW = {
+  id: MOCK_USER_A_ID,
+  username: 'ash',
+  displayName: 'Ash K.',
+  visibility: 'public',
+  avatarId: null,
+};
 
 const card = {
   id: 'swsh3-136',
@@ -59,6 +74,7 @@ const record = (overrides: Record<string, unknown> = {}) => ({
   quantity: 2,
   revision: 1,
   status: 'active',
+  owner: OWNER_ROW,
   item: { userId: MOCK_USER_A_ID, finish: 'holo', quantity: 5, card },
   ...overrides,
 });
@@ -74,6 +90,9 @@ describe('Trade offers over HTTP (e2e, mocked Prisma)', () => {
       create: jest.fn(),
       update: jest.fn(),
     },
+    profile: { createMany: jest.fn(), updateMany: jest.fn() },
+    friendship: { findMany: jest.fn() },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
 
@@ -104,9 +123,15 @@ describe('Trade offers over HTTP (e2e, mocked Prisma)', () => {
       prisma.tradeOffer.count,
       prisma.tradeOffer.create,
       prisma.tradeOffer.update,
+      prisma.profile.createMany,
+      prisma.profile.updateMany,
+      prisma.friendship.findMany,
+      prisma.$queryRaw,
       prisma.$transaction,
     ])
       fn.mockReset();
+    prisma.friendship.findMany.mockResolvedValue([]);
+    prisma.$queryRaw.mockResolvedValue([]);
     prisma.tradeOffer.findMany.mockResolvedValue([record()]);
     prisma.tradeOffer.count.mockResolvedValue(1);
     prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) =>
@@ -152,9 +177,20 @@ describe('Trade offers over HTTP (e2e, mocked Prisma)', () => {
       quantity: 2,
       status: 'active',
       revision: 1,
-      owner: { id: MOCK_USER_A_ID },
+      owner: { id: MOCK_USER_A_ID, username: 'ash', displayName: 'Ash K.' },
       offeredCard: { finish: 'holo', card: { id: 'swsh3-136' } },
     });
+    expect(Object.keys(response.body.owner).sort()).toEqual(PROFILE_KEYS);
+    expect(Object.keys(response.body.offeredCard).sort()).toEqual([
+      'card',
+      'finish',
+    ]);
+    expect(prisma.profile.createMany).toHaveBeenCalledTimes(1);
+    expect(prisma.tradeOffer.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { itemId: 7, ownerId: MOCK_USER_A_ID, quantity: 2 },
+      }),
+    );
   });
 
   it('POST answers 400 VALIDATION_FAILED for a bad body, 404 for a foreign possession, 409 above the stock', async () => {
@@ -186,7 +222,7 @@ describe('Trade offers over HTTP (e2e, mocked Prisma)', () => {
     expect(tooMany.body).toMatchObject({ code: 'OFFER_UNAVAILABLE' });
   });
 
-  it('GET lists a page of the own offers', async () => {
+  it('GET lists a page of offers with the exact keys of OfferPageDto, OfferDto and PublicProfileDto', async () => {
     const response = await request(app.getHttpServer())
       .get('/trade-offers?page=1&pageSize=10')
       .set(asA)
@@ -199,18 +235,55 @@ describe('Trade offers over HTTP (e2e, mocked Prisma)', () => {
       'total',
     ]);
     expect(Object.keys(response.body.items[0]).sort()).toEqual(OFFER_KEYS);
+    expect(Object.keys(response.body.items[0].owner).sort()).toEqual(
+      PROFILE_KEYS,
+    );
+    expect(response.body).toMatchObject({ page: 1, pageSize: 10, total: 1 });
   });
 
-  it('GET refuses an unknown parameter and an ownerId that is not the own account', async () => {
+  it('GET reads every filter of the app and applies the visibility of the account', async () => {
+    const friend = '33333333-3333-4333-8333-333333333333';
+    prisma.friendship.findMany.mockResolvedValue([
+      { userLowId: MOCK_USER_A_ID, userHighId: friend },
+    ]);
+
     await request(app.getHttpServer())
-      .get('/trade-offers?color=red')
+      .get(
+        `/trade-offers?page=1&pageSize=20&cardId=swsh3-136&setId=swsh3&name=eev&rarity=Rare&finish=holo&nationalPokedexNumber=133&ownerId=${friend}&matchesMyWishlist=true`,
+      )
+      .set(asA)
+      .expect(200);
+
+    const { where } = prisma.tradeOffer.findMany.mock.calls[0][0] as {
+      where: { AND: Array<Record<string, unknown>> };
+    };
+    expect(where.AND[0]).toEqual({ status: 'active' });
+    expect(where.AND[1]).toEqual({
+      OR: [
+        { item: { userId: MOCK_USER_A_ID } },
+        { owner: { visibility: 'public' } },
+        { ownerId: { in: [friend] } },
+      ],
+    });
+    expect(where.AND).toHaveLength(8);
+  });
+
+  it.each([
+    ['color=red'],
+    ['page=0'],
+    ['pageSize=101'],
+    ['finish=promo'],
+    ['nationalPokedexNumber=0'],
+    ['ownerId=someone-else'],
+    ['matchesMyWishlist=maybe'],
+    ['name='],
+  ])('GET %s answers 400 VALIDATION_FAILED', async (query) => {
+    const response = await request(app.getHttpServer())
+      .get(`/trade-offers?${query}`)
       .set(asA)
       .expect(400);
-    const other = await request(app.getHttpServer())
-      .get('/trade-offers?ownerId=someone-else')
-      .set(asA)
-      .expect(400);
-    expect(other.body).toMatchObject({ code: 'VALIDATION_FAILED' });
+
+    expect(response.body).toMatchObject({ code: 'VALIDATION_FAILED' });
   });
 
   it('GET :id answers one offer, 404 OFFER_NOT_FOUND for a malformed or unknown id', async () => {

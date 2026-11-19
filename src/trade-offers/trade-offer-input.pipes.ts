@@ -4,8 +4,15 @@ import {
   validationFailed,
   type FieldError,
 } from '../common/api-errors';
-import { readPagination } from '../cards/card-criteria';
-import { integerOf, rejectUnknownQuery, textOf } from '../common/query-params';
+import { MAX_NAME_LENGTH, readPagination } from '../cards/card-criteria';
+import {
+  badRequest,
+  integerOf,
+  oneOf,
+  rejectUnknownQuery,
+  textOf,
+} from '../common/query-params';
+import { FINISHES, type FinishName } from '../collection/finish';
 import { offerNotFound } from './trade-offer-errors';
 
 // Lecture des routes `trade-offers` (docs/api/trades-contract.md du frontend). Un champ de
@@ -21,9 +28,19 @@ export interface ChangeOfferInput {
   expectedRevision: number;
 }
 
+// Filtres de `GET /trade-offers`, tous facultatifs et combines par ET (`OfferQuery` du
+// frontend). `matchesMyWishlist=false` n'est pas un filtre.
 export interface OffersQuery {
   page: number;
   pageSize: number;
+  cardId?: string;
+  setId?: string;
+  name?: string;
+  rarity?: string;
+  finish?: FinishName;
+  nationalPokedexNumber?: number;
+  ownerId?: string;
+  matchesMyWishlist?: boolean;
 }
 
 type Body = Record<string, unknown>;
@@ -140,21 +157,61 @@ export class WithdrawQueryPipe implements PipeTransform<
   }
 }
 
-// `GET /trade-offers` : page et taille de page. `ownerId` n'est accepte que s'il designe le
-// compte lui-meme ; les offres des autres comptes (marketplace, filtres, visibilite) sont le
-// ticket P2A26E1-164.
+// `GET /trade-offers` : page, taille de page et filtres. Une valeur de filtre invalide est un
+// 400 (jamais ignoree) ; un identifiant de proprietaire qui n'est pas un UUID aussi, car aucun
+// compte ne peut le porter.
 @Injectable()
 export class OffersQueryPipe implements PipeTransform<
   Record<string, unknown>,
-  OffersQuery & { ownerId?: string }
+  OffersQuery
 > {
-  transform(query: Record<string, unknown>) {
-    rejectUnknownQuery(query, ['page', 'pageSize', 'ownerId']);
+  transform(query: Record<string, unknown>): OffersQuery {
+    rejectUnknownQuery(query, [
+      'page',
+      'pageSize',
+      'cardId',
+      'setId',
+      'name',
+      'rarity',
+      'finish',
+      'nationalPokedexNumber',
+      'ownerId',
+      'matchesMyWishlist',
+    ]);
+    const has = (name: string) => query[name] !== undefined;
+    const ownerId = has('ownerId')
+      ? textOf(query.ownerId, 'ownerId', 100).toLowerCase()
+      : undefined;
+    if (ownerId !== undefined && !UUID.test(ownerId)) {
+      throw badRequest('Query parameter ownerId must be a profile identifier');
+    }
     return {
       ...readPagination(query),
-      ...(query.ownerId === undefined
-        ? {}
-        : { ownerId: textOf(query.ownerId, 'ownerId', 100) }),
+      ...(has('cardId') ? { cardId: textOf(query.cardId, 'cardId') } : {}),
+      ...(has('setId') ? { setId: textOf(query.setId, 'setId') } : {}),
+      ...(has('name')
+        ? { name: textOf(query.name, 'name', MAX_NAME_LENGTH) }
+        : {}),
+      ...(has('rarity') ? { rarity: textOf(query.rarity, 'rarity') } : {}),
+      ...(has('finish')
+        ? { finish: oneOf(query.finish, 'finish', FINISHES) }
+        : {}),
+      ...(has('nationalPokedexNumber')
+        ? {
+            nationalPokedexNumber: integerOf(
+              query.nationalPokedexNumber,
+              'nationalPokedexNumber',
+              1,
+              MAX_INT4,
+            ),
+          }
+        : {}),
+      ...(ownerId === undefined ? {} : { ownerId }),
+      ...(has('matchesMyWishlist') &&
+      oneOf(query.matchesMyWishlist, 'matchesMyWishlist', ['true', 'false']) ===
+        'true'
+        ? { matchesMyWishlist: true }
+        : {}),
     };
   }
 }
