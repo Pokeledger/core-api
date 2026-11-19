@@ -93,6 +93,7 @@ describe('Trade offers over HTTP (e2e, mocked Prisma)', () => {
     profile: { createMany: jest.fn(), updateMany: jest.fn() },
     friendship: { findMany: jest.fn() },
     $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
     $transaction: jest.fn(),
   };
 
@@ -127,11 +128,13 @@ describe('Trade offers over HTTP (e2e, mocked Prisma)', () => {
       prisma.profile.updateMany,
       prisma.friendship.findMany,
       prisma.$queryRaw,
+      prisma.$executeRaw,
       prisma.$transaction,
     ])
       fn.mockReset();
     prisma.friendship.findMany.mockResolvedValue([]);
     prisma.$queryRaw.mockResolvedValue([]);
+    prisma.$executeRaw.mockResolvedValue(0);
     prisma.tradeOffer.findMany.mockResolvedValue([record()]);
     prisma.tradeOffer.count.mockResolvedValue(1);
     prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) =>
