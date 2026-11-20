@@ -39,7 +39,7 @@ describe('toCardView', () => {
       setId: 'swsh3',
       setName: 'Darkness Ablaze',
       number: '136',
-      printedTotal: 189,
+      printedTotal: null,
       rarity: 'Rare',
       supertype: 'Pokémon',
       types: ['Colorless'],
@@ -64,6 +64,13 @@ describe('toCardView', () => {
     ]) {
       expect(view).not.toHaveProperty(column);
     }
+  });
+
+  it('does not expose the supplier general total as printedTotal', () => {
+    expect(toCardView(row({ set: { name: 'Darkness Ablaze', total: 189 } } as Partial<CardRow>))).toMatchObject({
+      setName: 'Darkness Ablaze',
+      printedTotal: null,
+    });
   });
 
   it('marks a personal card: no set, owned by an account', () => {

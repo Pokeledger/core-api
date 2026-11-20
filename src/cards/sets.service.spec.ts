@@ -27,14 +27,16 @@ describe('SetsService', () => {
         {
           id: 'a',
           name: 'Alpha',
-          printedTotal: 10,
+          printedTotal: null,
+          total: 10,
           releaseDate: '2023-03-31',
           supported: true,
         },
         {
           id: 'b',
           name: 'Beta',
-          printedTotal: 10,
+          printedTotal: null,
+          total: 10,
           releaseDate: null,
           supported: true,
         },

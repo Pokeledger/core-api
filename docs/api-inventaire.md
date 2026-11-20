@@ -65,7 +65,7 @@ Forme lue par l'application Android (`PossessionDto`) :
     "setId": "swsh3",
     "setName": "Darkness Ablaze",
     "number": "136",
-    "printedTotal": 189,
+    "printedTotal": null,
     "rarity": "Rare",
     "supertype": "Pokémon",
     "types": ["Colorless"],
@@ -95,7 +95,7 @@ couverture, photo) et dans `possession` du détail de classeur v2.
   interprètent ce même identifiant comme un entier dans le chemin.
 - `duplicates = max(quantity − 1, 0)`, par carte **et** finition (RM-INV-07).
 - La carte porte les noms d'Android : `number` (colonne `collection_number`), `nationalPokedexNumbers`
-  (colonne `pokedex_numbers`), `setName` et `printedTotal` (table `catalog.sets`, `name` et `total`),
+  (colonne `pokedex_numbers`), `setName` (table `catalog.sets`, `name`). `printedTotal` est `null` tant qu’une source fiable du total hors secrètes n’est pas disponible : `catalog.sets.total` est le total général fournisseur et peut inclure les secrètes.
   `isLocal` (`ownerId` non nul : carte personnelle, sans extension). Les colonnes que l'application ne
   lit pas (`providerId`, `ownerId`, `imageLarge`, `isSecret`, `status`…) ne sont pas envoyées.
 - `availableFinishes` : les finitions dont le fournisseur n'a pas dit `false`. Quand il ne dit rien
