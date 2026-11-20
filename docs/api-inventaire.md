@@ -347,9 +347,10 @@ est `custom`. Les autres valeurs sont `number`, `lineage`, `name`, `set`,
 `rarity`, `finish` et `pokedex`. Un tri de lecture conserve les positions
 personnelles. La couverture de lignée compte les cartes distinctes avec une
 lignée connue dans le catalogue actif. Elle vaut `null` pour les autres tris.
-La personnalisation de couleur relève du contrat N1. Ce format retourne
-actuellement `color: null` et `cover: false` ; `photoUrl` est celui de la possession
-(voir « Une possession »).
+La personnalisation de couleur relève du contrat N1. `possession.cover` est
+la valeur de l'inventaire (P2A26E1-189) : `true` seulement pour la finition
+choisie avec `PUT /collection/items/{itemId}/cover` (voir « Couverture d'une
+possession »), et `photoUrl` est celui de la possession (voir « Une possession »).
 
 La liste envoyée à `PUT /order` contient exactement une fois chaque identifiant
 d'entrée actuel. `[]` est valide pour un classeur vide. Une liste invalide

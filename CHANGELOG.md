@@ -9,6 +9,9 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+### Corrigé
+- Détail v2 des classeurs (P2A26E1-189) : `possession.cover` renvoyait toujours `false`. Il porte maintenant la couverture choisie dans l'inventaire (`PUT /collection/items/{itemId}/cover`), comme les autres lectures de possession.
+
 ## [0.2.0-preview] - 2026-11-19
 
 Préversion de développement, pas la version finale. Limites connues : aucun serveur déployé ni HTTPS ; secrets d'exemple dans la pile ; catalogue partiel (10 extensions refusées par la synchro Cardex) ; non vérifié sur appareil réel ni au-delà de 1 000 cartes.
