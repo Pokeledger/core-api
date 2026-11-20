@@ -326,3 +326,9 @@ doit rendre une migration vide.
 
 Les prix, les amis, la restauration de l'historique et les notifications push
 sont hors MVP.
+
+### Portail admin — P2A26E1-206
+
+Le dépôt séparé `pokeledger-admin` vérifie chaque accès protégé via
+`GET /admin/session` (session valide, rôle admin, lecture seule de `auth.sessions`).
+Contrat détaillé dans `routes.md`. Aucun accès SQL n’est accordé au portail.
