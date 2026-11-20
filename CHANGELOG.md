@@ -9,6 +9,9 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+### Corrigé
+- Tri `lineage` des classeurs (P2A26E1-190) : une arête entre deux formes de la même espèce (`Eevee V` → `Eevee VMAX`, toutes deux normalisées en `eevee`) était prise pour un cycle, et toute la famille Eevee passait parmi les cartes de lignée inconnue. Ces arêtes sont maintenant ignorées ; l'espèce reste connue et `coverage` la compte.
+
 ## [0.2.0-preview] - 2026-11-19
 
 Préversion de développement, pas la version finale. Limites connues : aucun serveur déployé ni HTTPS ; secrets d'exemple dans la pile ; catalogue partiel (10 extensions refusées par la synchro Cardex) ; non vérifié sur appareil réel ni au-delà de 1 000 cartes.
