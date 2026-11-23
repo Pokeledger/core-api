@@ -373,9 +373,10 @@ résultat est vide. Un paramètre inconnu ou invalide donne `400`. Pagination : 
 La recherche lit uniquement le catalogue local et ne crée aucune possession.
 Elle propose les cartes actives officielles et locales du compte : les cartes
 dont le numéro de collection, le numéro Pokédex ou le nom correspond. Les
-correspondances du numérateur de `collectorNumber` sont prioritaires, même si
-leur nom diffère ; parmi elles, le nom exact puis la similarité du nom
-(paires de caractères, sans casse) déterminent l'ordre. Les zéros initiaux du
+correspondances combinant le nom et le numérateur de `collectorNumber`
+passent en premier, suivies des correspondances du numérateur seul.
+Le nom exact puis la similarité du nom (paires de caractères, sans casse)
+déterminent ensuite l'ordre. Les zéros initiaux du
 numéro sont ignorés. À similarité égale, une fraction complète correspondante,
 puis le total de l'extension et le numéro Pokédex départagent les cartes. Le
 total de l'extension est une approximation : il ne garantit pas le nombre
