@@ -57,8 +57,7 @@ export function toCardView(card: CardRow): CardView {
     setId: card.setId,
     setName: card.set?.name ?? null,
     number: card.collectionNumber,
-    // RM-CAT-??: `CatalogSet.total` is the supplier's general total and may include secrets.
-    // Core has no verified base-only source yet, so do not expose it as printedTotal.
+    // The supplier's general total can include secret cards.
     printedTotal: null,
     rarity: card.rarity,
     supertype: card.supertype,
