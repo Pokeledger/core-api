@@ -9,6 +9,12 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+## [0.2.0-preview] - 2026-11-19
+
+Préversion de développement, pas la version finale. Limites connues : aucun serveur déployé ni HTTPS ; secrets d'exemple dans la pile ; catalogue partiel (10 extensions refusées par la synchro Cardex) ; non vérifié sur appareil réel ni au-delà de 1 000 cartes.
+
+Core passe de l'inventaire à une collection complète : inventaire par extension, statistiques (P2A26E1-47), historique (P2A26E1-43), valeur (P2A26E1-50), import CSV avec aperçu (P2A26E1-56), export CSV, photos et scan, extensions, objectifs, classeurs (réordonnancement atomique), profils, amis et échanges. 904 tests unitaires passent.
+
 ### Ajouté
 - Profil créé dès la première requête authentifiée d'un compte (P2A26E1-177) : le garde de session appelle `FirstCallProfile`, qui crée le profil (privé, pseudo de la session) puis le mémorise par compte (borné, 10 min, ré-aligné si le pseudo change). Un compte inscrit est trouvé par pseudo sans avoir ouvert Échanges.
 - `GET /collection/valuation` (P2A26E1-49) : estimation de la collection au format attendu par l'application (une ligne par possession avec le prix de sa finition en USD ou `missingReason`, total exact ou `null`). Lit `catalog.card_prices`, écrite par catalog-sync.

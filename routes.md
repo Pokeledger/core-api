@@ -44,6 +44,7 @@ Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
 | `GET /catalogue/cards` | Alias de la liste de cartes |
 | `GET /catalogue/cards/match` | Alias de la correspondance du scan |
 | `GET /catalogue/cards/:id` | Alias du détail d'une carte |
+| `GET /catalog/rarities` | `200` avec `{ items: [{ name, rank }] }`, sans pagination |
 | `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, releaseDate, supported }] }`, sans pagination |
 | `GET /pokemon` | `200` : `{ items: [{ nationalPokedexNumber, name }] }`, trié par numéro, sans pagination |
 
@@ -57,6 +58,14 @@ en égalité sans casse. `sort` vaut `relevance` (défaut) ou `name_asc` (nom sa
 identifiant) ; sans `sort`, l'ordre est naturel : extension, puis numéro de collection
 numérique (2 avant 10), puis identifiant. Une valeur invalide donne `400`. Chaque carte du
 catalogue porte `isSecret` (`true`, `false` ou `null` si le fournisseur ne le dit pas).
+
+`GET /catalog/rarities` liste les raretés filtrables des cartes officielles
+actives. Les variantes de casse sont regroupées. Les valeurs absentes,
+vides ou entourées d’espaces sont omises. Le rang croissant place les
+raretés les plus rares d’abord, puis les raretés non classées par nom.
+Chaque `name` est utilisable dans le filtre `rarity`, qui compare les noms
+par égalité sans distinction de casse, comme le catalogue Android simulé.
+`Rare`, `Rare Holo` et `Rare Holo VMAX` sont donc trois choix distincts.
 
 `GET /catalog/cards/match` accepte uniquement `name`, `collectorNumber`
 (`numéro/total`), `pokedexNumber` (entier de 1 à 1500), `page` et `pageSize`.
@@ -157,14 +166,22 @@ L'inventaire est le classeur virtuel par défaut et n'a pas de `binderId`.
 | Méthode et route | Corps ou paramètres | Réponse |
 | --- | --- | --- |
 | `GET /binders` | `name` facultatif | `200` : classeurs du compte |
-| `POST /binders` | `name`, `complete` | `201` : classeur créé |
+| `POST /binders` | `name` requis, `complete` et `color` facultatifs | `201` : classeur créé |
 | `GET /binders/:binderId` | — | `200` : classeur |
-| `PUT /binders/:binderId` | Au moins un de `name`, `complete` | `200` : classeur modifié |
+| `PUT /binders/:binderId` | Au moins un de `name`, `complete`, `color` | `200` : classeur modifié |
 | `DELETE /binders/:binderId` | — | `200` : `{ "deleted": true }` ; les possessions restent |
 | `GET /binders/:binderId/items` | — | `200` : liens et possessions dans l'ordre manuel |
 | `POST /binders/:binderId/items` | `{ "itemId": 12 }` | `201` : lien, ajouté à la fin sans doublon |
 | `PUT /binders/:binderId/items/:itemId` | `{ "position": 0 }` | `200` : lien déplacé |
 | `DELETE /binders/:binderId/items/:itemId` | — | `200` : `{ "deleted": true }` |
+
+Le nom accepte de 1 à 100 caractères après retrait des espaces aux extrémités,
+avec le même calcul de longueur qu’Android. La création exige un nom et la
+modification peut l’omettre. Les valeurs manquantes ou vides pour un nom requis
+renvoient `400 VALIDATION_FAILED` avec `errors: [{ field: "name", code: "REQUIRED" }]`.
+Un nom de plus de 100 caractères renvoie `TOO_LONG` pour le champ `name`.
+Un changement de nom, de statut `complete` ou de couleur augmente la révision de
+1 par mise à jour. Réappliquer les mêmes valeurs conserve la révision.
 
 ## Objectifs et wishlist
 
@@ -246,8 +263,9 @@ attente dans un sens ou l'autre). `GET /friend-requests` sans `direction` valide
 FRIEND_REQUEST_NOT_FOUND` (inconnue ou le compte n'est pas le destinataire), `409 INVALID_TRANSITION`
 (déjà traitée) ; accepter crée l'amitié dans la même transaction. `DELETE /friends/:profileId` : `404
 FRIEND_NOT_FOUND`. Un identifiant qui n'est pas un UUID répond comme un inconnu (`404`). Retirer un ami
-fait disparaître aussitôt ses offres privées pour le compte (la visibilité suit l'amitié). Hors de ce
-ticket : `GET /profiles/:id/binders` et `/binders/:binderId` (classeurs d'autrui).
+fait disparaître aussitôt ses offres privées pour le compte (la visibilité suit l'amitié).
+Les [classeurs et photos consultables](docs/api-profils.md#consultation-visiteur-p2a26e1-62)
+suivent la même règle d'accès, vérifiée à chaque requête.
 
 ## Vérification et synchronisation du catalogue
 

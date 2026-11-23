@@ -25,6 +25,7 @@ export interface BinderFilters {
 }
 
 const bad = (message: string) => new BadRequestException(message);
+const MAX_BINDER_NAME_LENGTH = 100;
 
 function asObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -46,10 +47,22 @@ function rejectUnknown(
 }
 
 function nameOf(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) {
+  if (value !== null && value !== undefined && typeof value !== 'string') {
     throw bad('name must be a non-empty string');
   }
-  return value.trim();
+  const name = value?.trim();
+  if (!name) {
+    throw validationFailed('name must be a non-empty string', [
+      { field: 'name', code: 'REQUIRED' },
+    ]);
+  }
+  if (name.length > MAX_BINDER_NAME_LENGTH) {
+    throw validationFailed(
+      `name must be at most ${MAX_BINDER_NAME_LENGTH} characters`,
+      [{ field: 'name', code: 'TOO_LONG' }],
+    );
+  }
+  return name;
 }
 
 function completeOf(value: unknown): boolean {

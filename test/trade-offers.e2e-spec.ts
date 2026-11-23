@@ -188,7 +188,19 @@ describe('Trade offers over HTTP (e2e, mocked Prisma)', () => {
       'card',
       'finish',
     ]);
-    expect(prisma.profile.createMany).toHaveBeenCalledTimes(1);
+    // Le profil du propriétaire est assuré. Le nombre d'appels n'est pas fixé : le garde de session
+    // (premier appel d'un compte, mémorisé 10 minutes) et le service peuvent chacun en faire un.
+    expect(prisma.profile.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        // Le pseudo vient de la session (jeton simulé du compte A) : id, pseudo et nom affiché.
+        data: {
+          id: MOCK_USER_A_ID,
+          username: 'TrainerA',
+          displayName: 'TrainerA',
+        },
+        skipDuplicates: true,
+      }),
+    );
     expect(prisma.tradeOffer.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { itemId: 7, ownerId: MOCK_USER_A_ID, quantity: 2 },
