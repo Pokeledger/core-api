@@ -134,7 +134,8 @@ export class CardsService {
       SELECT (SELECT count(*) FROM matching) AS total,
         ARRAY(
           SELECT id FROM ranked
-          ORDER BY number_match DESC, exact_name DESC, name_similarity DESC,
+          ORDER BY (name_match AND number_match) DESC,
+            number_match DESC, exact_name DESC, name_similarity DESC NULLS LAST,
             fraction_match DESC, set_match DESC, dex_match DESC, id COLLATE "C"
           LIMIT ${pageSize} OFFSET ${offset}
         ) AS ids

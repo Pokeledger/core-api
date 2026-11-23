@@ -84,6 +84,23 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
     ]);
   });
 
+  it('ranks a partial name plus printed number above a closer fuzzy match', async () => {
+    await insert('cdb-scan-number', null, '025/165', 'AbcScam', [
+      true, false, false,
+    ]);
+    await insert('cdb-scan-both', null, '25/165', 'Rare AbcScan Collector Edition', [
+      true, false, false,
+    ]);
+    const result = await cards.match(
+      USER,
+      { name: 'AbcScan', collectorNumber: '025/165' },
+      { page: 1, pageSize: 100 },
+    );
+    expect(
+      result.items.map(({ id }) => id).filter((id) => id.startsWith('cdb-scan-')),
+    ).toEqual(['cdb-scan-both', 'cdb-scan-number']);
+  });
+
   it('finds the cards offered in a finish: an unknown availability (null) stays offered', async () => {
     const find = (finish: 'normal' | 'holo' | 'reverse') =>
       idsOf({ setId: 'cdb1', finish, pageSize: 100 });
