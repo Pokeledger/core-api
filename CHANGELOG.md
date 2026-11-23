@@ -9,6 +9,9 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+### Ajouté
+- Préférences d'affichage du compte (P2A26E1-200) : `GET` et `PATCH /profiles/me/preferences` (`theme` parmi les 9 Eeveelutions, `darkMode`, `language`), modification partielle, défauts pour les comptes sans préférence. Table `collection.account_preferences`, migration `20261123100000_account_preferences`.
+
 ## [0.2.0-preview] - 2026-11-19
 
 Préversion de développement, pas la version finale. Limites connues : aucun serveur déployé ni HTTPS ; secrets d'exemple dans la pile ; catalogue partiel (10 extensions refusées par la synchro Cardex) ; non vérifié sur appareil réel ni au-delà de 1 000 cartes.

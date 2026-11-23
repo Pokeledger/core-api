@@ -60,3 +60,26 @@ Chaque appel vérifie l'accès au profil. Un profil inaccessible renvoie `404 PR
 La pagination démarre à 1, avec 20 résultats par défaut et 100 au maximum.
 
 Un compte connecté peut consulter un profil public. Pour un profil privé, l'accès est réservé au propriétaire et à ses amis. La visibilité et l’amitié sont relues à chaque page et pour chaque photo. Les seuls agrégats exposés sont les compteurs des classeurs visitables (`cardCount` et `total`). Le stock, les doubles, la valeur et les statistiques privées restent réservés au propriétaire.
+
+## Préférences d'affichage du compte (P2A26E1-200)
+
+Le thème, le mode sombre et la langue suivent le compte d'un téléphone à l'autre. Le compte vient toujours de la
+session : aucune route ne lit ni ne modifie les préférences d'un autre compte. Proposition publiée dans P2A26E1-200,
+à confirmer par la PO.
+
+| Champ | Valeurs | Défaut |
+| --- | --- | --- |
+| `theme` | `eevee`, `vaporeon`, `jolteon`, `flareon`, `espeon`, `umbreon`, `leafeon`, `glaceon`, `sylveon` | `eevee` (Évoli par défaut, décision client) |
+| `darkMode` | `system`, `light`, `dark` | `system` |
+| `language` | `system`, `fr`, `en` | `system` |
+
+- `GET /profiles/me/preferences` renvoie les trois champs. Un compte qui n'a jamais rien enregistré, ancien ou
+  nouveau, reçoit les défauts, et rien n'est écrit.
+- `PATCH /profiles/me/preferences` modifie seulement les champs envoyés (`{}` ne change rien) et renvoie les trois
+  champs. Un champ inconnu (`UNKNOWN_FIELD`) ou une valeur hors liste (`INVALID_VALUE`) donne
+  `400 VALIDATION_FAILED`, et rien n'est enregistré. Pas de `revision` : le dernier écrit gagne, ce qui convient à
+  un réglage d'affichage (aucune quantité en jeu, RM-ACC-13).
+- Stockage : `collection.account_preferences`, une ligne par compte créée au premier `PATCH`, sans clé étrangère
+  vers `auth.users`. Les routes existantes, dont `GET /profiles/me`, ne changent pas.
+- Priorité proposée côté Android : à la connexion, la valeur du compte remplace la valeur locale ; ensuite, chaque
+  changement local est envoyé par `PATCH` (hors ligne : garder le local et renvoyer au retour du réseau).

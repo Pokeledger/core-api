@@ -38,6 +38,52 @@ model Profile {
   @@schema("collection")
 }
 
+// P2A26E1-200 : préférences d'affichage du compte. Valeurs = celles de l'app Android.
+enum ThemeKey {
+  eevee
+  vaporeon
+  jolteon
+  flareon
+  espeon
+  umbreon
+  leafeon
+  glaceon
+  sylveon
+
+  @@map("theme_key")
+  @@schema("collection")
+}
+
+enum DarkMode {
+  system
+  light
+  dark
+
+  @@map("dark_mode")
+  @@schema("collection")
+}
+
+enum AppLanguage {
+  system
+  fr
+  en
+
+  @@map("app_language")
+  @@schema("collection")
+}
+
+// Une ligne par compte (id = user_id de la session, sans clé étrangère vers auth.users).
+model AccountPreference {
+  userId    String      @id @map("user_id") @db.Uuid
+  theme     ThemeKey    @default(eevee)
+  darkMode  DarkMode    @default(system) @map("dark_mode")
+  language  AppLanguage @default(system)
+  updatedAt DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("account_preferences")
+  @@schema("collection")
+}
+
 // RM-INV-03 : trois finitions seulement (decision client, pas de promo).
 enum Finish {
   normal
