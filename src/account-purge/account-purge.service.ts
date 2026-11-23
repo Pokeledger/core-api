@@ -46,9 +46,14 @@ export class AccountPurgeService {
       } catch (error) {
         report.failed++;
         // Jamais l'id dans le journal : il désigne une personne. Le passage suivant réessaie.
+        // Le code et les métadonnées Prisma (contrainte, modèle) ne contiennent pas l'id et suffisent à diagnostiquer.
         this.logger.error(
           'Account purge failed; it will be retried',
-          error instanceof Error ? error.name : undefined,
+          error instanceof Prisma.PrismaClientKnownRequestError
+            ? `${error.code} ${JSON.stringify(error.meta ?? {})}`
+            : error instanceof Error
+              ? error.name
+              : undefined,
         );
       }
     }
