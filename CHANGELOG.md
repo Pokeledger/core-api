@@ -9,6 +9,9 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+### Ajouté
+- Purge des données d'un compte supprimé (P2A26E1-199, RM-ACC-11) : toutes les minutes, Core lit `auth.account_deletions` (écrite par Auth, `SELECT` seulement) et supprime, une transaction par compte, profil, liens sociaux, offres et propositions (y compris acceptées), historique, imports, objectifs, classeurs, possessions et photos, cartes locales. Table `collection.account_purges`, migration `20261123120000_account_purges`. `ACCOUNT_PURGE_ENABLED=false` coupe le job.
+
 ## [0.2.0-preview] - 2026-11-19
 
 Préversion de développement, pas la version finale. Limites connues : aucun serveur déployé ni HTTPS ; secrets d'exemple dans la pile ; catalogue partiel (10 extensions refusées par la synchro Cardex) ; non vérifié sur appareil réel ni au-delà de 1 000 cartes.
