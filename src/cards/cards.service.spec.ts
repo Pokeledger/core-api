@@ -314,7 +314,7 @@ describe('CardsService', () => {
         AND: [
           { OR: visibility },
           {
-            collectionNumber: { equals: '136', mode: 'insensitive' },
+            collectionNumber: { endsWith: '136' },
             pokedexNumbers: { has: 133 },
             isSecret: true,
           },
@@ -383,7 +383,7 @@ describe('CardsService', () => {
           AND: [
             { OR: visibility },
             {
-              collectionNumber: { equals: '4', mode: 'insensitive' },
+              collectionNumber: { endsWith: '4' },
               OR: [{ isSecret: false }, { isSecret: null }],
             },
             { OR: [{ hasHolo: true }, { hasHolo: null }] },

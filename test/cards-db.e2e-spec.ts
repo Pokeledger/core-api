@@ -153,6 +153,15 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
     ]);
   });
 
+  it('matches padded and unpadded printed numbers before pagination', async () => {
+    await insert('cdb-padded-1', null, '001', 'Padded', [true, false, false]);
+    const regular = await idsOf({ number: '1', pageSize: 100 });
+    expect(regular).toContain('cdb-padded-1');
+    expect(regular).toContain('cdb1-1');
+    expect(await idsOf({ number: '001', pageSize: 100 })).toEqual(regular);
+    await prisma.card.delete({ where: { id: 'cdb-padded-1' } });
+  });
+
   it('sorts by name without case, then by ID, with sort=name_asc', async () => {
     expect(
       await idsOf({ setId: 'cdb1', sort: 'name_asc', pageSize: 100 }),
