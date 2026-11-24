@@ -80,7 +80,9 @@ Do not treat planned features as already implemented.
   (RM-INV-01, RM-BND-10); `binder_cards` is only a link plus a `position`. The inventory is the
   virtual default binder (RM-BND-09): it has no row in `Binder`. `history.movement_events` holds one
   event per validated acquisition, removal or correction, written in the same transaction as the
-  mutation (RM-HIS-03), and `history.import_events` one per confirmed import (RM-HIS-02). Both take
+  mutation (RM-HIS-03); an acquisition carries `scanned`, the add mode declared by the client
+  (P2A26E1-201; `collection.items.scanned` stays the sticky "at least one scanned acquisition"),
+  and `history.import_events` one per confirmed import (RM-HIS-02). Both take
   their `id` from the same sequence `history.event_id_seq`, so an id is never shared and the order
   (date, then id) stays total. `GET /history/events` (one controller, `src/history/`) reads both as one
   flow; the contract is the frontend's `docs/api/history.md`.

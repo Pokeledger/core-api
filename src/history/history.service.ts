@@ -29,7 +29,8 @@ type Row =
   { kind: 'movement'; row: MovementRow } | { kind: 'import'; row: ImportRow };
 
 // Forme du contrat (docs/api/history.md, `HistoryEventDto` du frontend) : un champ sans
-// valeur est absent, jamais null. `import` n'a ni carte, ni finition, ni variation.
+// valeur est absent, jamais null. `import` n'a ni carte, ni finition, ni variation ; `scanned`
+// n'apparait que sur une acquisition.
 function toEvent(entry: Row) {
   const base = {
     id: entry.row.id,
@@ -55,6 +56,8 @@ function toEvent(entry: Row) {
     ...(row.finish ? { finish: row.finish } : {}),
     ...(row.previousFinish ? { previousFinish: row.previousFinish } : {}),
     ...(row.quantityDelta === null ? {} : { quantityDelta: row.quantityDelta }),
+    // P2A26E1-201 : le mode d'ajout n'a de sens que pour une acquisition.
+    ...(row.type === 'acquisition' ? { scanned: row.scanned } : {}),
   };
 }
 

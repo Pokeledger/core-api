@@ -85,6 +85,37 @@ describeDb('History against a real PostgreSQL', () => {
     }
   });
 
+  // P2A26E1-201 : chaque acquisition garde son mode d'ajout ; la possession cumulee reste scannee.
+  it('keeps the scan marker of each acquisition of a cumulated possession', async () => {
+    const user = randomUUID();
+    try {
+      await items.add(user, {
+        cardId: 'swsh3-136',
+        finish: 'holo',
+        quantity: 1,
+        scanned: true,
+      });
+      const cumulated = await add(user, 'swsh3-136', 'holo', 2);
+      await items.update(user, Number(cumulated.id), { quantity: 4 });
+
+      const page = await history.list(user, { ...everything, order: 'asc' });
+
+      expect(cumulated).toMatchObject({ quantity: 3, scanned: true });
+      expect(
+        page.items.map((event) => [
+          event.type,
+          'scanned' in event ? event.scanned : '(absent)',
+        ]),
+      ).toEqual([
+        ['acquisition', true],
+        ['acquisition', false],
+        ['correction', '(absent)'],
+      ]);
+    } finally {
+      await cleanUp(user);
+    }
+  });
+
   it('writes no event for a refused mutation, and shows only the account events', async () => {
     const user = randomUUID();
     const other = randomUUID();

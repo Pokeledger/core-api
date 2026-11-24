@@ -147,6 +147,9 @@ la mutation (RM-HIS-03). Un compte ne voit que ses événements.
 Un événement porte `id`, `type`, `occurredAt` (ISO 8601 UTC), `card` (`id`, `name`,
 `setName`, `number`), `finish`, `quantityDelta` (signée) et, pour une correction de
 finition, `previousFinish` (la `quantityDelta` est alors la quantité déplacée, positive).
+Une `acquisition` porte aussi `scanned` (booléen, P2A26E1-201) : `true` si cet ajout a été déclaré
+fait depuis un scan (`scanned: true` dans `POST /collection/items` ou `/local`), `false` pour un ajout
+manuel, un client qui omet le champ ou un événement antérieur au marqueur. Absent des autres types.
 L'ordre est `occurredAt` puis `id`, dans le sens de `order` ; `nextCursor` est `null` sur la
 dernière page. Le curseur est opaque et ne vaut que pour le `type` et l'`order` de la
 requête qui l'a donné. Une modification qui ne change ni la quantité ni la finition (par exemple `scanned` seul) n'écrit

@@ -14,6 +14,9 @@ export interface MovementEvent {
   // Signee : positive pour une acquisition, negative pour un retrait. Une correction de
   // finition porte la quantite deplacee, positive (docs/api/history.md).
   quantityDelta: number;
+  // P2A26E1-201 : acquisition seulement. Le mode d'ajout de CET evenement ; la possession, elle,
+  // garde `scanned` collant (au moins une acquisition scannee).
+  scanned?: boolean;
 }
 
 export function recordMovement(
