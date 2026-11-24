@@ -418,7 +418,8 @@ Auth supprime le compte (`DELETE /auth/account`) et inscrit son id dans `auth.ac
 minutes, `src/account-purge/` lit cette file (`SELECT` seulement, droit accordé par la migration d'Auth), supprime
 toutes les lignes de Core de ce compte, une transaction par compte, et note la purge dans `collection.account_purges`.
 Un échec est rejoué au passage suivant ; tant qu'Auth n'a pas créé la table, le passage échoue sans rien casser.
-`ACCOUNT_PURGE_ENABLED=false` coupe le job. Aucune route.
+`ACCOUNT_PURGE_ENABLED=false` coupe le job. Aucune route. Les tests e2e le coupent toujours
+(`test/setup-e2e.ts`) ; les specs de purge appellent `AccountPurgeService` directement.
 
 ## Commandes de développement
 
