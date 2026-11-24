@@ -15,6 +15,7 @@ const itWithAuth = process.env.TEST_AUTH_DATABASE_URL ? it : it.skip;
 // le test : il faut alors l'ajouter à la purge (AccountPurgeService.purgeUser) et à cette liste.
 const USER_COLUMNS = [
   'catalog.cards.owner_id',
+  'collection.account_preferences.user_id',
   'collection.binders.userId',
   'collection.friend_requests.recipient_id',
   'collection.friend_requests.sender_id',
@@ -58,7 +59,7 @@ describeDb('Account purge with PostgreSQL', () => {
     else process.env.DATABASE_URL = originalDatabaseUrl;
   });
 
-  /** Un compte complet : profil, possessions, photo, classeur, objectif, historique, import. */
+  /** Un compte complet : profil, préférences, possessions, photo, classeur, objectif, historique, import. */
   async function seedAccount(userId: string, name: string, cardId: string) {
     await prisma.profile.create({
       data: {
@@ -68,6 +69,7 @@ describeDb('Account purge with PostgreSQL', () => {
         visibility: 'public',
       },
     });
+    await prisma.accountPreference.create({ data: { userId } });
     const item = await prisma.item.create({
       data: {
         userId,

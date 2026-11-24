@@ -77,6 +77,7 @@ export class AccountPurgeService {
           where: { OR: [{ userLowId: userId }, { userHighId: userId }] },
         });
         await tx.profile.deleteMany({ where: { id: userId } });
+        await tx.accountPreference.deleteMany({ where: { userId } });
 
         // Historique (les événements d'import avant leur lot : clé RESTRICT).
         await tx.movementEvent.deleteMany({ where: { userId } });

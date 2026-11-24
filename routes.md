@@ -234,6 +234,8 @@ au premier accès, avec le pseudo Auth comme nom affiché.
 | `PUT /profiles/me/avatar` | multipart : `photo` (JPEG) et `expectedRevision` | `200` : profil avec la nouvelle `avatarUrl` |
 | `DELETE /profiles/me/avatar?expectedRevision=` | — | `200` : profil, `avatarUrl` à `null` |
 | `GET /profiles/avatars/:avatarId` | — | `200` : le JPEG (`Cache-Control: private, no-store`) |
+| `GET /profiles/me/preferences` | — | `200` : `theme`, `darkMode`, `language` (défauts `eevee`, `system`, `system` si rien n'est enregistré) |
+| `PATCH /profiles/me/preferences` | `theme`, `darkMode`, `language`, tous facultatifs (modification partielle) | `200` : les trois champs ; `400 VALIDATION_FAILED` (`UNKNOWN_FIELD`, `INVALID_VALUE`) |
 
 ## Amis et profils publics (P2A26E1-59)
 
