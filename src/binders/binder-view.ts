@@ -166,7 +166,7 @@ export function binderDetail(
         quantity: item.quantity,
         duplicates: Math.max(0, item.quantity - 1),
         photoUrl: photoUrlOf(item.id, item.photoUpdatedAt),
-        cover: false,
+        cover: item.cover,
       },
     })),
     coverage:
