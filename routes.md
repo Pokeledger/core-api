@@ -167,14 +167,14 @@ L'inventaire est le classeur virtuel par défaut et n'a pas de `binderId`.
 | Méthode et route | Corps ou paramètres | Réponse |
 | --- | --- | --- |
 | `GET /binders` | `name` facultatif | `200` : classeurs du compte |
-| `POST /binders` | `name` requis, `complete` et `color` facultatifs | `201` : classeur créé |
+| `POST /binders` | `name` requis, `complete` et `color` facultatifs | `201` : classeur créé (détail v2 avec l’en-tête) |
 | `GET /binders/:binderId` | — | `200` : classeur |
-| `PUT /binders/:binderId` | Au moins un de `name`, `complete`, `color` | `200` : classeur modifié |
+| `PUT /binders/:binderId` | Au moins un de `name`, `complete`, `color` ; `expectedRevision` facultatif | `200` : classeur modifié (détail v2 avec l’en-tête) ; `409 REVISION_CONFLICT` |
 | `DELETE /binders/:binderId` | — | `200` : `{ "deleted": true }` ; les possessions restent |
 | `GET /binders/:binderId/items` | — | `200` : liens et possessions dans l'ordre manuel |
-| `POST /binders/:binderId/items` | `{ "itemId": 12 }` | `201` : lien, ajouté à la fin sans doublon |
+| `POST /binders/:binderId/items` | `{ "itemId": 12 }`, `expectedRevision` facultatif | `201` : lien, ajouté à la fin sans doublon (détail v2 avec l’en-tête) ; `409 REVISION_CONFLICT` ou `CARD_ALREADY_IN_BINDER` |
 | `PUT /binders/:binderId/items/:itemId` | `{ "position": 0 }` | `200` : lien déplacé |
-| `DELETE /binders/:binderId/items/:itemId` | — | `200` : `{ "deleted": true }` |
+| `DELETE /binders/:binderId/items/:itemId` | `?expectedRevision=` facultatif | `200` : `{ "deleted": true }` (détail v2 avec l’en-tête) ; `409 REVISION_CONFLICT` |
 
 Le nom accepte de 1 à 100 caractères après retrait des espaces aux extrémités,
 avec le même calcul de longueur qu’Android. La création exige un nom et la
@@ -183,6 +183,13 @@ renvoient `400 VALIDATION_FAILED` avec `errors: [{ field: "name", code: "REQUIRE
 Un nom de plus de 100 caractères renvoie `TOO_LONG` pour le champ `name`.
 Un changement de nom, de statut `complete` ou de couleur augmente la révision de
 1 par mise à jour. Réappliquer les mêmes valeurs conserve la révision.
+
+**Écritures v2 (P2A26E1-187).** Avec `X-PokeLedger-Binders-Version: 2`, `POST` et `PUT /binders`,
+`POST` et `DELETE /binders/:binderId/items` répondent par le détail du classeur (ordre `custom`,
+nouvelle révision). `expectedRevision` (corps, ou `?expectedRevision=` pour `DELETE`) est comparé
+et la révision mise à jour dans la même transaction : une révision périmée renvoie
+`409 REVISION_CONFLICT` sans modification ; absente, l’écriture reste historique (sans comparaison).
+La création n’a pas de révision précédente. Matrice complète : [docs/api-inventaire.md](docs/api-inventaire.md#écritures-v2-et-contrôle-de-révision-p2a26e1-187).
 
 ## Objectifs et wishlist
 
