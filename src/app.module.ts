@@ -19,6 +19,7 @@ import { PokemonModule } from './pokemon/pokemon.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { FriendsModule } from './friends/friends.module';
 import { ProfilesModule } from './profiles/profiles.module';
+import { AccountPurgeModule } from './account-purge/account-purge.module';
 
 @Module({
   imports: [
@@ -37,6 +38,7 @@ import { ProfilesModule } from './profiles/profiles.module';
     HistoryModule,
     PokemonModule,
     CatalogSyncModule,
+    AccountPurgeModule,
   ],
   controllers: [AppController],
   providers: [

@@ -9,7 +9,12 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+### Ajouté
+- Préférences d'affichage du compte (P2A26E1-200) : `GET` et `PATCH /profiles/me/preferences` (`theme` parmi les 9 Eeveelutions, `darkMode`, `language`), modification partielle, défauts pour les comptes sans préférence. Table `collection.account_preferences`, migration `20261123100000_account_preferences`.
+- Purge des données d'un compte supprimé (P2A26E1-199, RM-ACC-11) : toutes les minutes, Core lit `auth.account_deletions` (écrite par Auth, `SELECT` seulement) et supprime, une transaction par compte, profil, liens sociaux, offres et propositions (y compris acceptées), historique, imports, objectifs, classeurs, possessions et photos, cartes locales. Table `collection.account_purges`, migration `20261123120000_account_purges`. `ACCOUNT_PURGE_ENABLED=false` coupe le job.
+
 ### Corrigé
+- Tri `lineage` des classeurs (P2A26E1-190) : une arête entre deux formes de la même espèce (`Eevee V` → `Eevee VMAX`, toutes deux normalisées en `eevee`) était prise pour un cycle, et toute la famille Eevee passait parmi les cartes de lignée inconnue. Ces arêtes sont maintenant ignorées ; l'espèce reste connue et `coverage` la compte.
 - Détail v2 des classeurs (P2A26E1-189) : `possession.cover` renvoyait toujours `false`. Il porte maintenant la couverture choisie dans l'inventaire (`PUT /collection/items/{itemId}/cover`), comme les autres lectures de possession.
 
 ## [0.2.0-preview] - 2026-11-19

@@ -51,7 +51,7 @@ const cardView = {
   setId: 'swsh3',
   setName: 'Darkness Ablaze',
   number: '136',
-  printedTotal: 189,
+  printedTotal: null,
   rarity: 'Rare',
   supertype: 'Pokémon',
   types: ['Colorless'],
@@ -217,21 +217,24 @@ describe('Cards routes (e2e)', () => {
           {
             id: 'sv3pt5',
             name: '151',
-            printedTotal: 165,
+            printedTotal: null,
+            total: 165,
             releaseDate: '2023-09-22',
             supported: true,
           },
           {
             id: 'empty',
             name: 'A New Set',
-            printedTotal: 20,
+            printedTotal: null,
+            total: 20,
             releaseDate: null,
             supported: true,
           },
           {
             id: 'lower',
             name: 'a new set',
-            printedTotal: 21,
+            printedTotal: null,
+            total: 21,
             releaseDate: '2020-01-01',
             supported: true,
           },
@@ -420,7 +423,7 @@ describe('Cards routes (e2e)', () => {
         AND: [
           { OR: visibility(MOCK_USER_A_ID) },
           {
-            collectionNumber: { equals: '136', mode: 'insensitive' },
+            collectionNumber: { endsWith: '136' },
             pokedexNumbers: { has: 133 },
             OR: [{ isSecret: false }, { isSecret: null }],
           },
@@ -497,11 +500,20 @@ describe('Cards routes (e2e)', () => {
       listArgs({
         AND: [
           { OR: visibility(MOCK_USER_A_ID) },
-          { collectionNumber: { equals: '136', mode: 'insensitive' } },
+          { collectionNumber: { endsWith: '136' } },
           { OR: [{ hasReverse: true }, { hasReverse: null }] },
         ],
       }),
     );
+  });
+
+  it.each(['136', '0136'])('accepts printed number %s over HTTP', async (number) => {
+    await request(app.getHttpServer())
+      .get(LIST)
+      .set(asA)
+      .query({ number })
+      .expect(200)
+      .expect({ items: [cardView], page: 1, pageSize: 20, total: 1 });
   });
 
   it.each(['finish=promo', 'finish=Holo', 'finish=', 'sort=id_desc', 'sort='])(

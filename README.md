@@ -181,7 +181,7 @@ existante.
 | `GET /catalogue/cards`, `/catalogue/cards/match`, `/catalogue/cards/:id` | Alias des trois routes de catalogue ci-dessus | Session |
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
 | `POST /collection/items/local` | Crée ou réutilise une carte locale et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) | Session |
-| `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `releaseDate`, `supported`) ; filtre `name`, tri `sort` | Session |
+| `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `total`, `releaseDate`, `supported`) ; filtre `name`, tri `sort` | Session |
 | `GET /pokemon` | Espèces Pokémon du catalogue (`nationalPokedexNumber`, `name`), filtres `name` et `nationalPokedexNumber`, non paginée ; détail dans [routes.md](routes.md) | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
 | `GET /collection/sets` | Inventaire par extension : une ligne par extension, paginée, avec ses premières cartes | Session |
@@ -300,8 +300,12 @@ curl 'http://localhost:3000/catalog/cards/swsh3-136' -H "Authorization: Bearer $
 ```
 
 `GET /sets` lit directement `catalog.sets`, sans dépendre des cartes associées :
-une extension sans carte apparaît aussi dans la liste. `printedTotal` reprend
-`CatalogSet.total`; `releaseDate` est la date de sortie `AAAA-MM-JJ` (`catalog.sets.release_date`),
+une extension sans carte apparaît aussi dans la liste. `total` reprend le total
+général de Cardex, qui peut inclure des cartes secrètes. `printedTotal` vaut
+`null` sur les extensions et les fiches de carte tant que le catalogue ne dispose
+pas d’une source fiable pour le total imprimé hors secrètes. Par exemple, une
+extension peut renvoyer `{"id":"example","total":201,"printedTotal":null}`.
+`releaseDate` est la date de sortie `AAAA-MM-JJ` (`catalog.sets.release_date`),
 `null` si la source n'en donne pas. `?name=` garde les extensions dont le nom contient le texte (sans casse).
 `?sort=release_date_desc` (défaut) met les plus récentes d'abord et les dates inconnues à la fin ;
 `?sort=name_asc` trie par nom sans casse. À critère égal : nom, puis `id`.
@@ -373,9 +377,10 @@ résultat est vide. Un paramètre inconnu ou invalide donne `400`. Pagination : 
 La recherche lit uniquement le catalogue local et ne crée aucune possession.
 Elle propose les cartes actives officielles et locales du compte : les cartes
 dont le numéro de collection, le numéro Pokédex ou le nom correspond. Les
-correspondances du numérateur de `collectorNumber` sont prioritaires, même si
-leur nom diffère ; parmi elles, le nom exact puis la similarité du nom
-(paires de caractères, sans casse) déterminent l'ordre. Les zéros initiaux du
+correspondances combinant le nom et le numérateur de `collectorNumber`
+passent en premier, suivies des correspondances du numérateur seul.
+Le nom exact puis la similarité du nom (paires de caractères, sans casse)
+déterminent ensuite l'ordre. Les zéros initiaux du
 numéro sont ignorés. À similarité égale, une fraction complète correspondante,
 puis le total de l'extension et le numéro Pokédex départagent les cartes. Le
 total de l'extension est une approximation : il ne garantit pas le nombre
@@ -406,6 +411,14 @@ chaque jour. Il est activé par défaut et peut être désactivé avec
 être disponibles pour exécuter les travaux.
 
 Tous les services Core et catalog-sync doivent partager le même `REDIS_URL`.
+
+### Purge des comptes supprimés (P2A26E1-199)
+
+Auth supprime le compte (`DELETE /auth/account`) et inscrit son id dans `auth.account_deletions`. Toutes les
+minutes, `src/account-purge/` lit cette file (`SELECT` seulement, droit accordé par la migration d'Auth), supprime
+toutes les lignes de Core de ce compte, une transaction par compte, et note la purge dans `collection.account_purges`.
+Un échec est rejoué au passage suivant ; tant qu'Auth n'a pas créé la table, le passage échoue sans rien casser.
+`ACCOUNT_PURGE_ENABLED=false` coupe le job. Aucune route.
 
 ## Commandes de développement
 
@@ -468,3 +481,9 @@ et export partagé est disponible sur cette branche. Contrats et preuves :
 
 La restauration de l'historique et les notifications push sont hors MVP.
 Les prix ne servent qu'à l'estimation de la collection : pas de suivi ni d'historique de prix.
+
+### Portail admin — P2A26E1-206
+
+Le dépôt séparé `pokeledger-admin` vérifie chaque accès protégé via
+`GET /admin/session` (session valide, rôle admin, lecture seule de `auth.sessions`).
+Contrat détaillé dans `routes.md`. Aucun accès SQL n’est accordé au portail.
