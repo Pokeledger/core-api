@@ -338,10 +338,11 @@ propriétaire de l'offre voient une proposition ; pour tout autre compte elle n'
 | `POST /trade-proposals/:id/accept` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` (`revision` + 1) |
 | `POST /trade-proposals/:id/reject` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` |
 | `POST /trade-proposals/:id/cancel` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` |
+| `POST /trade-proposals/:id/complete` | `{ "expectedRevision": 2 }` | `200` : `ProposalDto` (`completed`, `revision` + 1) ; contrat dans [docs/api-echanges.md](docs/api-echanges.md) |
 | `GET /trade-proposals/:id/contact` | — | `200` : `{ participants: [{ profileId, username, contactMessage }] }` (demandeur puis propriétaire) |
 
 `ProposalDto` : `id`, `offerId`, `requester` et `owner` (`PublicProfile`), `quantity`, `status`
-(`pending`, `accepted`, `rejected`, `cancelled`), `revision`, `offeredCards` `[{ card, finish, quantity }]`.
+(`pending`, `accepted`, `rejected`, `cancelled`, `completed`), `revision`, `offeredCards` `[{ card, finish, quantity }]`.
 Les cartes proposées sont un instantané : jamais l'identifiant de la possession, la photo, le stock
 total ni les classeurs. Elles sont rendues par carte puis finition.
 
@@ -353,14 +354,15 @@ du catalogue, quantité ≤ stock, sinon `409 OFFER_UNAVAILABLE` ; offre visible
 active, quantité ≤ offerte et ≤ stock relu du propriétaire, sinon `409 OFFER_UNAVAILABLE`.
 
 Transitions : accepter ou refuser = propriétaire, proposition en attente ; annuler = demandeur
-si en attente, ou l'un ou l'autre une fois acceptée ; sinon `409 INVALID_TRANSITION`. Contrôles
+si en attente, ou l'un ou l'autre une fois acceptée ; terminer (`complete`, P2A26E1-198, règle proposée à valider) = l'un ou l'autre
+des participants, proposition acceptée seulement, `completed` est final ; sinon `409 INVALID_TRANSITION`. Contrôles
 dans l'ordre : participant (`404 PROPOSAL_NOT_FOUND`), `409 REVISION_CONFLICT`, transition permise,
 puis, à l'acceptation, offre et stocks relus (offre active, propriétaire, demandeur : identité,
 carte, finition, quantité) sinon `409 OFFER_UNAVAILABLE`. Chaque transition ajoute 1 à `revision`
 (transaction sérialisable, rejouée en cas de course). Contact : proposition acceptée seulement,
 sinon `403 CONTACT_NOT_AVAILABLE` ; il vient des profils de Core (jamais de courriel ni de
-`auth.users`). `status=completed` est accepté et renvoie une page vide (aucune route de
-confirmation physique, N3.10). `direction` ou `status` invalide : `400`.
+`auth.users`). `status=completed` renvoie les propositions terminées (N3.10). Aucune transition, `complete`
+comprise, ne modifie un stock. `direction` ou `status` invalide : `400`.
 
 ## Statistiques de la collection
 
