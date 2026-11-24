@@ -19,7 +19,7 @@ export const PROPOSAL_STATUSES = [
   'completed',
 ] as const;
 export type ProposalStatusName = (typeof PROPOSAL_STATUSES)[number];
-export type StoredProposalStatus = Exclude<ProposalStatusName, 'completed'>;
+export type StoredProposalStatus = ProposalStatusName;
 export const DIRECTIONS = ['incoming', 'outgoing'] as const;
 export type Direction = (typeof DIRECTIONS)[number];
 
