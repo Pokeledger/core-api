@@ -106,4 +106,20 @@ export class TradeProposalsController {
       expectedRevision,
     );
   }
+
+  // Confirmer l'echange physique (P2A26E1-198) : accepted -> completed, par l'un des deux.
+  @Post(':id/complete')
+  @HttpCode(200)
+  complete(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id', ProposalIdPipe) id: string,
+    @Body(ExpectedRevisionPipe) expectedRevision: number,
+  ) {
+    return this.proposals.transition(
+      session.userId,
+      id,
+      'complete',
+      expectedRevision,
+    );
+  }
 }
