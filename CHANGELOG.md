@@ -9,6 +9,9 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+### Ajouté
+- Purge des données d'un compte supprimé (P2A26E1-199, RM-ACC-11) : toutes les minutes, Core lit `auth.account_deletions` (écrite par Auth, `SELECT` seulement) et supprime, une transaction par compte, profil, liens sociaux, offres et propositions (y compris acceptées), historique, imports, objectifs, classeurs, possessions et photos, cartes locales. Table `collection.account_purges`, migration `20261123120000_account_purges`. `ACCOUNT_PURGE_ENABLED=false` coupe le job.
+
 ### Corrigé
 - Tri `lineage` des classeurs (P2A26E1-190) : une arête entre deux formes de la même espèce (`Eevee V` → `Eevee VMAX`, toutes deux normalisées en `eevee`) était prise pour un cycle, et toute la famille Eevee passait parmi les cartes de lignée inconnue. Ces arêtes sont maintenant ignorées ; l'espèce reste connue et `coverage` la compte.
 

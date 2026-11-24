@@ -84,6 +84,23 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
     ]);
   });
 
+  it('ranks a partial name plus printed number above a closer fuzzy match', async () => {
+    await insert('cdb-scan-number', null, '025/165', 'AbcScam', [
+      true, false, false,
+    ]);
+    await insert('cdb-scan-both', null, '25/165', 'Rare AbcScan Collector Edition', [
+      true, false, false,
+    ]);
+    const result = await cards.match(
+      USER,
+      { name: 'AbcScan', collectorNumber: '025/165' },
+      { page: 1, pageSize: 100 },
+    );
+    expect(
+      result.items.map(({ id }) => id).filter((id) => id.startsWith('cdb-scan-')),
+    ).toEqual(['cdb-scan-both', 'cdb-scan-number']);
+  });
+
   it('finds the cards offered in a finish: an unknown availability (null) stays offered', async () => {
     const find = (finish: 'normal' | 'holo' | 'reverse') =>
       idsOf({ setId: 'cdb1', finish, pageSize: 100 });
@@ -134,6 +151,15 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
     expect(await idsOf({ number: 'tg02', secret: true })).toEqual([
       'cdb1-TG02',
     ]);
+  });
+
+  it('matches padded and unpadded printed numbers before pagination', async () => {
+    await insert('cdb-padded-1', null, '001', 'Padded', [true, false, false]);
+    const regular = await idsOf({ number: '1', pageSize: 100 });
+    expect(regular).toContain('cdb-padded-1');
+    expect(regular).toContain('cdb1-1');
+    expect(await idsOf({ number: '001', pageSize: 100 })).toEqual(regular);
+    await prisma.card.delete({ where: { id: 'cdb-padded-1' } });
   });
 
   it('sorts by name without case, then by ID, with sort=name_asc', async () => {
