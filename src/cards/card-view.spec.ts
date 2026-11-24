@@ -1,4 +1,9 @@
-import { availableFinishesOf, toCardView, type CardRow } from './card-view';
+import {
+  availableFinishesOf,
+  toCardView,
+  toCatalogCardView,
+  type CardRow,
+} from './card-view';
 
 const row = (overrides: Partial<CardRow> = {}): CardRow =>
   ({
@@ -34,7 +39,7 @@ describe('toCardView', () => {
       setId: 'swsh3',
       setName: 'Darkness Ablaze',
       number: '136',
-      printedTotal: 189,
+      printedTotal: null,
       rarity: 'Rare',
       supertype: 'Pokémon',
       types: ['Colorless'],
@@ -61,6 +66,13 @@ describe('toCardView', () => {
     }
   });
 
+  it('does not expose the supplier general total as printedTotal', () => {
+    expect(toCardView(row({ set: { name: 'Darkness Ablaze', total: 189 } } as Partial<CardRow>))).toMatchObject({
+      setName: 'Darkness Ablaze',
+      printedTotal: null,
+    });
+  });
+
   it('marks a personal card: no set, owned by an account', () => {
     expect(
       toCardView(row({ ownerId: 'user-a', setId: null, set: null })),
@@ -71,6 +83,18 @@ describe('toCardView', () => {
       printedTotal: null,
     });
   });
+});
+
+describe('toCatalogCardView', () => {
+  it.each([true, false, null])(
+    'adds isSecret=%s to the card, the other fields unchanged',
+    (isSecret) => {
+      expect(toCatalogCardView(row({ isSecret }))).toEqual({
+        ...toCardView(row({ isSecret })),
+        isSecret,
+      });
+    },
+  );
 });
 
 describe('availableFinishesOf', () => {

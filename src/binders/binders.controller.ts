@@ -3,6 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
+  Header,
   Param,
   ParseIntPipe,
   Post,
@@ -17,6 +19,8 @@ import {
 } from '../auth-guard';
 import {
   BinderFiltersPipe,
+  BinderOrderPipe,
+  type BinderOrderInput,
   CreateBinderPipe,
   LinkItemPipe,
   MoveItemPipe,
@@ -25,6 +29,8 @@ import {
   type CreateBinderInput,
   type UpdateBinderInput,
 } from './binder-input.pipes';
+import { oneOf, rejectUnknownQuery } from '../common/query-params';
+import { BINDER_SORTS } from './binder-view';
 import { BindersService } from './binders.service';
 
 // Classeurs de l'utilisateur de la session. Aucun `userId` dans l'adresse :
@@ -35,10 +41,15 @@ export class BindersController {
   constructor(private readonly bindersService: BindersService) {}
 
   @Get()
+  @Header('Vary', 'X-PokeLedger-Binders-Version')
   list(
     @CurrentSession() session: AuthenticatedSession,
     @Query(BinderFiltersPipe) filters: BinderFilters,
+    @Headers('x-pokeledger-binders-version') version?: string,
   ) {
+    if (version === '2' || filters.cardId !== undefined) {
+      return this.bindersService.listSummaries(session.userId, filters);
+    }
     return this.bindersService.list(session.userId, filters);
   }
 
@@ -51,11 +62,31 @@ export class BindersController {
   }
 
   @Get(':binderId')
+  @Header('Vary', 'X-PokeLedger-Binders-Version')
   findById(
     @CurrentSession() session: AuthenticatedSession,
     @Param('binderId', ParseIntPipe) binderId: number,
+    @Query() query: Record<string, unknown>,
+    @Headers('x-pokeledger-binders-version') version?: string,
   ) {
+    rejectUnknownQuery(query, ['sort']);
+    if (version === '2' || query.sort !== undefined) {
+      const sort =
+        query.sort === undefined
+          ? 'custom'
+          : oneOf(query.sort, 'sort', BINDER_SORTS);
+      return this.bindersService.readDetail(session.userId, binderId, sort);
+    }
     return this.bindersService.findById(session.userId, binderId);
+  }
+
+  @Put(':binderId/order')
+  saveOrder(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('binderId', ParseIntPipe) binderId: number,
+    @Body(BinderOrderPipe) input: BinderOrderInput,
+  ) {
+    return this.bindersService.saveOrder(session.userId, binderId, input);
   }
 
   @Put(':binderId')

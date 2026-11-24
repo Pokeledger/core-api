@@ -3,6 +3,27 @@
 Toutes les modifications notables de PokeLedger Core API sont consignées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le projet suit le [versionnement sémantique](https://semver.org/lang/fr/).
 
+Pour les routes actuellement disponibles, consulter [routes.md](routes.md).
+Les sections de version ci-dessous décrivent l'état historique de chaque version,
+pas nécessairement celui du code courant.
+
+## [Non publié]
+
+### Ajouté
+- Purge des données d'un compte supprimé (P2A26E1-199, RM-ACC-11) : toutes les minutes, Core lit `auth.account_deletions` (écrite par Auth, `SELECT` seulement) et supprime, une transaction par compte, profil, liens sociaux, offres et propositions (y compris acceptées), historique, imports, objectifs, classeurs, possessions et photos, cartes locales. Table `collection.account_purges`, migration `20261123120000_account_purges`. `ACCOUNT_PURGE_ENABLED=false` coupe le job.
+
+## [0.2.0-preview] - 2026-11-19
+
+Préversion de développement, pas la version finale. Limites connues : aucun serveur déployé ni HTTPS ; secrets d'exemple dans la pile ; catalogue partiel (10 extensions refusées par la synchro Cardex) ; non vérifié sur appareil réel ni au-delà de 1 000 cartes.
+
+Core passe de l'inventaire à une collection complète : inventaire par extension, statistiques (P2A26E1-47), historique (P2A26E1-43), valeur (P2A26E1-50), import CSV avec aperçu (P2A26E1-56), export CSV, photos et scan, extensions, objectifs, classeurs (réordonnancement atomique), profils, amis et échanges. 904 tests unitaires passent.
+
+### Ajouté
+- Profil créé dès la première requête authentifiée d'un compte (P2A26E1-177) : le garde de session appelle `FirstCallProfile`, qui crée le profil (privé, pseudo de la session) puis le mémorise par compte (borné, 10 min, ré-aligné si le pseudo change). Un compte inscrit est trouvé par pseudo sans avoir ouvert Échanges.
+- `GET /collection/valuation` (P2A26E1-49) : estimation de la collection au format attendu par l'application (une ligne par possession avec le prix de sa finition en USD ou `missingReason`, total exact ou `null`). Lit `catalog.card_prices`, écrite par catalog-sync.
+- Marketplace d'échange (P2A26E1-11, 59, 163, 164, 166) : profil du compte et avatar, demandes d'ami et amis, recherche de comptes par pseudo, offres d'échange (`/trade-offers`), propositions d'échange avec contact après acceptation (`/trade-proposals`) ; migrations `20261118111000_add_profiles`, `20261118120000_trade_offers` et `20261118130000_marketplace_social`. Aucun stock n'est modifié. Détail dans [routes.md](routes.md).
+- Copie du modèle `CardPrice` de catalog-sync dans `prisma/schema.prisma` (aucune migration côté Core).
+
 ## [0.1.0] - 2026-11-12
 
 Première version de Core API : socle NestJS et Prisma, inventaire, classeurs, catalogue, synchronisation du catalogue, sessions et CI. Version préliminaire (0.x) : le contrat d'API peut encore changer.

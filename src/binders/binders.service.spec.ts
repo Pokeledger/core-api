@@ -1,4 +1,5 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '../generated/prisma/client';
 import { BindersService } from './binders.service';
 
 const USER_A = '11111111-1111-4111-8111-111111111111';
@@ -24,6 +25,7 @@ function setup() {
       deleteMany: jest.fn(),
     },
     $transaction: jest.fn(),
+    $executeRaw: jest.fn(),
   };
   prisma.$transaction.mockImplementation(
     (operation: (tx: typeof prisma) => unknown) => operation(prisma),
@@ -143,7 +145,9 @@ describe('BindersService items in a binder', () => {
 
     expect(prisma.binderCard.findMany).toHaveBeenCalledWith({
       where: { binderId: 7 },
-      include: { item: { include: { card: true } } },
+      include: {
+        item: { include: { card: true }, omit: { imageScanned: true } },
+      },
       orderBy: [{ position: 'asc' }, { id: 'asc' }],
     });
   });
@@ -151,7 +155,7 @@ describe('BindersService items in a binder', () => {
   it('links an item of the same user at the end of the binder', async () => {
     const { prisma, service } = setup();
     prisma.binder.findFirst.mockResolvedValue({ id: 7 });
-    prisma.item.findFirst.mockResolvedValue({ id: 3 });
+    prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
     prisma.binderCard.findFirst.mockResolvedValue(null);
     prisma.binderCard.aggregate.mockResolvedValue({ _max: { position: 4 } });
     prisma.binderCard.create.mockResolvedValue({ id: 1 });
@@ -160,31 +164,31 @@ describe('BindersService items in a binder', () => {
 
     expect(prisma.item.findFirst).toHaveBeenCalledWith({
       where: { id: 3, userId: USER_A },
-      select: { id: true },
+      select: { cardId: true },
     });
     expect(prisma.binderCard.create).toHaveBeenCalledWith({
-      data: { binderId: 7, itemId: 3, position: 5 },
+      data: { binderId: 7, itemId: 3, cardId: 'card-1', position: 5 },
     });
   });
 
   it('puts the first item of an empty binder at position 0', async () => {
     const { prisma, service } = setup();
     prisma.binder.findFirst.mockResolvedValue({ id: 7 });
-    prisma.item.findFirst.mockResolvedValue({ id: 3 });
+    prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
     prisma.binderCard.findFirst.mockResolvedValue(null);
     prisma.binderCard.aggregate.mockResolvedValue({ _max: { position: null } });
 
     await service.linkItem(USER_A, 7, 3);
 
     expect(prisma.binderCard.create).toHaveBeenCalledWith({
-      data: { binderId: 7, itemId: 3, position: 0 },
+      data: { binderId: 7, itemId: 3, cardId: 'card-1', position: 0 },
     });
   });
 
   it('does not duplicate a link that already exists (RM-BND-04)', async () => {
     const { prisma, service } = setup();
     prisma.binder.findFirst.mockResolvedValue({ id: 7 });
-    prisma.item.findFirst.mockResolvedValue({ id: 3 });
+    prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
     prisma.binderCard.findFirst.mockResolvedValue({
       id: 9,
       binderId: 7,
@@ -217,6 +221,105 @@ describe('BindersService items in a binder', () => {
       NotFoundException,
     );
     expect(prisma.binderCard.create).not.toHaveBeenCalled();
+  });
+
+  describe('one entry per card, whatever the finish (RM-BND-04)', () => {
+    const uniqueViolation = () =>
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      });
+    const conflictCode = (error: unknown) =>
+      (error as ConflictException).getResponse();
+
+    it('answers 409 CARD_ALREADY_IN_BINDER for another finish of a card already linked', async () => {
+      const { prisma, service } = setup();
+      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
+      prisma.binderCard.findFirst.mockResolvedValue({
+        id: 9,
+        binderId: 7,
+        itemId: 4,
+        cardId: 'card-1',
+        position: 1,
+      });
+
+      const error = await service
+        .linkItem(USER_A, 7, 3)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(conflictCode(error)).toMatchObject({
+        code: 'CARD_ALREADY_IN_BINDER',
+      });
+      expect(prisma.binderCard.create).not.toHaveBeenCalled();
+    });
+
+    it('replays the loser of a race, which then finds the winner entry and gets the 409', async () => {
+      const { prisma, service } = setup();
+      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
+      prisma.binderCard.aggregate.mockResolvedValue({
+        _max: { position: null },
+      });
+      // 1re tentative : rien dans le classeur, mais la gagnante ecrit avant nous (P2002).
+      // 2e tentative : l'entree de la gagnante est visible.
+      prisma.binderCard.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 9,
+          binderId: 7,
+          itemId: 4,
+          cardId: 'card-1',
+        });
+      prisma.binderCard.create.mockRejectedValueOnce(uniqueViolation());
+
+      const error = await service
+        .linkItem(USER_A, 7, 3)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(conflictCode(error)).toMatchObject({
+        code: 'CARD_ALREADY_IN_BINDER',
+      });
+      expect(prisma.binderCard.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('turns a duplicate that survives every retry into the 409, never a 500', async () => {
+      const { prisma, service } = setup();
+      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
+      prisma.binderCard.findFirst.mockResolvedValue(null);
+      prisma.binderCard.aggregate.mockResolvedValue({
+        _max: { position: null },
+      });
+      prisma.binderCard.create.mockRejectedValue(uniqueViolation());
+
+      const error = await service
+        .linkItem(USER_A, 7, 3)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(conflictCode(error)).toMatchObject({
+        code: 'CARD_ALREADY_IN_BINDER',
+      });
+      expect(prisma.binderCard.create.mock.calls.length).toBeGreaterThan(1);
+    });
+
+    it('does not hide any other failure behind the 409', async () => {
+      const { prisma, service } = setup();
+      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
+      prisma.binderCard.findFirst.mockResolvedValue(null);
+      prisma.binderCard.aggregate.mockResolvedValue({
+        _max: { position: null },
+      });
+      prisma.binderCard.create.mockRejectedValue(new Error('connection lost'));
+
+      await expect(service.linkItem(USER_A, 7, 3)).rejects.toThrow(
+        'connection lost',
+      );
+    });
   });
 
   it('moves a link to a new position after checking the owner', async () => {
@@ -285,5 +388,140 @@ describe('BindersService items in a binder', () => {
     expect(prisma.binderCard.deleteMany).toHaveBeenCalledWith({
       where: { binderId: 7, itemId: 3 },
     });
+  });
+});
+
+describe('BindersService order', () => {
+  it('rejects a stale revision before updating positions', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.updateMany.mockResolvedValue({ count: 0 });
+    prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+
+    await expect(
+      service.saveOrder(USER_A, 7, {
+        entryIds: [3],
+        expectedRevision: 1,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'REVISION_CONFLICT' } });
+    expect(prisma.binderCard.findMany).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('rejects an entry from outside the binder before updating positions', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+    prisma.binderCard.findMany.mockResolvedValue([{ id: 4 }]);
+
+    await expect(
+      service.saveOrder(USER_A, 7, {
+        entryIds: [3],
+        expectedRevision: 1,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'INVALID_ORDER' } });
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('writes the complete order once and reads the result in the transaction', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+    prisma.binderCard.findMany.mockResolvedValue([{ id: 4 }, { id: 3 }]);
+    prisma.$executeRaw.mockResolvedValue(2);
+    prisma.binder.findFirst.mockResolvedValue({
+      id: 7,
+      name: 'Binder',
+      revision: 2,
+      cards: [],
+    });
+
+    await expect(
+      service.saveOrder(USER_A, 7, {
+        entryIds: [3, 4],
+        expectedRevision: 1,
+      }),
+    ).resolves.toMatchObject({ id: '7', revision: 2, sort: 'custom' });
+    expect(prisma.$executeRaw).toHaveBeenCalledWith(
+      expect.any(Array),
+      '[3,4]',
+      7,
+    );
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'Serializable',
+    });
+  });
+});
+
+describe('BindersService enriched reads', () => {
+  it('reports the full count and only the requested card possessions', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.findMany.mockResolvedValue([
+      {
+        id: 7,
+        name: 'Eevee',
+        color: null,
+        revision: 3,
+        _count: { cards: 4 },
+        cards: [{ itemId: 18 }, { itemId: 20 }],
+      },
+    ]);
+
+    await expect(
+      service.listSummaries(USER_A, { cardId: 'swsh3-136' }),
+    ).resolves.toEqual({
+      items: [
+        {
+          id: '7',
+          name: 'Eevee',
+          revision: 3,
+          color: null,
+          cardCount: 4,
+          possessionIds: ['18', '20'],
+        },
+      ],
+    });
+  });
+
+  it('sorts the view while keeping the original positions and integrated quantities', async () => {
+    const { prisma, service } = setup();
+    const card = {
+      id: 'a',
+      ownerId: null,
+      name: 'A',
+      collectionNumber: '10',
+      pokedexNumbers: [],
+    };
+    const first = {
+      id: 3,
+      position: 0,
+      item: { id: 14, quantity: 3, finish: 'holo', card },
+    };
+    const second = {
+      id: 4,
+      position: 1,
+      item: {
+        ...first.item,
+        id: 15,
+        card: { ...card, id: 'b', collectionNumber: '2' },
+      },
+    };
+    prisma.binder.findFirst.mockResolvedValue({
+      id: 7,
+      name: 'Binder',
+      color: null,
+      revision: 3,
+      cards: [first, second],
+    });
+
+    const sorted = await service.readDetail(USER_A, 7, 'number');
+    expect(sorted.entries).toMatchObject([
+      { id: '4', position: 2 },
+      {
+        id: '3',
+        position: 1,
+        possession: { id: '14', quantity: 3, duplicates: 2 },
+      },
+    ]);
+    const personal = await service.readDetail(USER_A, 7, 'custom');
+    expect(personal.entries.map(({ id }) => id)).toEqual(['3', '4']);
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 });

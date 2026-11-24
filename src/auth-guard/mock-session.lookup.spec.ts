@@ -19,6 +19,7 @@ describe('MockSessionLookup', () => {
 
     await expect(lookup.find(hashToken(MOCK_TOKEN_USER_A))).resolves.toEqual({
       userId: MOCK_USER_A_ID,
+      username: 'TrainerA',
       role: 'user',
     });
   });
@@ -28,6 +29,7 @@ describe('MockSessionLookup', () => {
 
     await expect(lookup.find(hashToken(MOCK_TOKEN_USER_B))).resolves.toEqual({
       userId: MOCK_USER_B_ID,
+      username: 'TrainerB',
       role: 'user',
     });
   });

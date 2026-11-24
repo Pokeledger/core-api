@@ -1,6 +1,6 @@
 {
   "name": "pokeledger-core-api",
-  "version": "0.1.0",
+  "version": "0.2.0-preview",
   "description": "",
   "author": "",
   "private": true,
@@ -24,7 +24,8 @@
     "test:cov": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --coverage",
     "test:debug": "node --inspect-brk --experimental-vm-modules -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
-    "test:db": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand inventory-db"
+    "test:db": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand db.e2e-spec",
+    "test:import:api": "node scripts/test-import-api.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
@@ -36,7 +37,8 @@
     "bullmq": "^5.81.5",
     "dotenv": "^18.0.9",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.0",

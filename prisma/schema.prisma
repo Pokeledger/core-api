@@ -5,7 +5,47 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  schemas  = ["catalog", "collection"]
+  schemas  = ["catalog", "collection", "goals", "history"]
+}
+
+enum ProfileVisibility {
+  public
+  private
+
+  @@map("profile_visibility")
+  @@schema("collection")
+}
+
+model Profile {
+  id             String            @id @db.Uuid
+  username       String            @db.VarChar(20)
+  displayName    String            @map("display_name") @db.VarChar(20)
+  visibility     ProfileVisibility @default(private)
+  contactMessage String?           @map("contact_message") @db.VarChar(500)
+  revision       Int               @default(0)
+  avatarId       String?           @unique @map("avatar_id") @db.Uuid
+  avatarBytes    Bytes?            @map("avatar_bytes")
+
+  tradeOffers       TradeOffer[]
+  sentRequests      FriendRequest[] @relation("FriendRequestSender")
+  receivedRequests  FriendRequest[] @relation("FriendRequestRecipient")
+  friendshipsAsLow  Friendship[]    @relation("FriendshipLow")
+  friendshipsAsHigh Friendship[]    @relation("FriendshipHigh")
+  proposalsSent     TradeProposal[] @relation("ProposalRequester")
+  proposalsReceived TradeProposal[] @relation("ProposalOwner")
+
+  @@map("profiles")
+  @@schema("collection")
+}
+
+// P2A26E1-199 : un compte supprimé dont Core a purgé les données (user_id de auth.account_deletions,
+// sans clé étrangère vers auth). Écrite dans la même transaction que la purge.
+model AccountPurge {
+  userId   String   @id @map("user_id") @db.Uuid
+  purgedAt DateTime @default(now()) @map("purged_at") @db.Timestamptz(3)
+
+  @@map("account_purges")
+  @@schema("collection")
 }
 
 // RM-INV-03 : trois finitions seulement (decision client, pas de promo).
@@ -53,46 +93,55 @@ enum CatalogSyncStatus {
 }
 
 model CatalogSet {
-  id              String   @id
+  id              String    @id
   name            String
   series          String?
   total           Int
-  lastSyncedTotal Int?     @map("last_synced_total")
+  lastSyncedTotal Int?      @map("last_synced_total")
   releaseDate     DateTime? @map("release_date") @db.Date
-  logoUrl         String?  @map("logo_url")
-  symbolUrl       String?  @map("symbol_url")
-  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  logoUrl         String?   @map("logo_url")
+  symbolUrl       String?   @map("symbol_url")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   cards           Card[]
+
+  // Cote Core : les objectifs d'extension qui pointent vers cette extension.
+  objectives Objective[]
 
   @@map("sets")
   @@schema("catalog")
 }
 
 model Card {
-  id               String     @id
-  providerId       String?    @unique(map: "cards_provider_id_key") @map("provider_id")
-  ownerId          String?    @map("owner_id")
+  id               String      @id
+  providerId       String?     @unique(map: "cards_provider_id_key") @map("provider_id")
+  ownerId          String?     @map("owner_id")
   setId            String?
   set              CatalogSet? @relation(fields: [setId], references: [id], onDelete: Restrict, onUpdate: Cascade, map: "cards_set_id_fkey")
   name             String
-  collectionNumber String?    @map("collection_number")
-  pokedexNumbers   Int[]      @default([]) @map("pokedex_numbers")
+  collectionNumber String?     @map("collection_number")
+  pokedexNumbers   Int[]       @default([]) @map("pokedex_numbers")
   rarity           String?
   supertype        String?
-  types            String[]   @default([])
-  subtypes         String[]   @default([])
-  evolvesFrom      String?    @map("evolves_from")
-  imageSmall       String?    @map("image_small")
-  imageLarge       String?    @map("image_large")
-  isSecret         Boolean?   @map("is_secret")
-  hasNormal        Boolean?   @map("has_normal")
-  hasHolo          Boolean?   @map("has_holo")
-  hasReverse       Boolean?   @map("has_reverse")
-  status           CardStatus @default(active)
-  updatedAt        DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  types            String[]    @default([])
+  subtypes         String[]    @default([])
+  evolvesFrom      String?     @map("evolves_from")
+  imageSmall       String?     @map("image_small")
+  imageLarge       String?     @map("image_large")
+  isSecret         Boolean?    @map("is_secret")
+  hasNormal        Boolean?    @map("has_normal")
+  hasHolo          Boolean?    @map("has_holo")
+  hasReverse       Boolean?    @map("has_reverse")
+  status           CardStatus  @default(active)
+  updatedAt        DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  // Cote Core : les possessions qui pointent vers cette carte.
-  items Item[]
+  // Cote Core : les possessions, les evenements d'historique et les objectifs qui pointent vers cette carte.
+  items          Item[]
+  movementEvents MovementEvent[]
+  objectiveCards ObjectiveCard[]
+
+  // Copie du modele de catalog-sync : prix de reference, ecrits par le worker, lus par Core.
+  prices        CardPrice[]
+  proposalCards TradeProposalCard[]
 
   @@index([setId, collectionNumber], map: "cards_set_number_idx")
   @@index([ownerId, id], map: "cards_owner_id_idx")
@@ -101,16 +150,32 @@ model Card {
   @@schema("catalog")
 }
 
+// COPIE du modele de catalog-sync (migration `20261118130000_card_prices`) : Core le lit, ne l'ecrit jamais.
+// Montant = prix « market » TCGplayer en USD, par carte et par finition.
+model CardPrice {
+  cardId       String   @map("card_id")
+  card         Card     @relation(fields: [cardId], references: [id], onDelete: Cascade, onUpdate: Cascade, map: "card_prices_card_id_fkey")
+  finish       String
+  amount       Decimal  @db.Decimal(12, 2)
+  currency     String   @default("USD")
+  source       String   @default("TCGplayer")
+  referencedAt DateTime @map("referenced_at") @db.Timestamptz(3)
+
+  @@id([cardId, finish], map: "card_prices_pkey")
+  @@map("card_prices")
+  @@schema("catalog")
+}
+
 model CatalogSyncRun {
-  id             String            @id
-  mode           CatalogSyncMode
-  status         CatalogSyncStatus @default(queued)
-  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  startedAt      DateTime?         @map("started_at") @db.Timestamptz(3)
-  finishedAt     DateTime?         @map("finished_at") @db.Timestamptz(3)
-  counters       Json              @default("{}")
-  error          Json?
-  checkpoint     Json?
+  id         String            @id
+  mode       CatalogSyncMode
+  status     CatalogSyncStatus @default(queued)
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt  DateTime?         @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime?         @map("finished_at") @db.Timestamptz(3)
+  counters   Json              @default("{}")
+  error      Json?
+  checkpoint Json?
 
   @@index([createdAt, id], map: "sync_runs_created_id_idx")
   @@map("sync_runs")
@@ -122,28 +187,227 @@ model CatalogSyncRun {
 // sans cle etrangere vers auth.users. La contrainte quantity >= 1 (RM-INV-02)
 // est dans la migration car Prisma ne sait pas la decrire.
 model Item {
-  id           Int     @id @default(autoincrement())
-  userId       String  @db.Uuid
-  cardId       String
-  finish       Finish
-  quantity     Int
-  scanned      Boolean @default(false)
-  imageScanned String?
+  id             Int       @id @default(autoincrement())
+  userId         String    @db.Uuid
+  cardId         String
+  finish         Finish
+  quantity       Int
+  scanned        Boolean   @default(false)
+  imageScanned   Bytes?
+  // Date du dernier envoi de la photo ; null = pas de photo. Versionne `photoUrl`
+  // (P2A26E1-171) sans lire les octets. Toujours ecrit avec `imageScanned`.
+  photoUpdatedAt DateTime? @db.Timestamptz(3)
+  cover          Boolean   @default(false)
 
   card        Card         @relation(fields: [cardId], references: [id])
   binderCards BinderCard[]
+  tradeOffers TradeOffer[]
 
   @@unique([userId, cardId, finish])
+  @@unique([id, cardId])
   @@index([userId])
   @@map("items")
   @@schema("collection")
+}
+
+// P2A26E1-163 : une carte declaree disponible a l'echange. Le proprietaire est celui de la
+// possession (`item.userId`), la quantite offerte ne depasse pas le stock, une seule offre
+// active par possession (index partiel dans la migration). `revision` protege des
+// modifications faites depuis deux telephones. Contrat : `trade-offers` du frontend.
+enum TradeOfferStatus {
+  active
+  withdrawn
+
+  @@map("trade_offer_status")
+  @@schema("collection")
+}
+
+model TradeOffer {
+  id        String           @id @default(uuid()) @db.Uuid
+  itemId    Int              @map("item_id")
+  ownerId   String?          @map("owner_id") @db.Uuid
+  quantity  Int
+  revision  Int              @default(1)
+  status    TradeOfferStatus @default(active)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  item      Item            @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  owner     Profile?        @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  proposals TradeProposal[]
+
+  @@index([itemId])
+  @@index([ownerId])
+  @@index([status, createdAt, id])
+  @@map("trade_offers")
+  @@schema("collection")
+}
+
+enum FriendRequestStatus {
+  pending
+  accepted
+  rejected
+
+  @@map("friend_request_status")
+  @@schema("collection")
+}
+
+enum TradeProposalStatus {
+  pending
+  accepted
+  rejected
+  cancelled
+
+  @@map("trade_proposal_status")
+  @@schema("collection")
+}
+
+// Marketplace (P2A26E1-59, 164 a 169). Les comptes sont les profils (id = id du compte Auth).
+// Index partiel et CHECK : dans la migration seulement (Prisma ne sait pas les decrire).
+model FriendRequest {
+  id          String              @id @default(uuid()) @db.Uuid
+  senderId    String              @map("sender_id") @db.Uuid
+  recipientId String              @map("recipient_id") @db.Uuid
+  status      FriendRequestStatus @default(pending)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sender    Profile @relation("FriendRequestSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient Profile @relation("FriendRequestRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, status, createdAt, id], map: "friend_requests_recipient_status_idx")
+  @@index([senderId, status, createdAt, id], map: "friend_requests_sender_status_idx")
+  @@map("friend_requests")
+  @@schema("collection")
+}
+
+// Une amitie = une ligne, userLowId < userHighId (CHECK dans la migration).
+model Friendship {
+  userLowId  String   @map("user_low_id") @db.Uuid
+  userHighId String   @map("user_high_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  low  Profile @relation("FriendshipLow", fields: [userLowId], references: [id], onDelete: Cascade)
+  high Profile @relation("FriendshipHigh", fields: [userHighId], references: [id], onDelete: Cascade)
+
+  @@id([userLowId, userHighId])
+  @@index([userHighId])
+  @@map("friendships")
+  @@schema("collection")
+}
+
+model TradeProposal {
+  id          String              @id @default(uuid()) @db.Uuid
+  offerId     String              @map("offer_id") @db.Uuid
+  requesterId String              @map("requester_id") @db.Uuid
+  ownerId     String              @map("owner_id") @db.Uuid
+  quantity    Int
+  status      TradeProposalStatus @default(pending)
+  revision    Int                 @default(1)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  offer     TradeOffer          @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  requester Profile             @relation("ProposalRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  owner     Profile             @relation("ProposalOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  cards     TradeProposalCard[]
+
+  @@index([ownerId, status, createdAt, id], map: "trade_proposals_owner_status_idx")
+  @@index([requesterId, status, createdAt, id], map: "trade_proposals_requester_status_idx")
+  @@index([offerId])
+  @@map("trade_proposals")
+  @@schema("collection")
+}
+
+// Cartes proposees en retour : `itemId` est une reference privee (jamais montree), le reste est
+// l'instantane que voient les deux participants. Pas de relation vers Item (voir la migration).
+model TradeProposalCard {
+  id         String @id @default(uuid()) @db.Uuid
+  proposalId String @map("proposal_id") @db.Uuid
+  itemId     Int    @map("item_id")
+  cardId     String @map("card_id")
+  finish     Finish
+  quantity   Int
+
+  proposal TradeProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  card     Card          @relation(fields: [cardId], references: [id])
+
+  @@unique([proposalId, itemId], map: "trade_proposal_cards_proposal_item_key")
+  @@map("trade_proposal_cards")
+  @@schema("collection")
+}
+
+model InventoryImport {
+  id        String       @id @default(uuid()) @db.Uuid
+  userId    String       @db.Uuid
+  revision  Int          @default(1)
+  expiresAt DateTime     @db.Timestamptz(3)
+  snapshot  Json
+  result    Json?
+  event     ImportEvent?
+
+  @@index([expiresAt])
+  @@map("inventory_imports")
+  @@schema("collection")
+}
+
+// RM-HIS-01 a 07 : l'historique de collection est lu par `GET /history/events` (docs/api/history.md
+// du frontend), en lecture seule. Deux tables du schema `history`, UN seul flux : `import_events`
+// (un evenement par import confirme, RM-HIS-02) et `movement_events` (une acquisition, un retrait ou
+// une correction valide, RM-HIS-01). Les deux prennent leur `id` dans la MEME sequence
+// `history.event_id_seq` (migration 20261117090000 ; Prisma la lit comme `autoincrement()`) : un
+// identifiant n'est donc jamais partage par deux evenements, et l'ordre (date, puis id) reste
+// total sur les deux tables. `userId` vient de la session, sans cle etrangere vers auth.users.
+
+// One immutable history event per confirmed import batch, in the same transaction.
+model ImportEvent {
+  id         Int             @id @default(autoincrement())
+  userId     String          @db.Uuid
+  importId   String          @unique @db.Uuid
+  occurredAt DateTime        @default(now()) @db.Timestamptz(3)
+  summary    Json
+  batch      InventoryImport @relation(fields: [importId], references: [id], onDelete: Restrict)
+
+  @@index([userId, occurredAt, id], map: "import_events_userid_occurredat_id_idx")
+  @@map("import_events")
+  @@schema("history")
+}
+
+enum MovementType {
+  acquisition
+  removal
+  correction
+
+  @@schema("history")
+}
+
+// Un evenement par acquisition, retrait ou correction valide, ecrit dans la MEME transaction que la
+// mutation de l'inventaire (RM-HIS-03). Si la carte disparait, l'evenement reste (SetNull).
+model MovementEvent {
+  id             Int          @id @default(autoincrement())
+  userId         String       @db.Uuid
+  type           MovementType
+  occurredAt     DateTime     @default(now()) @db.Timestamptz(3)
+  cardId         String?
+  finish         Finish?
+  previousFinish Finish?
+  quantityDelta  Int?
+
+  card Card? @relation(fields: [cardId], references: [id], onDelete: SetNull)
+
+  @@index([userId, occurredAt, id])
+  @@index([userId, type, occurredAt, id])
+  @@map("movement_events")
+  @@schema("history")
 }
 
 model Binder {
   id       Int          @id @default(autoincrement())
   userId   String       @db.Uuid
   name     String
+  revision Int          @default(0)
   complete Boolean
+  color    String?
   cards    BinderCard[]
 
   @@index([userId])
@@ -154,15 +418,74 @@ model Binder {
 // RM-BND-03/10 : un classeur ne fait que pointer vers une possession et fixer
 // sa position. Aucune quantite ici.
 model BinderCard {
-  id       Int @id @default(autoincrement())
+  id       Int    @id @default(autoincrement())
   binderId Int
   itemId   Int
-  position Int @default(0)
+  cardId   String
+  position Int    @default(0)
 
   binder Binder @relation(fields: [binderId], references: [id], onDelete: Cascade)
-  item   Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item   Item   @relation(fields: [itemId, cardId], references: [id, cardId], onDelete: Cascade)
 
-  @@unique([binderId, itemId])
+  @@unique([binderId, cardId])
+  @@index([itemId, cardId])
   @@map("binder_cards")
   @@schema("collection")
+}
+
+// ---------------------------------------------------------------------------
+// Objectifs et wishlist (RM-GOL-01 a 12). Contrat : docs/api/goals-contract.md du
+// frontend. Une wishlist est un objectif de type `wishlist` : un seul stock de cartes
+// recherchees (RM-GOL-01), aucune table ni route separee. Aucune progression n'est
+// stockee : elle est recalculee a chaque lecture depuis l'inventaire (RM-GOL-12).
+// `userId` vient de la session, sans cle etrangere vers auth.users.
+enum GoalKind {
+  wishlist
+  set
+  custom
+
+  @@schema("goals")
+}
+
+// `high`, `medium`, `low` : Haute, Moyenne, Basse (RM-GOL-03).
+enum GoalPriority {
+  high
+  medium
+  low
+
+  @@schema("goals")
+}
+
+model Objective {
+  id     Int      @id @default(autoincrement())
+  userId String   @db.Uuid
+  name   String
+  kind   GoalKind
+  setId  String?
+
+  set   CatalogSet?     @relation(fields: [setId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  cards ObjectiveCard[]
+
+  @@index([userId])
+  @@index([setId])
+  @@map("objectives")
+  @@schema("goals")
+}
+
+// Une carte recherchee : carte + quantite cible + priorite (RM-GOL-03). Une meme carte
+// ne figure qu'une fois par objectif (RM-GOL-08). Elle ne cree aucune possession (RM-GOL-04).
+model ObjectiveCard {
+  id             Int          @id @default(autoincrement())
+  objectiveId    Int
+  cardId         String
+  targetQuantity Int          @default(1)
+  priority       GoalPriority @default(medium)
+
+  objective Objective @relation(fields: [objectiveId], references: [id], onDelete: Cascade)
+  card      Card      @relation(fields: [cardId], references: [id])
+
+  @@unique([objectiveId, cardId])
+  @@index([cardId])
+  @@map("objective_cards")
+  @@schema("goals")
 }

@@ -17,9 +17,22 @@ describe('CreateBinderPipe', () => {
     });
   });
 
+  it('defaults complete and normalizes a custom color', () => {
+    expect(pipe.transform({ name: 'A', color: '#123abc' })).toEqual({
+      name: 'A',
+      complete: false,
+      color: '#123ABC',
+    });
+  });
+
+  it('accepts a name of exactly 100 characters after trimming', () => {
+    const name = 'x'.repeat(100);
+    expect(pipe.transform({ name: ` ${name} ` }).name).toBe(name);
+  });
+
   it.each([
     ['an empty name', { name: ' ', complete: false }],
-    ['a missing complete', { name: 'A' }],
+    ['a trailing newline in the color', { name: 'A', color: '#123ABC\n' }],
     ['a non boolean complete', { name: 'A', complete: 'no' }],
     ['an unknown field', { name: 'A', complete: false, userId: 'x' }],
     ['a body that is not an object', null],

@@ -27,6 +27,13 @@ export interface CardView {
   isLocal: boolean;
 }
 
+// Carte du catalogue (`CatalogCardDto` du frontend) : la carte commune plus `isSecret`
+// (true, false, ou null quand le fournisseur ne le dit pas, RM-CAT-05). Les vues
+// d'inventaire n'ont pas ce champ ; les classeurs et les objectifs l'ajoutent a leur facon.
+export interface CatalogCardView extends CardView {
+  isSecret: boolean | null;
+}
+
 // RM-INV-03 / point A18 : `null` = disponibilite inconnue, la finition est
 // proposee ; seul un `false` explicite la retire. Les trois restent donc offertes
 // quand le fournisseur ne dit rien.
@@ -50,7 +57,8 @@ export function toCardView(card: CardRow): CardView {
     setId: card.setId,
     setName: card.set?.name ?? null,
     number: card.collectionNumber,
-    printedTotal: card.set?.total ?? null,
+    // The supplier's general total can include secret cards.
+    printedTotal: null,
     rarity: card.rarity,
     supertype: card.supertype,
     types: card.types,
@@ -60,4 +68,8 @@ export function toCardView(card: CardRow): CardView {
     availableFinishes: availableFinishesOf(card),
     isLocal: card.ownerId !== null,
   };
+}
+
+export function toCatalogCardView(card: CardRow): CatalogCardView {
+  return { ...toCardView(card), isSecret: card.isSecret };
 }

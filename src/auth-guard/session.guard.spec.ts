@@ -30,6 +30,8 @@ function contextFor(
   } as unknown as ExecutionContext;
 }
 
+const firstCall = { ensureOnce: jest.fn().mockResolvedValue(undefined) };
+
 function guardWith(
   session?: AuthenticatedSession,
   requiredRoles?: string[],
@@ -40,7 +42,11 @@ function guardWith(
     getAllAndOverride: (key: string) =>
       key === ROLES_KEY ? requiredRoles : undefined,
   } as unknown as Reflector;
-  return new SessionGuard(new FakeSessionLookup(sessions), reflector);
+  return new SessionGuard(
+    new FakeSessionLookup(sessions),
+    reflector,
+    firstCall,
+  );
 }
 
 async function statusOf(promise: Promise<unknown>): Promise<number> {
@@ -53,7 +59,11 @@ async function statusOf(promise: Promise<unknown>): Promise<number> {
 }
 
 describe('SessionGuard', () => {
-  const session: AuthenticatedSession = { userId: 'user-1', role: 'user' };
+  const session: AuthenticatedSession = {
+    userId: 'user-1',
+    username: 'Trainer',
+    role: 'user',
+  };
 
   it('puts the session on the request when the token is valid', async () => {
     const request: { session?: AuthenticatedSession } = {};
@@ -103,11 +113,46 @@ describe('SessionGuard', () => {
   });
 
   it('lets an admin through an admin-only route', async () => {
-    const admin: AuthenticatedSession = { userId: 'admin-1', role: 'admin' };
+    const admin: AuthenticatedSession = {
+      userId: 'admin-1',
+      username: 'Admin',
+      role: 'admin',
+    };
     const context = contextFor({ authorization: `Bearer ${TOKEN}` });
 
     await expect(
       guardWith(admin, ['admin']).canActivate(context),
     ).resolves.toBe(true);
+  });
+
+  describe('profile of the account', () => {
+    beforeEach(() => firstCall.ensureOnce.mockClear());
+
+    it('is created from the session once the token is valid', async () => {
+      const context = contextFor({ authorization: `Bearer ${TOKEN}` });
+
+      await guardWith(session).canActivate(context);
+
+      expect(firstCall.ensureOnce).toHaveBeenCalledWith(session);
+    });
+
+    it('is created even when the role is then refused', async () => {
+      const context = contextFor({ authorization: `Bearer ${TOKEN}` });
+
+      await statusOf(guardWith(session, ['admin']).canActivate(context));
+
+      expect(firstCall.ensureOnce).toHaveBeenCalledWith(session);
+    });
+
+    it('is not created without a valid token', async () => {
+      await statusOf(guardWith(session).canActivate(contextFor({})));
+      await statusOf(
+        guardWith(session).canActivate(
+          contextFor({ authorization: 'Bearer other-token-0123456789' }),
+        ),
+      );
+
+      expect(firstCall.ensureOnce).not.toHaveBeenCalled();
+    });
   });
 });

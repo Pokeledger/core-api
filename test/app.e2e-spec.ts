@@ -3,6 +3,10 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
+import {
+  CATALOG_QUEUE_EVENTS_TOKEN,
+  CATALOG_QUEUE_TOKEN,
+} from '../src/catalog/catalog-queue.service';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
@@ -12,7 +16,12 @@ describe('AppController (e2e)', () => {
     process.env.DATABASE_URL = 'postgresql://localhost:5432/pokeledger';
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(CATALOG_QUEUE_TOKEN)
+      .useValue(null)
+      .overrideProvider(CATALOG_QUEUE_EVENTS_TOKEN)
+      .useValue(null)
+      .compile();
 
     app = moduleFixture.createNestApplication();
     await app.init();

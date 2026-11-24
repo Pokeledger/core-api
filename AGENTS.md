@@ -40,8 +40,8 @@ vérification par requêtes API, doc et contrats à jour · ne jamais déclarer 
 ## Ce repo : `pokeledger-core-api`
 
 Core vérifie la session (`auth.sessions`, lecture seule), expose le métier (catalogue, inventaire, classeurs, objectifs, historique, statistiques, import/export,
-routes `/admin/*` réservées au rôle `admin`) et lit le catalogue dans la base locale. Règles métier : `RM-CAT`, `RM-SCN`, `RM-INV`,
-`RM-BND`, `RM-GOL`, `RM-HIS`, `RM-STA`, `RM-IMX`, `RM-ACC-14/15`. Le reste de ce fichier est propre à Core (en anglais).
+profils, amis, offres et propositions d'échange, routes `/admin/*` réservées au rôle `admin`) et lit le catalogue dans la base locale. Règles métier : `RM-CAT`, `RM-SCN`, `RM-INV`,
+`RM-BND`, `RM-GOL`, `RM-HIS`, `RM-STA`, `RM-IMX`, `RM-SOC`, `RM-SEC-04/06`, `RM-ACC-14/15`. Le reste de ce fichier est propre à Core (en anglais).
 
 
 ## Project context
@@ -57,8 +57,14 @@ Do not treat planned features as already implemented.
 
 - Auth and Core are separate NestJS deployments. Auth alone handles accounts,
   login, sessions and the `auth` PostgreSQL schema. Core must not write `auth.*`, must read
-  only `auth.sessions` (SELECT, never `auth.users`) and must not expose `/auth/*` endpoints.
-- Core handles catalog, collection, goals, history **and import/export (a Core module)**.
+  only `auth.sessions` and `auth.account_deletions` (SELECT, never `auth.users`) and must not expose `/auth/*` endpoints.
+  Account deletion (P2A26E1-199): Auth deletes the account and queues its id in `auth.account_deletions`;
+  `src/account-purge/` purges every Core row of that id once a minute (one transaction per account) and records it in
+  `collection.account_purges`. A new table holding a user id must be added to `AccountPurgeService.purgeUser` and to
+  `test/account-purge-db.e2e-spec.ts` (the test fails otherwise).
+- Core handles catalog, collection, goals, history, **import/export (a Core module)** and the **social marketplace**
+  (profiles, friends, trade offers, trade proposals: `src/profiles/`, `src/social/`, `src/friends/`, `src/trade-offers/`,
+  `src/trade-proposals/`).
   `catalog-sync` is a separate worker, not exposed over HTTP. **Core never calls Cardex**:
   it reads the local `catalog` schema and asks catalog-sync (Redis job `verify`) to check Cardex.
 - The target is one PostgreSQL database with domain schemas (`auth`, `catalog`,
@@ -67,18 +73,36 @@ Do not treat planned features as already implemented.
 - Core **owns** the `catalog`, `collection`, `goals` and `history` schemas and runs their migrations
   **with the `core_svc` role** (the workers' privileges rely on `DEFAULT PRIVILEGES FOR ROLE core_svc`).
   The Prisma schema holds a COPY of the catalog models of the catalog-sync repository (`Card`,
-  `CatalogSet`, `CatalogSyncRun`: keep it identical, `prisma migrate diff` must stay empty; catalog-sync
-  maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder` and
-  `BinderCard`. `collection.items` holds the single quantity, one row per (user, card, finish)
+  `CatalogSet`, `CardPrice`, `CatalogSyncRun`: keep it identical, `prisma migrate diff` must stay empty; catalog-sync
+  maintains the catalog migrations, which run before Core's) and the `collection` models `Item`, `Binder`, `BinderCard` and `InventoryImport`, the
+  `history` models `ImportEvent` and `MovementEvent`, and the `goals` models `Objective` and `ObjectiveCard` (a wishlist is an objective of kind
+  `wishlist`; progress is never stored, it is computed at every read). `collection.items` holds the single quantity, one row per (user, card, finish)
   (RM-INV-01, RM-BND-10); `binder_cards` is only a link plus a `position`. The inventory is the
-  virtual default binder (RM-BND-09): it has no row in `Binder`. Migrations run with
+  virtual default binder (RM-BND-09): it has no row in `Binder`. `history.movement_events` holds one
+  event per validated acquisition, removal or correction, written in the same transaction as the
+  mutation (RM-HIS-03), and `history.import_events` one per confirmed import (RM-HIS-02). Both take
+  their `id` from the same sequence `history.event_id_seq`, so an id is never shared and the order
+  (date, then id) stays total. `GET /history/events` (one controller, `src/history/`) reads both as one
+  flow; the contract is the frontend's `docs/api/history.md`.
+  The marketplace models also live in schema `collection` (migrations `20261118111000_add_profiles`,
+  `20261118120000_trade_offers`, `20261118130000_marketplace_social`): `Profile` (`id` = the Auth user id, **no SQL foreign key to
+  `auth.users`**; created on first use from the session, `username` copied from `auth.sessions`; `visibility`
+  `public` | `private`, default `private`; `displayName`, `contactMessage`, avatar bytes, `revision`), `FriendRequest`, `Friendship`
+  (one row per pair, `userLowId < userHighId`), `TradeOffer`, `TradeProposal` and `TradeProposalCard` (a snapshot of the cards
+  offered in return). Visibility is decided in one place, `SocialGraphService`: a public profile is seen by every signed-in account,
+  a private one by its friends, everyone sees their own; offers follow their owner's profile. **Nothing in the marketplace ever
+  changes `collection.items`** (an offer, a proposal or an acceptance never moves stock). A trade contact (`GET /trade-proposals/:id/contact`)
+  is shown only to the two participants of an **accepted** proposal and comes from Core's `Profile`, never from `auth.users`.
+  Contracts: the frontend's `docs/api/trades-contract.md`, `social-contract.md` and `profile-contract.md`; routes in `routes.md`.
+  Migrations run with
   `npm run migrate:deploy` (Docker target `migrate`) as `core_svc`, after catalog-sync's. The journal
   lives in schema `collection` and is created first by `prisma/init-migration-journal.sql`
   (Prisma otherwise fails with P3005 because `catalog` holds another history). Do not push a schema
   or introspect a shared database. Auth owns `auth.*`.
 - Core must authenticate requests with the bearer token: SHA-256 hash it, then
-  `SELECT user_id, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
-  (no row => 401). `user_id` is the business user ID. Never add a cross-service SQL foreign key to
+  `SELECT user_id, username, role FROM auth.sessions WHERE token_hash = $1 AND expires_at > now()`
+  (no row => 401). `user_id` is the business user ID; `username` is the account's pseudo, copied into the session
+  by Auth (immutable), so Core never needs `auth.users` (no email either). Never add a cross-service SQL foreign key to
   `auth.users`. Contract: infra docs 03 §6. No `JWT_SECRET` anymore. The guard lives in `src/auth-guard/`: in production `PgSessionLookup` reads `auth.sessions`
   (read-only); otherwise `MockSessionLookup` is used (tokens `mock-token-user-a` / `mock-token-user-b`,
   refused in production). The choice is made in `auth-guard.module.ts`. Never take a user id from the URL or body. The `SELECT` grant on `auth.sessions` comes
@@ -93,7 +117,11 @@ Do not treat planned features as already implemented.
   confirmed idempotent apply; merge only (never overwrite). The file format is still to be proven
   against an external app (see infra docs, RM-IMX-02). The only queue is `catalog-sync`
   (jobs `sync`, `verify`).
-- Prices, friends, history restore and push notifications are outside the MVP.
+- History restore and push notifications are outside the MVP. Friends, profiles, trade offers and trade proposals are implemented
+  (see above); **not implemented**: reading another account's binders or inventory (`GET /profiles/:id/binders`), the physical-exchange
+  confirmation (`completed`: no route, `status=completed` only returns an empty page) and any stock movement caused by an exchange. Prices exist only to estimate
+  the collection (`GET /collection/valuation`): Core reads `catalog.card_prices` (TCGplayer `market`,
+  USD, per finish, written by catalog-sync), never Cardex; no price tracking or history.
   Consult the architecture document before implementing new behavior.
 
 ## Development
