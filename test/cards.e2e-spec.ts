@@ -423,7 +423,7 @@ describe('Cards routes (e2e)', () => {
         AND: [
           { OR: visibility(MOCK_USER_A_ID) },
           {
-            collectionNumber: { equals: '136', mode: 'insensitive' },
+            collectionNumber: { endsWith: '136' },
             pokedexNumbers: { has: 133 },
             OR: [{ isSecret: false }, { isSecret: null }],
           },
@@ -500,11 +500,20 @@ describe('Cards routes (e2e)', () => {
       listArgs({
         AND: [
           { OR: visibility(MOCK_USER_A_ID) },
-          { collectionNumber: { equals: '136', mode: 'insensitive' } },
+          { collectionNumber: { endsWith: '136' } },
           { OR: [{ hasReverse: true }, { hasReverse: null }] },
         ],
       }),
     );
+  });
+
+  it.each(['136', '0136'])('accepts printed number %s over HTTP', async (number) => {
+    await request(app.getHttpServer())
+      .get(LIST)
+      .set(asA)
+      .query({ number })
+      .expect(200)
+      .expect({ items: [cardView], page: 1, pageSize: 20, total: 1 });
   });
 
   it.each(['finish=promo', 'finish=Holo', 'finish=', 'sort=id_desc', 'sort='])(

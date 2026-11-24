@@ -156,7 +156,8 @@ export class CardsService {
       SELECT (SELECT count(*) FROM matching) AS total,
         ARRAY(
           SELECT id FROM ranked
-          ORDER BY number_match DESC, exact_name DESC, name_similarity DESC,
+          ORDER BY (name_match AND number_match) DESC,
+            number_match DESC, exact_name DESC, name_similarity DESC NULLS LAST,
             fraction_match DESC, set_match DESC, dex_match DESC, id COLLATE "C"
           LIMIT ${pageSize} OFFSET ${offset}
         ) AS ids
@@ -194,7 +195,17 @@ export class CardsService {
     const visible: Prisma.CardWhereInput = {
       OR: [{ ownerId: null }, { ownerId: userId }],
     };
-    const criteria = buildCardWhere(filters);
+    const number = filters.number;
+    const numericNumber = number !== undefined && /^\d+$/.test(number)
+      ? number.replace(/^0+(?=\d)/, '')
+      : undefined;
+    const criteria = buildCardWhere({
+      ...filters,
+      number: numericNumber === undefined ? number : undefined,
+    });
+    if (numericNumber !== undefined) {
+      criteria.collectionNumber = { endsWith: numericNumber };
+    }
     // `AND` : `secret=false` et la finition utilisent chacun un `OR`.
     const conditions: Prisma.CardWhereInput[] = [
       visible,
@@ -225,10 +236,14 @@ export class CardsService {
       },
     });
     const matching = orderCards(
-      type === undefined
+      type === undefined && numericNumber === undefined
         ? candidates
-        : candidates.filter((card) =>
-            card.types.some((cardType) => cardType.toLowerCase() === type),
+        : candidates.filter(
+            (card) =>
+              (numericNumber === undefined ||
+                card.collectionNumber?.replace(/^0+(?=\d)/, '') === numericNumber) &&
+              (type === undefined ||
+                card.types.some((cardType) => cardType.toLowerCase() === type)),
           ),
       filters.sort,
     );
