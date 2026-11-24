@@ -80,6 +80,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       findFirst: jest.fn(),
       aggregate: jest.fn(),
       create: jest.fn(),
+      deleteMany: jest.fn(),
     },
     movementEvent: { create: jest.fn(), findMany: jest.fn() },
     $transaction: jest.fn(),
@@ -848,6 +849,162 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       await http.put('/binders/9/order').set(asB).send(body).expect(404);
       await http.put('/binders/9/order').send(body).expect(401);
       expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('binder writes with expectedRevision (P2A26E1-187)', () => {
+    const version = { 'X-PokeLedger-Binders-Version': '2' };
+    const detail = {
+      id: 9,
+      name: 'My binder',
+      color: null,
+      revision: 8,
+      cards: [],
+    };
+
+    it('creates a binder: raw row without the header, v2 detail with it', async () => {
+      prisma.binder.create.mockResolvedValue({ id: 9, name: 'My binder' });
+      prisma.binder.findFirst.mockResolvedValue({ ...detail, revision: 0 });
+      const http = request(app.getHttpServer());
+
+      const legacy = await http
+        .post('/binders')
+        .set(asA)
+        .send({ name: 'My binder' })
+        .expect(201);
+      expect(legacy.body).toEqual({ id: 9, name: 'My binder' });
+      const v2 = await http
+        .post('/binders')
+        .set(asA)
+        .set(version)
+        .send({ name: 'My binder' })
+        .expect(201);
+      expect(v2.body).toMatchObject({
+        id: '9',
+        revision: 0,
+        sort: 'custom',
+        entries: [],
+      });
+      await http
+        .post('/binders')
+        .set(asA)
+        .send({ name: 'x', expectedRevision: 0 })
+        .expect(400);
+    });
+
+    it('PUT accepts expectedRevision, answers 409 when stale, 404 when hidden', async () => {
+      const http = request(app.getHttpServer());
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+      prisma.binder.findFirst.mockResolvedValue(detail);
+
+      const ok = await http
+        .put('/binders/9')
+        .set(asA)
+        .set(version)
+        .send({ name: 'Renamed', expectedRevision: 7 })
+        .expect(200);
+      expect(ok.body).toMatchObject({ id: '9', revision: 8, sort: 'custom' });
+      expect(prisma.binder.updateMany).toHaveBeenCalledWith({
+        where: { id: 9, userId: MOCK_USER_A_ID, revision: 7 },
+        data: { name: 'Renamed' },
+      });
+
+      prisma.binder.updateMany.mockResolvedValue({ count: 0 });
+      prisma.binder.findFirst.mockResolvedValue({ id: 9 });
+      const conflict = await http
+        .put('/binders/9')
+        .set(asA)
+        .send({ name: 'Late', expectedRevision: 1 })
+        .expect(409);
+      expect(conflict.body).toMatchObject({ code: 'REVISION_CONFLICT' });
+
+      prisma.binder.findFirst.mockResolvedValue(null);
+      await http
+        .put('/binders/9')
+        .set(asB)
+        .send({ name: 'Late', expectedRevision: 1 })
+        .expect(404);
+      await http
+        .put('/binders/9')
+        .send({ name: 'Late', expectedRevision: 1 })
+        .expect(401);
+      await http
+        .put('/binders/9')
+        .set(asA)
+        .send({ expectedRevision: 1 })
+        .expect(400);
+    });
+
+    it('POST items: v2 detail, 409 when stale, 409 CARD_ALREADY_IN_BINDER without writing', async () => {
+      const http = request(app.getHttpServer());
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+      prisma.binder.findFirst.mockResolvedValue(detail);
+      prisma.item.findFirst.mockResolvedValue({ cardId: CARD.id });
+      prisma.binderCard.findFirst.mockResolvedValue(null);
+      prisma.binderCard.aggregate.mockResolvedValue({
+        _max: { position: null },
+      });
+      prisma.binderCard.create.mockResolvedValue({ id: 1, itemId: 4 });
+
+      const ok = await http
+        .post('/binders/9/items')
+        .set(asA)
+        .set(version)
+        .send({ itemId: 4, expectedRevision: 7 })
+        .expect(201);
+      expect(ok.body).toMatchObject({ id: '9', revision: 8, sort: 'custom' });
+
+      prisma.binderCard.create.mockClear();
+      prisma.binderCard.findFirst.mockResolvedValue({ id: 2, itemId: 5 });
+      const duplicate = await http
+        .post('/binders/9/items')
+        .set(asA)
+        .send({ itemId: 4, expectedRevision: 8 })
+        .expect(409);
+      expect(duplicate.body.code).toBe('CARD_ALREADY_IN_BINDER');
+
+      prisma.binder.updateMany.mockResolvedValue({ count: 0 });
+      prisma.binder.findFirst.mockResolvedValue({ id: 9 });
+      const stale = await http
+        .post('/binders/9/items')
+        .set(asA)
+        .send({ itemId: 4, expectedRevision: 1 })
+        .expect(409);
+      expect(stale.body.code).toBe('REVISION_CONFLICT');
+      expect(prisma.binderCard.create).not.toHaveBeenCalled();
+    });
+
+    it('DELETE items: expectedRevision in the query, 409 when stale, 400 when invalid', async () => {
+      const http = request(app.getHttpServer());
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
+      prisma.binderCard.deleteMany.mockResolvedValue({ count: 1 });
+      prisma.binder.findFirst.mockResolvedValue({ ...detail, revision: 9 });
+
+      await http
+        .delete('/binders/9/items/4?expectedRevision=8')
+        .set(asA)
+        .expect(200, { deleted: true });
+      const v2 = await http
+        .delete('/binders/9/items/4?expectedRevision=8')
+        .set(asA)
+        .set(version)
+        .expect(200);
+      expect(v2.body).toMatchObject({ id: '9', revision: 9, sort: 'custom' });
+      await http.delete('/binders/9/items/4').set(asA).expect(200);
+
+      prisma.binderCard.deleteMany.mockClear();
+      await http
+        .delete('/binders/9/items/4?expectedRevision=abc')
+        .set(asA)
+        .expect(400);
+      prisma.binder.updateMany.mockResolvedValue({ count: 0 });
+      prisma.binder.findFirst.mockResolvedValue({ id: 9 });
+      const stale = await http
+        .delete('/binders/9/items/4?expectedRevision=1')
+        .set(asA)
+        .expect(409);
+      expect(stale.body.code).toBe('REVISION_CONFLICT');
+      expect(prisma.binderCard.deleteMany).not.toHaveBeenCalled();
     });
   });
 
