@@ -45,7 +45,7 @@ Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
 | `GET /catalogue/cards/match` | Alias de la correspondance du scan |
 | `GET /catalogue/cards/:id` | Alias du détail d'une carte |
 | `GET /catalog/rarities` | `200` avec `{ items: [{ name, rank }] }`, sans pagination |
-| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, releaseDate, supported }] }`, sans pagination |
+| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, total, releaseDate, supported }] }`, sans pagination |
 | `GET /pokemon` | `200` : `{ items: [{ nationalPokedexNumber, name }] }`, trié par numéro, sans pagination |
 
 La liste des cartes accepte `name`, `setId`, `supertype`, `rarity`, `number`,

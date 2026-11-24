@@ -6,7 +6,9 @@ import type { SetFilters } from './set-filters.pipe';
 export interface CardSetListItem {
   id: string;
   name: string;
-  printedTotal: number;
+  printedTotal: number | null;
+  /** Supplier total including any secret cards; preserves the original total semantics. */
+  total: number;
   /** `YYYY-MM-DD`, ou `null` quand la source n'en donne pas. */
   releaseDate: string | null;
   supported: boolean;
@@ -26,7 +28,9 @@ export class SetsService {
     const items = sets.map(({ id, name, total, releaseDate }) => ({
       id,
       name,
-      printedTotal: total,
+      // Supplier total is not a verified base-only printed total.
+      printedTotal: null,
+      total,
       releaseDate: releaseDate ? releaseDate.toISOString().slice(0, 10) : null,
       // RM-CAT-09: CatalogSet n'a pas de statut de prise en charge.
       // Toutes les extensions du catalogue local sont exposées comme prises en charge.

@@ -181,7 +181,7 @@ existante.
 | `GET /catalogue/cards`, `/catalogue/cards/match`, `/catalogue/cards/:id` | Alias des trois routes de catalogue ci-dessus | Session |
 | `POST /collection/items` | Ajoute une carte à l'inventaire (`cardId`, `finish`, `quantity`, `scanned` facultatif) ; la quantité s'additionne si la carte et la finition existent déjà | Session |
 | `POST /collection/items/local` | Crée ou réutilise une carte locale et l'ajoute à l'inventaire (`name`, `number`, `setId`, `finish`, `quantity`) | Session |
-| `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `releaseDate`, `supported`) ; filtre `name`, tri `sort` | Session |
+| `GET /sets` | Liste non paginée des extensions (`id`, `name`, `printedTotal`, `total`, `releaseDate`, `supported`) ; filtre `name`, tri `sort` | Session |
 | `GET /pokemon` | Espèces Pokémon du catalogue (`nationalPokedexNumber`, `name`), filtres `name` et `nationalPokedexNumber`, non paginée ; détail dans [routes.md](routes.md) | Session |
 | `GET /collection/items` | Liste paginée de l'inventaire avec les doubles (`quantity - 1`, par carte et finition) | Session |
 | `GET /collection/sets` | Inventaire par extension : une ligne par extension, paginée, avec ses premières cartes | Session |
@@ -300,8 +300,12 @@ curl 'http://localhost:3000/catalog/cards/swsh3-136' -H "Authorization: Bearer $
 ```
 
 `GET /sets` lit directement `catalog.sets`, sans dépendre des cartes associées :
-une extension sans carte apparaît aussi dans la liste. `printedTotal` reprend
-`CatalogSet.total`; `releaseDate` est la date de sortie `AAAA-MM-JJ` (`catalog.sets.release_date`),
+une extension sans carte apparaît aussi dans la liste. `total` reprend le total
+général de Cardex, qui peut inclure des cartes secrètes. `printedTotal` vaut
+`null` sur les extensions et les fiches de carte tant que le catalogue ne dispose
+pas d’une source fiable pour le total imprimé hors secrètes. Par exemple, une
+extension peut renvoyer `{"id":"example","total":201,"printedTotal":null}`.
+`releaseDate` est la date de sortie `AAAA-MM-JJ` (`catalog.sets.release_date`),
 `null` si la source n'en donne pas. `?name=` garde les extensions dont le nom contient le texte (sans casse).
 `?sort=release_date_desc` (défaut) met les plus récentes d'abord et les dates inconnues à la fin ;
 `?sort=name_asc` trie par nom sans casse. À critère égal : nom, puis `id`.

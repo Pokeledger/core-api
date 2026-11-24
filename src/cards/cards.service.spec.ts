@@ -79,7 +79,7 @@ describe('CardsService', () => {
         expect.objectContaining({
           id: 'fraction',
           setName: 'Base',
-          printedTotal: 102,
+          printedTotal: null,
         }),
         expect.objectContaining({ id: 'set' }),
       ],
@@ -182,7 +182,7 @@ describe('CardsService', () => {
     expect(page.items.map(({ id }) => id)).toEqual(['base1-1', 'base1-10']);
     expect(page.items[0]).toMatchObject({
       setName: 'Base',
-      printedTotal: 102,
+      printedTotal: null,
       number: '1',
       isLocal: false,
       isSecret: null,
