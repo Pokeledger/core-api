@@ -481,3 +481,9 @@ et export partagé est disponible sur cette branche. Contrats et preuves :
 
 La restauration de l'historique et les notifications push sont hors MVP.
 Les prix ne servent qu'à l'estimation de la collection : pas de suivi ni d'historique de prix.
+
+### Portail admin — P2A26E1-206
+
+Le dépôt séparé `pokeledger-admin` vérifie chaque accès protégé via
+`GET /admin/session` (session valide, rôle admin, lecture seule de `auth.sessions`).
+Contrat détaillé dans `routes.md`. Aucun accès SQL n’est accordé au portail.

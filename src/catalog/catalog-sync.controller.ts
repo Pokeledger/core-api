@@ -3,14 +3,17 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   NotFoundException,
   Param,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { AdminRoleGuard, SessionAuthGuard } from '../auth/session-auth.guard';
+import type { AuthenticatedRequest } from '../auth/session-auth.guard';
 import {
   CatalogQueueService,
   VerifyRequest,
@@ -98,5 +101,17 @@ export class CatalogSyncController {
       throw new NotFoundException('Catalog sync run not found');
     }
     return run;
+  }
+}
+
+// P2A26E1-206 : lecture seule, même garde SQL que les opérations admin.
+// Le portail ne reçoit aucun droit SQL et ne prolonge jamais la session.
+@Controller('admin/session')
+@UseGuards(SessionAuthGuard, AdminRoleGuard)
+export class AdminSessionController {
+  @Get()
+  @Header('Cache-Control', 'no-store')
+  current(@Req() request: AuthenticatedRequest) {
+    return { userId: request.user!.userId, role: request.user!.role };
   }
 }
