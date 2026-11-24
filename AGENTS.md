@@ -57,7 +57,11 @@ Do not treat planned features as already implemented.
 
 - Auth and Core are separate NestJS deployments. Auth alone handles accounts,
   login, sessions and the `auth` PostgreSQL schema. Core must not write `auth.*`, must read
-  only `auth.sessions` (SELECT, never `auth.users`) and must not expose `/auth/*` endpoints.
+  only `auth.sessions` and `auth.account_deletions` (SELECT, never `auth.users`) and must not expose `/auth/*` endpoints.
+  Account deletion (P2A26E1-199): Auth deletes the account and queues its id in `auth.account_deletions`;
+  `src/account-purge/` purges every Core row of that id once a minute (one transaction per account) and records it in
+  `collection.account_purges`. A new table holding a user id must be added to `AccountPurgeService.purgeUser` and to
+  `test/account-purge-db.e2e-spec.ts` (the test fails otherwise).
 - Core handles catalog, collection, goals, history, **import/export (a Core module)** and the **social marketplace**
   (profiles, friends, trade offers, trade proposals: `src/profiles/`, `src/social/`, `src/friends/`, `src/trade-offers/`,
   `src/trade-proposals/`).

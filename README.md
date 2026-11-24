@@ -407,6 +407,14 @@ chaque jour. Il est activé par défaut et peut être désactivé avec
 
 Tous les services Core et catalog-sync doivent partager le même `REDIS_URL`.
 
+### Purge des comptes supprimés (P2A26E1-199)
+
+Auth supprime le compte (`DELETE /auth/account`) et inscrit son id dans `auth.account_deletions`. Toutes les
+minutes, `src/account-purge/` lit cette file (`SELECT` seulement, droit accordé par la migration d'Auth), supprime
+toutes les lignes de Core de ce compte, une transaction par compte, et note la purge dans `collection.account_purges`.
+Un échec est rejoué au passage suivant ; tant qu'Auth n'a pas créé la table, le passage échoue sans rien casser.
+`ACCOUNT_PURGE_ENABLED=false` coupe le job. Aucune route.
+
 ## Commandes de développement
 
 ```sh

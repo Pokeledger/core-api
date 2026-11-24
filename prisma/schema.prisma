@@ -38,6 +38,16 @@ model Profile {
   @@schema("collection")
 }
 
+// P2A26E1-199 : un compte supprimé dont Core a purgé les données (user_id de auth.account_deletions,
+// sans clé étrangère vers auth). Écrite dans la même transaction que la purge.
+model AccountPurge {
+  userId   String   @id @map("user_id") @db.Uuid
+  purgedAt DateTime @default(now()) @map("purged_at") @db.Timestamptz(3)
+
+  @@map("account_purges")
+  @@schema("collection")
+}
+
 // RM-INV-03 : trois finitions seulement (decision client, pas de promo).
 enum Finish {
   normal
