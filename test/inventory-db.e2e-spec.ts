@@ -131,6 +131,80 @@ describeDb('Inventory against a real PostgreSQL', () => {
     );
   });
 
+  it('lists every binder for the card picker and only the possessions of the requested card (P2A26E1-188)', async () => {
+    const user = randomUUID();
+    const other = randomUUID();
+    const eeveeNormal = await add(user, 'swsh3-136', 'normal');
+    const eeveeHolo = await add(user, 'swsh3-136', 'holo');
+    const eeveeVmax = await add(user, 'swsh3-201', 'holo');
+    const bulbasaur = await add(user, 'sv1-1', 'normal');
+    const otherEevee = await add(other, 'swsh3-136', 'normal');
+
+    const a = await binders.create(user, { name: 'A', complete: false });
+    const b = await binders.create(user, { name: 'B', complete: false });
+    const c = await binders.create(user, { name: 'C', complete: false });
+    const d = await binders.create(user, { name: 'D', complete: false });
+    const foreign = await binders.create(other, {
+      name: 'Autre',
+      complete: false,
+    });
+    await binders.linkItem(user, a.id, Number(eeveeHolo.id));
+    await binders.linkItem(user, a.id, Number(bulbasaur.id));
+    // B : une autre version d'Eevee (VMAX), pas la carte demandée.
+    await binders.linkItem(user, b.id, Number(eeveeVmax.id));
+    await binders.linkItem(user, d.id, Number(eeveeNormal.id));
+    await binders.linkItem(other, foreign.id, Number(otherEevee.id));
+
+    const summaries = await binders.listSummaries(user, {
+      cardId: 'swsh3-136',
+    });
+    expect(summaries.items).toEqual([
+      expect.objectContaining({
+        id: String(a.id),
+        cardCount: 2,
+        possessionIds: [eeveeHolo.id],
+      }),
+      expect.objectContaining({
+        id: String(b.id),
+        cardCount: 1,
+        possessionIds: [],
+      }),
+      expect.objectContaining({
+        id: String(c.id),
+        cardCount: 0,
+        possessionIds: [],
+      }),
+      expect.objectContaining({
+        id: String(d.id),
+        cardCount: 1,
+        possessionIds: [eeveeNormal.id],
+      }),
+    ]);
+
+    // Sans cardId : mêmes classeurs, possessionIds vide.
+    expect(
+      (await binders.listSummaries(user, {})).items.map((s) => [
+        s.id,
+        s.possessionIds,
+      ]),
+    ).toEqual([a, b, c, d].map(({ id }) => [String(id), []]));
+    // Le filtre de nom s'applique toujours, sans exclure selon la carte.
+    expect(
+      (
+        await binders.listSummaries(user, { cardId: 'swsh3-136', name: 'c' })
+      ).items.map((s) => s.id),
+    ).toEqual([String(c.id)]);
+    // L'autre compte ne voit que son classeur, avec sa possession à lui.
+    expect(
+      (await binders.listSummaries(other, { cardId: 'swsh3-136' })).items,
+    ).toEqual([
+      expect.objectContaining({
+        id: String(foreign.id),
+        possessionIds: [otherEevee.id],
+      }),
+    ]);
+  });
+
   it('increments binder metadata revision once on changes and keeps it on no-ops', async () => {
     const user = randomUUID();
     const binder = await binders.create(user, {
