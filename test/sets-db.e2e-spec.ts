@@ -87,7 +87,7 @@ describeDb('GET /sets against a real PostgreSQL', () => {
     expect(items.items.map((s) => s.id)).toEqual(['sets-db-pct']);
   });
 
-  it('returns the catalog fixtures with their printed total and a null date', async () => {
+  it('preserves the supplier total with unknown printed total and date', async () => {
     const { items } = await sets.findAll({
       sort: 'name_asc',
       name: 'Darkness',
@@ -97,7 +97,8 @@ describeDb('GET /sets against a real PostgreSQL', () => {
       {
         id: 'swsh3',
         name: 'Darkness Ablaze',
-        printedTotal: 201,
+        printedTotal: null,
+        total: 201,
         releaseDate: null,
         supported: true,
       },

@@ -55,6 +55,14 @@ Routes en lecture seule, avec session Bearer :
 - `GET /profiles/{profileId}/binders/{binderId}?page=1&pageSize=30` renvoie le nom et les entrées paginées dans l'ordre du propriétaire. Chaque entrée expose la carte catalogue, la finition et le chemin de la photo si disponible.
 - `GET /profiles/{profileId}/binders/{binderId}/entries/{entryId}/photo` revérifie les droits et renvoie l'image avec `Cache-Control: private, no-store`. Le client doit résoudre le chemin contre l'URL de Core et transmettre la session à cette route.
 
+Dans un classeur partagé, `photoUrl` est un chemin relatif à la base Core,
+par exemple `profiles/00000000-0000-4000-8000-000000000001/binders/3/entries/4/photo`.
+La route directe de la possession utilise la base publique Core et peut inclure
+`?v=1763553600000` pour distinguer les versions de la photo. La résolution des
+URL préserve les paramètres de requête. La session accompagne uniquement les
+requêtes de photos vers l’origine Core autorisée. Après suppression de la photo,
+une lecture de l’ancienne URL par un compte autorisé renvoie `404 PHOTO_NOT_FOUND`.
+
 Chaque appel vérifie l'accès au profil. Un profil inaccessible renvoie `404 PROFILE_NOT_FOUND`. Le détail d'un classeur absent ou rattaché à un autre profil renvoie `404 BINDER_NOT_FOUND`. Les réponses visiteurs excluent les informations de contact, les identifiants de possession et les données de stock.
 
 La pagination démarre à 1, avec 20 résultats par défaut et 100 au maximum.

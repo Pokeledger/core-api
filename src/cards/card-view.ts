@@ -57,7 +57,8 @@ export function toCardView(card: CardRow): CardView {
     setId: card.setId,
     setName: card.set?.name ?? null,
     number: card.collectionNumber,
-    printedTotal: card.set?.total ?? null,
+    // The supplier's general total can include secret cards.
+    printedTotal: null,
     rarity: card.rarity,
     supertype: card.supertype,
     types: card.types,

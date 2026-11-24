@@ -554,7 +554,7 @@ describe('ItemsService.list', () => {
       card: expect.objectContaining({
         id: 'swsh3-136',
         setName: 'Darkness Ablaze',
-        printedTotal: 189,
+        printedTotal: null,
         number: '136',
         nationalPokedexNumbers: [133],
         availableFinishes: ['normal', 'holo', 'reverse'],

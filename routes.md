@@ -45,7 +45,7 @@ Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
 | `GET /catalogue/cards/match` | Alias de la correspondance du scan |
 | `GET /catalogue/cards/:id` | Alias du détail d'une carte |
 | `GET /catalog/rarities` | `200` avec `{ items: [{ name, rank }] }`, sans pagination |
-| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, releaseDate, supported }] }`, sans pagination |
+| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, total, releaseDate, supported }] }`, sans pagination |
 | `GET /pokemon` | `200` : `{ items: [{ nationalPokedexNumber, name }] }`, trié par numéro, sans pagination |
 
 La liste des cartes accepte `name`, `setId`, `supertype`, `rarity`, `number`,
@@ -54,7 +54,8 @@ sont combinés ; la pagination vaut par défaut `page=1`, `pageSize=20`, avec un
 maximum de 100 éléments par page. `setId=personal` cible les cartes locales.
 `finish` (`normal`, `holo` ou `reverse`) garde les cartes offertes dans cette finition
 (`availableFinishes` la contient). `number` est le numéro imprimé de la carte, sans le total,
-en égalité sans casse. `sort` vaut `relevance` (défaut) ou `name_asc` (nom sans casse, puis
+en égalité sans casse. Les zéros initiaux sont ignorés pour les numéros entièrement
+numériques (`1` et `001` sont équivalents). `sort` vaut `relevance` (défaut) ou `name_asc` (nom sans casse, puis
 identifiant) ; sans `sort`, l'ordre est naturel : extension, puis numéro de collection
 numérique (2 avant 10), puis identifiant. Une valeur invalide donne `400`. Chaque carte du
 catalogue porte `isSecret` (`true`, `false` ou `null` si le fournisseur ne le dit pas).
