@@ -101,6 +101,45 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
     ).toEqual(['cdb-scan-both', 'cdb-scan-number']);
   });
 
+  it('ranks an explicit fraction without favoring the supplier set total', async () => {
+    await prisma.$executeRaw`
+      INSERT INTO catalog.sets (id, name, series, total)
+      VALUES ('cdb-denominator-set', 'Scan Set', 'Test', 12)`;
+    await insert('cdb-denominator-a-fallback', null, '025', 'ScanDenominator', [
+      true,
+      false,
+      false,
+    ]);
+    await insert(
+      'cdb-denominator-b-set-total',
+      'cdb-denominator-set',
+      '25',
+      'ScanDenominator',
+      [true, false, false],
+    );
+    await insert('cdb-denominator-c-fraction', null, '025/012', 'ScanDenominator', [
+      true,
+      false,
+      false,
+    ]);
+
+    const result = await cards.match(
+      USER,
+      { name: 'ScanDenominator', collectorNumber: '025/12' },
+      { page: 1, pageSize: 100 },
+    );
+
+    expect(
+      result.items
+        .map(({ id }) => id)
+        .filter((id) => id.startsWith('cdb-denominator-')),
+    ).toEqual([
+      'cdb-denominator-c-fraction',
+      'cdb-denominator-a-fallback',
+      'cdb-denominator-b-set-total',
+    ]);
+  });
+
   it('finds the cards offered in a finish: an unknown availability (null) stays offered', async () => {
     const find = (finish: 'normal' | 'holo' | 'reverse') =>
       idsOf({ setId: 'cdb1', finish, pageSize: 100 });
