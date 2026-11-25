@@ -1474,4 +1474,24 @@ describe('ItemsService photos', () => {
     });
     expect(view).toMatchObject({ id: '1', photoUrl: null });
   });
+
+  it('returns a relative photoUrl even without CORE_PUBLIC_URL', async () => {
+    const saved = process.env.CORE_PUBLIC_URL;
+    delete process.env.CORE_PUBLIC_URL;
+    try {
+      const { prisma, service } = setup();
+      prisma.item.updateMany.mockResolvedValue({ count: 1 });
+      prisma.item.findFirst.mockResolvedValue(
+        row({ photoUpdatedAt: photoDate }),
+      );
+
+      const view = await service.updatePhoto(USER_A, 1, image);
+
+      expect(view.photoUrl).toBe(
+        `collection/items/1/photo?v=${photoDate.getTime()}`,
+      );
+    } finally {
+      if (saved !== undefined) process.env.CORE_PUBLIC_URL = saved;
+    }
+  });
 });
