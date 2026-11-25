@@ -47,6 +47,7 @@ un `{ "field", "code" }` pour certaines erreurs de champ (contrat Android, `docs
 | `409` | `CONFLICT` | carte retirée du catalogue ; carte locale qui existe déjà au catalogue |
 | `413` | `PHOTO_TOO_LARGE` | photo supérieure à 5 Mio |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | photo qui n'est pas un vrai JPEG, PNG ou WebP (type déclaré refusé, ou contenu qui ne correspond pas) |
+| `429` | `TOO_MANY_REQUESTS` | plus de 30 vérifications Cardex en une minute pour ce compte (en-tête `Retry-After` en secondes) ; catalog-sync n'a pas été appelé |
 | `503` | `SERVICE_UNAVAILABLE` | vérification du catalogue impossible (panne, quota, délai de 3 s dépassé) |
 | `500` | `INTERNAL_ERROR` | erreur inattendue, sans détail |
 
@@ -78,16 +79,17 @@ Forme lue par l'application Android (`PossessionDto`) :
   "finish": "holo",
   "quantity": 5,
   "duplicates": 4,
-  "photoUrl": "https://core.example.com/collection/items/12/photo?v=1763553600000",
+  "photoUrl": "collection/items/12/photo?v=1763553600000",
   "scanned": false,
   "cover": false
 }
 ```
 
-`photoUrl` est `null` sans photo personnelle. Sinon c'est l'URL **absolue** de
-`GET /collection/items/:id/photo`, construite avec `CORE_PUBLIC_URL` (voir plus bas), suivie de `?v=` et de la date d'envoi
-de la photo en millisecondes : l'URL change à chaque remplacement, donc l'application ne garde
-jamais une ancienne image en cache. Sans `CORE_PUBLIC_URL` valide, `photoUrl` vaut `null`.
+`photoUrl` est `null` sans photo personnelle. Sinon c'est le chemin **relatif** de
+`GET /collection/items/:id/photo`, sans `/` initial (`collection/items/7/photo?v=1763553600000`), suivi de `?v=` et de la date d'envoi
+de la photo en millisecondes : le chemin change à chaque remplacement, donc l'application ne garde
+jamais une ancienne image en cache. `photoUrl` est un chemin relatif à l'adresse de Core, comme les photos des classeurs partagés ;
+il ne dépend d'aucun réglage (la variable `CORE_PUBLIC_URL` n'existe plus).
 Le même `photoUrl` est dans toutes les lectures de possession (inventaire, rayons, ajout, modification,
 couverture, photo) et dans `possession` du détail de classeur v2.
 
@@ -299,9 +301,8 @@ route, donc elle accepte aussi WebP et ses refus portent les mêmes codes (`413 
 `415 UNSUPPORTED_MEDIA_TYPE`, et `400` si la partie `photo` manque). Elle est dépréciée : l'application
 utilise `PUT /collection/items/:id/photo`.
 
-**Adresse publique** : la variable d'environnement `CORE_PUBLIC_URL` (par exemple `https://core.example.com`,
-sans valeur par défaut) donne la base des URL absolues de `photoUrl`. L'application n'affiche que
-`https://` ou la route privée de son Core.
+**Adresse** : `photoUrl` est un chemin relatif ; l'application le joint à l'adresse de Core qu'elle utilise déjà
+(photos des classeurs partagés : même principe). Core n'a plus besoin de connaître sa propre adresse publique.
 
 Lors d'une fusion de finitions, la photo unique est conservée. Si les deux
 possessions ont une photo, la fusion est refusée (`409`) : il faut d'abord supprimer

@@ -38,7 +38,7 @@ Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
 
 | Méthode et route | Réponse |
 | --- | --- |
-| `GET /catalog/cards` | `200` : page `{ items, page, pageSize, total }` |
+| `GET /catalog/cards` | `200` : page `{ items, page, pageSize, total }` ; `429` si la recherche précise dépasse 30 vérifications Cardex par minute et par compte (en-tête `Retry-After`) |
 | `GET /catalog/cards/match` | `200` : page de correspondances du scan |
 | `GET /catalog/cards/:id` | `200` : carte ; `404 CARD_NOT_FOUND` si absente ou inaccessible |
 | `GET /catalogue/cards` | Alias de la liste de cartes |
@@ -67,6 +67,15 @@ raretés les plus rares d’abord, puis les raretés non classées par nom.
 Chaque `name` est utilisable dans le filtre `rarity`, qui compare les noms
 par égalité sans distinction de casse, comme le catalogue Android simulé.
 `Rare`, `Rare Holo` et `Rare Holo VMAX` sont donc trois choix distincts.
+
+Recherche précise vérifiée auprès de Cardex : quand `GET /catalog/cards`, à la
+page 1, ne trouve aucune carte et que `setId`, `name` et `number` sont tous
+fournis (non vides), Core demande à `catalog-sync` de vérifier la carte chez
+Cardex (3 s au plus), puis refait la même recherche une seule fois. `absent`
+rend la page vide `200` comme avant ; une panne, un quota ou un délai rend
+`503` (jamais une page vide). Aucune vérification pour une autre page, une
+recherche avec résultat, le scan (`collectorNumber`, `pokedexNumber`) ni
+`GET /catalog/cards/match`. Le format de réponse ne change pas.
 
 `GET /catalog/cards/match` accepte uniquement `name`, `collectorNumber`
 (`numéro/total`), `pokedexNumber` (entier de 1 à 1500), `page` et `pageSize`.
@@ -104,8 +113,8 @@ Une possession correspond à une carte et une finition (`normal`, `holo` ou
 
 | Méthode et route | Corps ou paramètres | Réponse |
 | --- | --- | --- |
-| `POST /collection/items` | `cardId`, `finish`, `quantity` ; `scanned` facultatif | `201` si créée, `200` si cumulée ; possession résultante |
-| `POST /collection/items/local` | `name`, `number`, `setId`, `finish`, `quantity` ; `scanned` facultatif | `201` : possession locale ; nouvelle carte créée uniquement après confirmation d'absence par catalog-sync, carte existante réutilisée sans vérification |
+| `POST /collection/items` | `cardId`, `finish`, `quantity` ; `scanned` facultatif | `201` si créée, `200` si cumulée ; possession résultante ; `429` si la carte est absente de la base et que le compte dépasse 30 vérifications Cardex par minute (en-tête `Retry-After`) |
+| `POST /collection/items/local` | `name`, `number`, `setId`, `finish`, `quantity` ; `scanned` facultatif | `201` : possession locale ; nouvelle carte créée uniquement après confirmation d'absence par catalog-sync, carte existante réutilisée sans vérification ; `429` au-delà de 30 vérifications Cardex par minute et par compte (en-tête `Retry-After`) |
 | `GET /collection/items` | Filtres et pagination ci-dessous | `200` : `{ items, page, pageSize, total }` |
 | `GET /collection/sets` | `page`, `pageSize` ; filtres `name`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` ; `sort` (`name`, `cards`, `cards_asc`) | `200` : `{ items, page, pageSize, total }`, une ligne par extension |
 | `GET /collection/summary` | Filtres `name`, `setId`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` | `200` : `{ copies, distinctCards, duplicates }` |
@@ -130,8 +139,8 @@ la collection filtrée, jamais une page. Les deux routes refusent (`400`) un par
 s'applique pas (`setId` et `cardId` pour les rayons ; `page`, `pageSize`, `sort` et `cardId` pour le
 résumé). Contrat : [contrat d'inventaire](docs/api-inventaire.md).
 
-Toute possession porte `photoUrl` (`null` sans photo, sinon l'URL absolue de `GET …/photo?v=<date>`,
-construite avec la variable `CORE_PUBLIC_URL`). Pour les règles de fusion, les filtres,
+Toute possession porte `photoUrl` (`null` sans photo, sinon le chemin relatif de `GET …/photo?v=<date>`,
+sans `/` initial, relatif à l'adresse de Core comme les photos des classeurs partagés). Pour les règles de fusion, les filtres,
 réponses et erreurs détaillés, voir le [contrat d'inventaire](docs/api-inventaire.md).
 
 ## Historique

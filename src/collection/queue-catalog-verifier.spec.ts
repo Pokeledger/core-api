@@ -122,4 +122,23 @@ describe('QueueCatalogVerifier', () => {
       }),
     ).resolves.toEqual({ status: 'unavailable' });
   });
+
+  it('can count in Redis only when its transport can', async () => {
+    const countInWindow = jest
+      .fn()
+      .mockResolvedValue({ count: 1, retryAfterSeconds: 60 });
+    const withCounter = new QueueCatalogVerifier({
+      run: () => Promise.resolve({}),
+      countInWindow,
+    });
+    const without = new QueueCatalogVerifier({
+      run: () => Promise.resolve({}),
+    });
+
+    await expect(withCounter.countInWindow?.('k', 60)).resolves.toEqual({
+      count: 1,
+      retryAfterSeconds: 60,
+    });
+    expect(without.countInWindow).toBeUndefined();
+  });
 });

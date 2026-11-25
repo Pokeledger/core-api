@@ -1,8 +1,18 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { CatalogVerifier } from '../collection/catalog-verifier';
+import { TooManyRequestsException } from '../common/api-errors';
+import {
+  CatalogVerifyRateLimiter,
+  MemoryWindowCounter,
+} from '../collection/catalog-verify-rate-limiter';
 import { CardsService } from './cards.service';
 
 const USER = 'user-a';
@@ -39,6 +49,7 @@ describe('CardsService', () => {
   const findMany = jest.fn();
   const findUnique = jest.fn();
   const queryRaw = jest.fn();
+  const verifyCardByCriteria = jest.fn();
   const transaction = jest.fn((operations: Promise<unknown>[]) =>
     Promise.all(operations),
   );
@@ -48,6 +59,7 @@ describe('CardsService', () => {
     findUnique.mockReset();
     queryRaw.mockReset().mockResolvedValue([]);
     transaction.mockClear();
+    verifyCardByCriteria.mockReset().mockResolvedValue({ status: 'absent' });
     const module = await Test.createTestingModule({
       providers: [
         CardsService,
@@ -58,6 +70,12 @@ describe('CardsService', () => {
             $queryRaw: queryRaw,
             $transaction: transaction,
           },
+        },
+        { provide: CatalogVerifier, useValue: { verifyCardByCriteria } },
+        {
+          provide: CatalogVerifyRateLimiter,
+          useFactory: () =>
+            new CatalogVerifyRateLimiter(new MemoryWindowCounter(), 30),
         },
       ],
     }).compile();
@@ -499,7 +517,21 @@ describe('CardsService', () => {
         },
       });
       const module = await Test.createTestingModule({
-        providers: [CardsService, { provide: PrismaService, useValue: prisma }],
+        providers: [
+          CardsService,
+          { provide: PrismaService, useValue: prisma },
+          { provide: CatalogVerifier, useValue: { verifyCardByCriteria } },
+          {
+            provide: CatalogVerifyRateLimiter,
+            useFactory: () =>
+              new CatalogVerifyRateLimiter(new MemoryWindowCounter(), 30),
+          },
+          {
+            provide: CatalogVerifyRateLimiter,
+            useFactory: () =>
+              new CatalogVerifyRateLimiter(new MemoryWindowCounter(), 30),
+          },
+        ],
       }).compile();
 
       try {
@@ -529,6 +561,135 @@ describe('CardsService', () => {
         await prisma.$disconnect();
         await module.close();
       }
+    });
+  });
+
+  describe('precise search verified at Cardex', () => {
+    const precise = { setId: 'swsh3', name: 'Eevee', number: '136' };
+    const eevee = () =>
+      sortable('swsh3-136', { setId: 'swsh3', collectionNumber: '136' });
+
+    it('verifies then searches again and returns the found card', async () => {
+      findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([eevee()])
+        .mockResolvedValueOnce([row('swsh3-136')]);
+      verifyCardByCriteria.mockResolvedValue({ status: 'found' });
+
+      const page = await service.findAll(USER, precise);
+
+      expect(verifyCardByCriteria).toHaveBeenCalledTimes(1);
+      expect(verifyCardByCriteria).toHaveBeenCalledWith(precise);
+      expect(page).toMatchObject({ page: 1, total: 1 });
+      expect(page.items.map(({ id }) => id)).toEqual(['swsh3-136']);
+      expect(findMany).toHaveBeenCalledTimes(3);
+    });
+
+    it('searches only once more, even when the second result is still empty', async () => {
+      findMany.mockResolvedValue([]);
+      verifyCardByCriteria.mockResolvedValue({ status: 'found' });
+
+      await expect(service.findAll(USER, precise)).resolves.toMatchObject({
+        items: [],
+        total: 0,
+      });
+      expect(verifyCardByCriteria).toHaveBeenCalledTimes(1);
+      expect(findMany).toHaveBeenCalledTimes(2);
+    });
+
+    it('returns the empty page when Cardex says absent', async () => {
+      findMany.mockResolvedValue([]);
+
+      await expect(service.findAll(USER, precise)).resolves.toEqual({
+        items: [],
+        page: 1,
+        pageSize: 20,
+        total: 0,
+      });
+      expect(verifyCardByCriteria).toHaveBeenCalledTimes(1);
+      expect(findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers 429 on the 31st verification of an account and does not ask catalog-sync', async () => {
+      findMany.mockResolvedValue([]);
+
+      for (let i = 0; i < 30; i += 1) await service.findAll(USER, precise);
+      await expect(service.findAll(USER, precise)).rejects.toBeInstanceOf(
+        TooManyRequestsException,
+      );
+
+      expect(verifyCardByCriteria).toHaveBeenCalledTimes(30);
+    });
+
+    it('counts each account on its own', async () => {
+      findMany.mockResolvedValue([]);
+      for (let i = 0; i < 30; i += 1) await service.findAll(USER, precise);
+
+      await expect(service.findAll('user-b', precise)).resolves.toMatchObject({
+        total: 0,
+      });
+    });
+
+    it('uses none of the limit when the search finds the card, even after 100 searches', async () => {
+      for (let i = 0; i < 100; i += 1) {
+        findMany
+          .mockResolvedValueOnce([eevee()])
+          .mockResolvedValueOnce([row('swsh3-136')]);
+        await expect(service.findAll(USER, precise)).resolves.toMatchObject({
+          total: 1,
+        });
+      }
+
+      expect(verifyCardByCriteria).not.toHaveBeenCalled();
+    });
+
+    it('fails with 503 when the verification is unavailable, never an empty page', async () => {
+      findMany.mockResolvedValue([]);
+      verifyCardByCriteria.mockResolvedValue({ status: 'unavailable' });
+
+      await expect(service.findAll(USER, precise)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+    });
+
+    it('never verifies when the first search finds cards', async () => {
+      findMany
+        .mockResolvedValueOnce([eevee()])
+        .mockResolvedValueOnce([row('swsh3-136')]);
+
+      await service.findAll(USER, precise);
+
+      expect(verifyCardByCriteria).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['setId', { name: 'Eevee', number: '136' }],
+      ['name', { setId: 'swsh3', number: '136' }],
+      ['number', { setId: 'swsh3', name: 'Eevee' }],
+      ['a name that is empty', { setId: 'swsh3', name: '', number: '136' }],
+    ])('never verifies without %s', async (_label, filters) => {
+      findMany.mockResolvedValue([]);
+
+      await service.findAll(USER, filters);
+
+      expect(verifyCardByCriteria).not.toHaveBeenCalled();
+    });
+
+    it('never verifies for page 2', async () => {
+      findMany.mockResolvedValue([]);
+
+      await service.findAll(USER, { ...precise, page: 2 });
+
+      expect(verifyCardByCriteria).not.toHaveBeenCalled();
+    });
+
+    it('never verifies for a scan search', async () => {
+      queryRaw.mockResolvedValue([{ ids: [], total: 0n }]);
+
+      await service.findAll(USER, { ...precise, collectorNumber: '136/189' });
+      await service.findAll(USER, { ...precise, pokedexNumber: 133 });
+
+      expect(verifyCardByCriteria).not.toHaveBeenCalled();
     });
   });
 

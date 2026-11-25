@@ -7,6 +7,7 @@
 //   3. prisma/migrations/*/migration.sql de ce depot
 // puis : TEST_DATABASE_URL=postgresql://... npm run test:db
 // Chaque test utilise ses propres utilisateurs : aucune remise a zero necessaire.
+import { createCatalogVerifyRateLimiter } from '../src/collection/catalog-verify-rate-limiter';
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -40,9 +41,17 @@ describeDb('Inventory against a real PostgreSQL', () => {
   beforeAll(() => {
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     prisma = new PrismaService();
-    items = new ItemsService(prisma, new StubCatalogVerifier());
+    items = new ItemsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
     binders = new BindersService(prisma);
-    cards = new CardsService(prisma);
+    cards = new CardsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
     shelves = new ShelvesService(prisma);
   });
 
@@ -316,12 +325,10 @@ describeDb('Inventory against a real PostgreSQL', () => {
     const target = await add(user, 'swsh3-136', 'holo');
     const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
     try {
-      process.env.CORE_PUBLIC_URL = 'https://core.example.test';
+      delete process.env.CORE_PUBLIC_URL;
       const stored = await items.updatePhoto(user, Number(source.id), image);
       expect(stored.photoUrl).toMatch(
-        new RegExp(
-          `^https://core.example.test/collection/items/${source.id}/photo\\?v=\\d+$`,
-        ),
+        new RegExp(`^collection/items/${source.id}/photo\\?v=\\d+$`),
       );
       expect((await items.list(user, filters)).items[0].photoUrl).toBe(
         stored.photoUrl,
@@ -349,7 +356,6 @@ describeDb('Inventory against a real PostgreSQL', () => {
         items.getPhoto(user, Number(target.id)),
       ).rejects.toBeInstanceOf(NotFoundException);
     } finally {
-      delete process.env.CORE_PUBLIC_URL;
       await prisma.item.deleteMany({ where: { userId: user } });
     }
   });
@@ -633,7 +639,11 @@ describeDb('Inventory against a real PostgreSQL', () => {
     }
   });
 
-  it('uses the set total to rank matching numbers, below an explicit matching fraction', async () => {
+  // P2A26E1-208 : le total de l'extension (secrètes comprises) ne sert plus au classement du scan.
+  // Seule une fraction explicite égale à celle lue passe en premier ; le reste est départagé par
+  // identifiant. `matchingSet` est dans une extension dont le total vaut 198, comme la fraction
+  // lue, et ne passe pas avant les autres (voir aussi cards-db.e2e-spec.ts).
+  it('ranks an explicit matching fraction first and ignores the set total', async () => {
     const user = randomUUID();
     const suffix = randomUUID();
     const number = BigInt(`0x${suffix.replace(/-/g, '')}`).toString();
@@ -664,9 +674,9 @@ describeDb('Inventory against a real PostgreSQL', () => {
       expect(first.total).toBe(4);
       expect([...first.items, ...second.items].map((card) => card.id)).toEqual([
         ids.full,
-        ids.matchingSet,
         ids.wrongFraction,
         ids.wrongSet,
+        ids.matchingSet,
       ]);
     } finally {
       await prisma.card.deleteMany({

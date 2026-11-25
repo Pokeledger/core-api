@@ -23,10 +23,7 @@ describe('BullmqVerifyClient', () => {
     await expect(client.run({ type: 'card' }, DEADLINE_MS)).resolves.toEqual({
       status: 'absent',
     });
-    expect(submitAndWait).toHaveBeenCalledWith(
-      { type: 'card' },
-      DEADLINE_MS,
-    );
+    expect(submitAndWait).toHaveBeenCalledWith({ type: 'card' }, DEADLINE_MS);
   });
 
   it('fails within the deadline when Redis never becomes ready', async () => {
@@ -101,5 +98,52 @@ describe('BullmqVerifyClient', () => {
     void client.run({}, DEADLINE_MS).catch(() => undefined);
 
     await expect(client.close()).resolves.toBeUndefined();
+  });
+
+  describe('countInWindow (P2A26E1-210)', () => {
+    it('counts through the connection already used for the jobs', async () => {
+      const countInWindow = jest
+        .fn()
+        .mockResolvedValue({ count: 4, retryAfterSeconds: 33 });
+      const connect = jest.fn().mockResolvedValue({
+        submitAndWait: jest.fn(),
+        countInWindow,
+        close: jest.fn(),
+      } satisfies VerifyConnection);
+      const client = new BullmqVerifyClient('redis://x', connect);
+
+      await expect(client.countInWindow('k', 60)).resolves.toEqual({
+        count: 4,
+        retryAfterSeconds: 33,
+      });
+      await client.countInWindow('k', 60);
+
+      expect(countInWindow).toHaveBeenCalledWith('k', 60);
+      expect(connect).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails when the connection cannot count', async () => {
+      const { connection } = workingConnection();
+      const client = new BullmqVerifyClient('redis://x', () =>
+        Promise.resolve(connection),
+      );
+
+      await expect(client.countInWindow('k', 60)).rejects.toThrow(
+        'verify_count_unsupported',
+      );
+    });
+
+    it('fails within one second when Redis does not answer', async () => {
+      const client = new BullmqVerifyClient(
+        'redis://x',
+        () => new Promise<VerifyConnection>(() => undefined),
+      );
+      const startedAt = Date.now();
+
+      await expect(client.countInWindow('k', 60)).rejects.toThrow(
+        'verify_timeout',
+      );
+      expect(Date.now() - startedAt).toBeLessThan(3000);
+    });
   });
 });

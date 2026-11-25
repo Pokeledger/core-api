@@ -9,6 +9,16 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+## [0.3.1] - 2026-11-25
+
+### Ajouté
+- Limite de fréquence des vérifications Cardex (P2A26E1-210) : 30 par minute et par compte, réglable par `CATALOG_VERIFY_MAX_PER_MINUTE` (défaut 30 ; valeur absente, non entière ou ≤ 0 ignorée avec un avertissement). Elle couvre les trois chemins qui demandent une vérification à catalog-sync : `POST /collection/items` (carte absente de la base), `POST /collection/items/local` et la recherche précise de `GET /catalog/cards`. Une carte déjà en base ne consomme rien. Au-delà : `429` (`TOO_MANY_REQUESTS`) avec `Retry-After`, sans appeler catalog-sync. Compteur dans Redis si `REDIS_URL` est défini (réutilise le client BullMQ, aucune dépendance ajoutée), sinon en mémoire. Aucun changement du format de réponse, aucune migration.
+- Recherche précise vérifiée auprès de Cardex : quand `GET /catalog/cards` (page 1) ne trouve rien et que `setId`, `name` et `number` sont fournis, Core demande à catalog-sync de vérifier la carte chez Cardex puis refait la recherche une fois ; `absent` rend la page vide `200`, une panne rend `503`. Aucun changement du format de réponse, aucune migration.
+
+### Corrigé
+- Photos de possession (P2A26E1-207) : `photoUrl` est maintenant un chemin relatif sans `/` initial (`collection/items/{id}/photo?v=<date>`), comme les photos des classeurs partagés. Avant, Core le construisait avec `CORE_PUBLIC_URL` et renvoyait `null` si ce réglage manquait ou était invalide, ce qui masquait des photos existantes. La variable `CORE_PUBLIC_URL` disparaît (code, `.env.example`, README) ; à déployer avec le changement équivalent de pokeledger-infra.
+- Classement du scan (P2A26E1-208) : le total de l'extension (secrètes comprises) ne sert plus à départager les cartes, car il n'est pas le total imprimé. Une fraction explicite égale à celle lue passe en premier ; le reste est départagé par numéro Pokédex puis par identifiant. `printedTotal` reste `null` tant qu'aucune source fiable n'est disponible.
+
 ## [0.3.0] - 2026-11-25
 
 ### Ajouté

@@ -1,6 +1,7 @@
 import type { OnModuleDestroy } from '@nestjs/common';
 import { CatalogVerifier } from './catalog-verifier';
 import type { CardCriteria, VerificationResult } from './catalog-verifier';
+import type { WindowHit } from './catalog-verify-rate-limiter';
 
 // RM-CAT-14 : on attend le verdict de catalog-sync trois secondes au plus.
 export const VERIFY_TIMEOUT_MS = 3000;
@@ -11,6 +12,8 @@ const MAX_PROVIDER_ID_LENGTH = 200;
 // PORT du transport : envoie un job `verify` et rend sa reponse brute.
 export interface VerifyJobClient {
   run(data: unknown, timeoutMs: number): Promise<unknown>;
+  // Compteur dans le meme Redis (limite de verifications, P2A26E1-210).
+  countInWindow?(key: string, windowSeconds: number): Promise<WindowHit>;
   close?(): Promise<void>;
 }
 
@@ -42,8 +45,16 @@ export class QueueCatalogVerifier
   extends CatalogVerifier
   implements OnModuleDestroy
 {
+  // Present seulement si le transport sait compter : la limite passe alors par Redis.
+  readonly countInWindow?: (
+    key: string,
+    windowSeconds: number,
+  ) => Promise<WindowHit>;
+
   constructor(private readonly client: VerifyJobClient) {
     super();
+    const count = client.countInWindow?.bind(client);
+    if (count) this.countInWindow = count;
   }
 
   async verifyCard(cardId: string): Promise<VerificationResult> {

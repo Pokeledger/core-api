@@ -86,7 +86,7 @@ Modifiez `.env` avec les paramètres de votre base :
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
 | `PORT` | Port HTTP ; `3000` par défaut |
-| `CORE_PUBLIC_URL` | Adresse publique de Core (ex. `https://core.example.com`), base des `photoUrl` des possessions. Sans elle, `photoUrl` vaut `null` |
+| `CATALOG_VERIFY_MAX_PER_MINUTE` | Nombre maximal de vérifications Cardex envoyées à catalog-sync par minute et par compte ; `30` par défaut. Une valeur absente, non entière ou ≤ 0 est ignorée (le défaut s'applique et un avertissement est journalisé). Au-delà : `429` avec `Retry-After`, sans appeler catalog-sync. Le compteur est dans Redis (partagé entre instances) si `REDIS_URL` est défini, sinon en mémoire |
 
 Le port PostgreSQL est configuré dans `DATABASE_URL`. Les routes du catalogue
 supposent que les migrations de catalog-sync ont créé la table `catalog.cards`.
@@ -225,6 +225,24 @@ existante.
 | `POST /catalog/verify` | Vérifie une carte ou une extension auprès de catalog-sync | Session en base |
 | `POST /admin/catalog/sync` | Lance une synchronisation | Session en base, rôle `admin` |
 | `GET /admin/catalog/sync/:id` | Consulte la synchronisation identifiée par `runId` | Session en base, rôle `admin` |
+
+Recherche précise vérifiée auprès de Cardex : quand `GET /catalog/cards`, à la
+page 1, ne trouve aucune carte et que `setId`, `name` et `number` sont tous
+fournis (non vides), Core demande à `catalog-sync` de vérifier la carte chez
+Cardex (3 s au plus), puis refait la même recherche une seule fois. `absent`
+rend la page vide `200` comme avant ; une panne, un quota ou un délai rend
+`503` (jamais une page vide). Aucune vérification pour une autre page, une
+recherche avec résultat, le scan (`collectorNumber`, `pokedexNumber`) ni
+`GET /catalog/cards/match`. Le format de réponse ne change pas.
+
+Limite de fréquence (P2A26E1-210) : chaque compte peut déclencher au plus 30
+vérifications Cardex par minute (`CATALOG_VERIFY_MAX_PER_MINUTE`), tous chemins
+confondus : `POST /collection/items` (carte absente de la base),
+`POST /collection/items/local` (nouvelle carte locale) et la recherche précise de
+`GET /catalog/cards`. Une carte déjà en base ne compte pas. Au-delà : `429`
+(`code` `TOO_MANY_REQUESTS`, en-tête `Retry-After` en secondes), catalog-sync n'est
+pas appelé ; jamais une page vide ni un `503`. La limite d'un compte ne touche pas
+les autres.
 
 Les routes non publiques exigent `Authorization: Bearer <jeton>`. Sans jeton valide, la réponse
 est `401 UNAUTHORIZED`. L'identifiant de l'utilisateur vient toujours de la session
@@ -382,7 +400,8 @@ passent en premier, suivies des correspondances du numérateur seul.
 Le nom exact puis la similarité du nom (paires de caractères, sans casse)
 déterminent ensuite l'ordre. Les zéros initiaux du
 numéro sont ignorés. À similarité égale, une fraction complète correspondante,
-puis le total de l'extension et le numéro Pokédex départagent les cartes. Le
+puis le numéro Pokédex départagent les cartes. Si le catalogue ne contient que
+le numéro sans fraction, celui-ci peut correspondre au numérateur scanné. Le
 total de l'extension est une approximation : il ne garantit pas le nombre
 imprimé sur la carte. Les égalités restantes sont départagées par identifiant
 et les impressions restent distinctes.

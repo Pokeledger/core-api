@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { cardNotFound } from '../common/api-errors';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -8,6 +12,8 @@ import {
   type CatalogCardView,
 } from './card-view';
 import { orderCards, type CardSort } from './card-order';
+import { CatalogVerifier } from '../collection/catalog-verifier';
+import { CatalogVerifyRateLimiter } from '../collection/catalog-verify-rate-limiter';
 import type { FinishName } from '../collection/finish';
 import {
   buildCardWhere,
@@ -53,7 +59,11 @@ function finishCondition(finish: FinishName): Prisma.CardWhereInput {
 
 @Injectable()
 export class CardsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly verifier: CatalogVerifier,
+    private readonly verifyLimiter: CatalogVerifyRateLimiter,
+  ) {}
 
   async listRarities(): Promise<{ items: { name: string; rank: number }[] }> {
     const rows = await this.prisma.card.groupBy({
@@ -117,16 +127,9 @@ export class CardsService {
             AND strpos(c.collection_number, '/') > 0
             AND COALESCE(NULLIF(ltrim(split_part(c.collection_number, '/', 2), '0'), ''), '0') = p.printed_total,
             false
-          ) AS fraction_match,
-          COALESCE(
-            c.collection_number ~ p.number_pattern
-            AND strpos(c.collection_number, '/') = 0
-            AND s.total::text = p.printed_total,
-            false
-          ) AS set_match
+          ) AS fraction_match
         FROM catalog.cards c
         CROSS JOIN params p
-        LEFT JOIN catalog.sets s ON s.id = c."setId"
         WHERE c.status = 'active'
           AND (c.owner_id IS NULL OR c.owner_id = ${userId})
       ),
@@ -158,7 +161,7 @@ export class CardsService {
           SELECT id FROM ranked
           ORDER BY (name_match AND number_match) DESC,
             number_match DESC, exact_name DESC, name_similarity DESC NULLS LAST,
-            fraction_match DESC, set_match DESC, dex_match DESC, id COLLATE "C"
+            fraction_match DESC, dex_match DESC, id COLLATE "C"
           LIMIT ${pageSize} OFFSET ${offset}
         ) AS ids
     `;
@@ -182,7 +185,43 @@ export class CardsService {
   }
 
   // Page du catalogue au format du contrat Android : `{ items, page, pageSize, total }`.
+  // Recherche précise (setId + name + number, page 1) sans résultat : Core demande à
+  // catalog-sync de vérifier la carte chez Cardex, puis refait la recherche une fois.
   async findAll(userId: string, filters: CardFilters = {}): Promise<CardPage> {
+    const result = await this.search(userId, filters);
+    const { setId, name, number } = filters;
+    if (
+      result.total !== 0 ||
+      result.page !== 1 ||
+      filters.collectorNumber !== undefined ||
+      filters.pokedexNumber !== undefined ||
+      !setId ||
+      !name ||
+      !number
+    ) {
+      return result;
+    }
+    // Limite par compte (P2A26E1-210), puis réseau, 3 s au plus (voir CatalogVerifier).
+    await this.verifyLimiter.consume(userId);
+    const verdict = await this.verifier.verifyCardByCriteria({
+      setId,
+      name,
+      number,
+    });
+    if (verdict.status === 'unavailable') {
+      throw new ServiceUnavailableException(
+        'Catalog verification is unavailable',
+      );
+    }
+    return verdict.status === 'found'
+      ? this.search(userId, filters)
+      : result;
+  }
+
+  private async search(
+    userId: string,
+    filters: CardFilters,
+  ): Promise<CardPage> {
     if (
       filters.collectorNumber !== undefined ||
       filters.pokedexNumber !== undefined

@@ -4,7 +4,12 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { TooManyRequestsException } from '../common/api-errors';
 import { CatalogVerifier } from './catalog-verifier';
+import {
+  CatalogVerifyRateLimiter,
+  MemoryWindowCounter,
+} from './catalog-verify-rate-limiter';
 import type { VerificationResult } from './catalog-verifier';
 import { ItemsService } from './items.service';
 import type { ItemFilters } from './item-input.pipes';
@@ -79,7 +84,10 @@ class FakeVerifier extends CatalogVerifier {
   }
 }
 
-function setup(verdict: VerificationResult = { status: 'absent' }) {
+function setup(
+  verdict: VerificationResult = { status: 'absent' },
+  maxPerMinute = 30,
+) {
   const prisma = {
     card: {
       findUnique: jest.fn().mockResolvedValue(CATALOG_CARD),
@@ -107,7 +115,11 @@ function setup(verdict: VerificationResult = { status: 'absent' }) {
       : Promise.all(arg as Promise<unknown>[]),
   );
   const verifier = new FakeVerifier(verdict);
-  const service = new ItemsService(prisma as never, verifier);
+  const limiter = new CatalogVerifyRateLimiter(
+    new MemoryWindowCounter(),
+    maxPerMinute,
+  );
+  const service = new ItemsService(prisma as never, verifier, limiter);
   return { prisma, verifier, service };
 }
 
@@ -1473,5 +1485,142 @@ describe('ItemsService photos', () => {
       data: { imageScanned: null, photoUpdatedAt: null },
     });
     expect(view).toMatchObject({ id: '1', photoUrl: null });
+  });
+
+  it('returns a relative photoUrl even without CORE_PUBLIC_URL', async () => {
+    const saved = process.env.CORE_PUBLIC_URL;
+    delete process.env.CORE_PUBLIC_URL;
+    try {
+      const { prisma, service } = setup();
+      prisma.item.updateMany.mockResolvedValue({ count: 1 });
+      prisma.item.findFirst.mockResolvedValue(
+        row({ photoUpdatedAt: photoDate }),
+      );
+
+      const view = await service.updatePhoto(USER_A, 1, image);
+
+      expect(view.photoUrl).toBe(
+        `collection/items/1/photo?v=${photoDate.getTime()}`,
+      );
+    } finally {
+      if (saved !== undefined) process.env.CORE_PUBLIC_URL = saved;
+    }
+  });
+});
+
+describe('ItemsService verification limit (P2A26E1-210)', () => {
+  const unknownCard = (cardId: string) => ({
+    cardId,
+    finish: 'normal' as const,
+    quantity: 1,
+    scanned: false,
+  });
+  const local = {
+    name: 'Ma carte maison',
+    number: '7',
+    setId: 'swsh3',
+    finish: 'normal' as const,
+    quantity: 1,
+    scanned: false,
+  };
+
+  it('add: the 31st verification of an account answers 429 and catalog-sync is not asked', async () => {
+    const { prisma, verifier, service } = setup({ status: 'absent' });
+    prisma.card.findUnique.mockResolvedValue(null);
+
+    for (let i = 0; i < 30; i += 1) {
+      await expect(
+        service.add(USER_A, unknownCard(`nope-${i}`)),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    }
+    await expect(
+      service.add(USER_A, unknownCard('nope-31')),
+    ).rejects.toBeInstanceOf(TooManyRequestsException);
+
+    expect(verifier.calls).toHaveLength(30);
+    expect(prisma.item.upsert).not.toHaveBeenCalled();
+  });
+
+  it('add: a card already in the database uses none of the limit, even after 100 adds', async () => {
+    const { verifier, service } = setup({ status: 'absent' }, 3);
+
+    for (let i = 0; i < 100; i += 1) {
+      await service.add(USER_A, unknownCard(CARD.id));
+    }
+
+    expect(verifier.calls).toEqual([]);
+  });
+
+  it('add: after 100 known cards the full limit is still there', async () => {
+    const { prisma, verifier, service } = setup({ status: 'absent' }, 3);
+    for (let i = 0; i < 100; i += 1) {
+      await service.add(USER_A, unknownCard(CARD.id));
+    }
+    prisma.card.findUnique.mockResolvedValue(null);
+
+    for (let i = 0; i < 3; i += 1) {
+      await expect(
+        service.add(USER_A, unknownCard(`nope-${i}`)),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    }
+    await expect(
+      service.add(USER_A, unknownCard('nope-4')),
+    ).rejects.toBeInstanceOf(TooManyRequestsException);
+    expect(verifier.calls).toHaveLength(3);
+  });
+
+  it('add: one account over the limit does not block another account', async () => {
+    const { prisma, service } = setup({ status: 'absent' }, 1);
+    prisma.card.findUnique.mockResolvedValue(null);
+    await service.add(USER_A, unknownCard('a-1')).catch(() => undefined);
+    await expect(
+      service.add(USER_A, unknownCard('a-2')),
+    ).rejects.toBeInstanceOf(TooManyRequestsException);
+
+    await expect(
+      service.add(USER_B, unknownCard('b-1')),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('addLocal: the 31st verification answers 429 and catalog-sync is not asked', async () => {
+    const { prisma, verifier, service } = setup({ status: 'found' });
+    prisma.card.findFirst.mockResolvedValue(null);
+
+    for (let i = 0; i < 30; i += 1) {
+      await expect(
+        service.addLocal(USER_A, { ...local, number: String(i) }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    }
+    await expect(
+      service.addLocal(USER_A, { ...local, number: '31' }),
+    ).rejects.toBeInstanceOf(TooManyRequestsException);
+
+    expect(verifier.criteriaCalls).toHaveLength(30);
+    expect(prisma.card.create).not.toHaveBeenCalled();
+  });
+
+  it('addLocal: reusing a local card the account already has uses none of the limit', async () => {
+    const { prisma, verifier, service } = setup({ status: 'absent' }, 1);
+    prisma.card.findFirst.mockResolvedValue({ id: 'local-9' });
+    prisma.item.upsert.mockResolvedValue(row({ cardId: 'local-9' }));
+
+    for (let i = 0; i < 100; i += 1) await service.addLocal(USER_A, local);
+
+    expect(verifier.criteriaCalls).toEqual([]);
+  });
+
+  it('add and addLocal share the same count of the account', async () => {
+    const { prisma, service } = setup({ status: 'absent' }, 2);
+    prisma.card.findUnique.mockResolvedValue(null);
+    prisma.card.findFirst.mockResolvedValue(null);
+    prisma.card.create.mockResolvedValue({ id: 'local-1' });
+    prisma.item.upsert.mockResolvedValue(row({ cardId: 'local-1' }));
+
+    await service.add(USER_A, unknownCard('nope-1')).catch(() => undefined);
+    await service.addLocal(USER_A, local);
+
+    await expect(
+      service.add(USER_A, unknownCard('nope-2')),
+    ).rejects.toBeInstanceOf(TooManyRequestsException);
   });
 });
