@@ -47,6 +47,7 @@ un `{ "field", "code" }` pour certaines erreurs de champ (contrat Android, `docs
 | `409` | `CONFLICT` | carte retirée du catalogue ; carte locale qui existe déjà au catalogue |
 | `413` | `PHOTO_TOO_LARGE` | photo supérieure à 5 Mio |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | photo qui n'est pas un vrai JPEG, PNG ou WebP (type déclaré refusé, ou contenu qui ne correspond pas) |
+| `429` | `TOO_MANY_REQUESTS` | plus de 30 vérifications Cardex en une minute pour ce compte (en-tête `Retry-After` en secondes) ; catalog-sync n'a pas été appelé |
 | `503` | `SERVICE_UNAVAILABLE` | vérification du catalogue impossible (panne, quota, délai de 3 s dépassé) |
 | `500` | `INTERNAL_ERROR` | erreur inattendue, sans détail |
 

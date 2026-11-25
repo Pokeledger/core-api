@@ -12,6 +12,7 @@
 //   sv1-1 normal x1 sans prix, sv1-190 normal x1 a 0.00 (prix connu de zero),
 //   une carte personnelle normal x2 sans prix.
 // Attendu : 3x0.24 + 5.50 + 2x120.35 + 0.10 + 0.00 = 247.02 ; 7 lignes dont 2 inconnues.
+import { createCatalogVerifyRateLimiter } from '../src/collection/catalog-verify-rate-limiter';
 import { randomUUID } from 'node:crypto';
 import { StubCatalogVerifier } from '../src/collection/catalog-verifier';
 import { ItemsService } from '../src/collection/items.service';
@@ -30,7 +31,11 @@ describeDb('Collection valuation against a real PostgreSQL', () => {
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     prisma = new PrismaService();
     valuation = new ValuationService(prisma);
-    items = new ItemsService(prisma, new StubCatalogVerifier());
+    items = new ItemsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
   });
 
   afterAll(async () => {

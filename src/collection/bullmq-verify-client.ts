@@ -1,14 +1,35 @@
 import { Queue, QueueEvents } from 'bullmq';
+import type { WindowHit } from './catalog-verify-rate-limiter';
 import type { VerifyJobClient } from './queue-catalog-verifier';
 
 // Memes noms que le worker de catalog-sync (voir son README, section transport).
 export const CATALOG_QUEUE = 'catalog-sync';
 export const VERIFY_JOB = 'verify';
 const RETENTION_SECONDS = 3600;
+// Un compteur lent ne doit pas retarder la requete : au-dela, on compte en memoire.
+const COUNT_DEADLINE_MS = 1000;
+// INCR + EXPIRE en une seule operation : la cle ne reste jamais sans duree de vie.
+const COUNT_SCRIPT = `
+local count = redis.call('INCR', KEYS[1])
+local ttl = redis.call('TTL', KEYS[1])
+if count == 1 or ttl < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {count, ttl}`;
+
+interface RedisWithEval {
+  eval(
+    script: string,
+    keys: number,
+    ...args: (string | number)[]
+  ): Promise<unknown>;
+}
 
 // Une connexion prete a envoyer un job `verify` et a attendre sa reponse.
 export interface VerifyConnection {
   submitAndWait(data: unknown, timeoutMs: number): Promise<unknown>;
+  countInWindow?(key: string, windowSeconds: number): Promise<WindowHit>;
   close(): Promise<void>;
 }
 
@@ -35,6 +56,17 @@ export const connectBullmq: ConnectVerify = async (redisUrl) => {
         removeOnFail: { age: RETENTION_SECONDS },
       });
       return job.waitUntilFinished(events, timeoutMs);
+    },
+    async countInWindow(key, windowSeconds) {
+      // Le client est un ioredis (le defaut de BullMQ) : `eval` n'est pas dans le type minimal de BullMQ.
+      const redis = (await queue.client) as unknown as RedisWithEval;
+      const [count, ttl] = (await redis.eval(
+        COUNT_SCRIPT,
+        1,
+        key,
+        windowSeconds,
+      )) as [number, number];
+      return { count, retryAfterSeconds: Math.max(ttl, 1) };
     },
     async close() {
       await Promise.all([queue.close(), events.close()]);
@@ -68,6 +100,18 @@ export class BullmqVerifyClient implements VerifyJobClient {
 
   run(data: unknown, timeoutMs: number): Promise<unknown> {
     return withDeadline(this.runOnce(data, timeoutMs), timeoutMs);
+  }
+
+  // Compte dans le Redis deja ouvert pour les jobs (INCR + EXPIRE). Echec ou lenteur : l'appelant
+  // retombe sur un compteur en memoire.
+  countInWindow(key: string, windowSeconds: number): Promise<WindowHit> {
+    const count = async (): Promise<WindowHit> => {
+      const connection = await this.open();
+      if (!connection.countInWindow)
+        throw new Error('verify_count_unsupported');
+      return connection.countInWindow(key, windowSeconds);
+    };
+    return withDeadline(count(), COUNT_DEADLINE_MS);
   }
 
   async close(): Promise<void> {

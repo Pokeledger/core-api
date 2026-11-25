@@ -3,6 +3,7 @@
 // Ignore tant que TEST_DATABASE_URL n'est pas defini. Meme preparation que
 // inventory-db.e2e-spec.ts (catalogue de catalog-sync, `test/db/catalog-seed.sql`, puis les
 // migrations de ce depot). Chaque test utilise ses propres utilisateurs.
+import { createCatalogVerifyRateLimiter } from '../src/collection/catalog-verify-rate-limiter';
 import { randomUUID } from 'node:crypto';
 import { StubCatalogVerifier } from '../src/collection/catalog-verifier';
 import { ItemsService } from '../src/collection/items.service';
@@ -42,7 +43,11 @@ describeDb('Trade offers against a real PostgreSQL', () => {
       new SocialGraphService(prisma),
       new ProfileDirectory(prisma),
     );
-    items = new ItemsService(prisma, new StubCatalogVerifier());
+    items = new ItemsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
   });
 
   afterAll(async () => {

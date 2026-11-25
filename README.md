@@ -86,6 +86,7 @@ Modifiez `.env` avec les paramètres de votre base :
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
 | `PORT` | Port HTTP ; `3000` par défaut |
+| `CATALOG_VERIFY_MAX_PER_MINUTE` | Nombre maximal de vérifications Cardex envoyées à catalog-sync par minute et par compte ; `30` par défaut. Une valeur absente, non entière ou ≤ 0 est ignorée (le défaut s'applique et un avertissement est journalisé). Au-delà : `429` avec `Retry-After`, sans appeler catalog-sync. Le compteur est dans Redis (partagé entre instances) si `REDIS_URL` est défini, sinon en mémoire |
 
 Le port PostgreSQL est configuré dans `DATABASE_URL`. Les routes du catalogue
 supposent que les migrations de catalog-sync ont créé la table `catalog.cards`.
@@ -233,6 +234,15 @@ rend la page vide `200` comme avant ; une panne, un quota ou un délai rend
 `503` (jamais une page vide). Aucune vérification pour une autre page, une
 recherche avec résultat, le scan (`collectorNumber`, `pokedexNumber`) ni
 `GET /catalog/cards/match`. Le format de réponse ne change pas.
+
+Limite de fréquence (P2A26E1-210) : chaque compte peut déclencher au plus 30
+vérifications Cardex par minute (`CATALOG_VERIFY_MAX_PER_MINUTE`), tous chemins
+confondus : `POST /collection/items` (carte absente de la base),
+`POST /collection/items/local` (nouvelle carte locale) et la recherche précise de
+`GET /catalog/cards`. Une carte déjà en base ne compte pas. Au-delà : `429`
+(`code` `TOO_MANY_REQUESTS`, en-tête `Retry-After` en secondes), catalog-sync n'est
+pas appelé ; jamais une page vide ni un `503`. La limite d'un compte ne touche pas
+les autres.
 
 Les routes non publiques exigent `Authorization: Bearer <jeton>`. Sans jeton valide, la réponse
 est `401 UNAUTHORIZED`. L'identifiant de l'utilisateur vient toujours de la session

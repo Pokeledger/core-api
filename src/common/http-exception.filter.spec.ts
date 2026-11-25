@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import {
   cardNotFound,
+  catalogVerifyLimitExceeded,
   itemNotFound,
   quantityOverflow,
   validationFailed,
@@ -18,7 +19,11 @@ import {
 import { ApiExceptionFilter } from './http-exception.filter';
 
 function run(exception: unknown) {
-  const sent: { status?: number; body?: unknown } = {};
+  const sent: {
+    status?: number;
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {};
   const response = {
     status(code: number) {
       sent.status = code;
@@ -26,6 +31,10 @@ function run(exception: unknown) {
     },
     json(body: unknown) {
       sent.body = body;
+      return response;
+    },
+    setHeader(name: string, value: string) {
+      sent.headers = { ...sent.headers, [name]: value };
       return response;
     },
   };
@@ -170,5 +179,21 @@ describe('ApiExceptionFilter', () => {
     [quantityOverflow(), 409, 'QUANTITY_OVERFLOW'],
   ])('answers the specific code %#', (exception, status, code) => {
     expect(run(exception)).toMatchObject({ status, body: { code } });
+  });
+
+  it('answers 429 with the usual body and a Retry-After header', () => {
+    expect(run(catalogVerifyLimitExceeded(42))).toEqual({
+      status: 429,
+      body: {
+        statusCode: 429,
+        code: 'TOO_MANY_REQUESTS',
+        message: 'Too many catalog verifications, try again later',
+      },
+      headers: { 'Retry-After': '42' },
+    });
+  });
+
+  it('sets no Retry-After header on other errors', () => {
+    expect(run(new NotFoundException('x')).headers).toBeUndefined();
   });
 });

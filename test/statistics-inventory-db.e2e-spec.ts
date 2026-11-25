@@ -18,6 +18,7 @@
 // Attendu (hors carte personnelle) :
 //   exemplaires 3+1+2+1+1 = 8 ; references (carte + finition) 5 ; cartes distinctes 4 ;
 //   doubles (quantite - 1, par carte ET finition) 2+0+1+0+0 = 3.
+import { createCatalogVerifyRateLimiter } from '../src/collection/catalog-verify-rate-limiter';
 import { randomUUID } from 'node:crypto';
 import { StubCatalogVerifier } from '../src/collection/catalog-verifier';
 import { ItemsService } from '../src/collection/items.service';
@@ -45,7 +46,11 @@ describeDb('Collection statistics against a real PostgreSQL', () => {
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     prisma = new PrismaService();
     statistics = new StatisticsService(prisma);
-    items = new ItemsService(prisma, new StubCatalogVerifier());
+    items = new ItemsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
   });
 
   afterAll(async () => {

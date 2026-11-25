@@ -8,6 +8,11 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CatalogVerifier } from '../collection/catalog-verifier';
+import { TooManyRequestsException } from '../common/api-errors';
+import {
+  CatalogVerifyRateLimiter,
+  MemoryWindowCounter,
+} from '../collection/catalog-verify-rate-limiter';
 import { CardsService } from './cards.service';
 
 const USER = 'user-a';
@@ -67,6 +72,11 @@ describe('CardsService', () => {
           },
         },
         { provide: CatalogVerifier, useValue: { verifyCardByCriteria } },
+        {
+          provide: CatalogVerifyRateLimiter,
+          useFactory: () =>
+            new CatalogVerifyRateLimiter(new MemoryWindowCounter(), 30),
+        },
       ],
     }).compile();
     service = module.get(CardsService);
@@ -511,6 +521,16 @@ describe('CardsService', () => {
           CardsService,
           { provide: PrismaService, useValue: prisma },
           { provide: CatalogVerifier, useValue: { verifyCardByCriteria } },
+          {
+            provide: CatalogVerifyRateLimiter,
+            useFactory: () =>
+              new CatalogVerifyRateLimiter(new MemoryWindowCounter(), 30),
+          },
+          {
+            provide: CatalogVerifyRateLimiter,
+            useFactory: () =>
+              new CatalogVerifyRateLimiter(new MemoryWindowCounter(), 30),
+          },
         ],
       }).compile();
 
@@ -546,7 +566,8 @@ describe('CardsService', () => {
 
   describe('precise search verified at Cardex', () => {
     const precise = { setId: 'swsh3', name: 'Eevee', number: '136' };
-    const eevee = () => sortable('swsh3-136', { setId: 'swsh3', collectionNumber: '136' });
+    const eevee = () =>
+      sortable('swsh3-136', { setId: 'swsh3', collectionNumber: '136' });
 
     it('verifies then searches again and returns the found card', async () => {
       findMany
@@ -587,6 +608,39 @@ describe('CardsService', () => {
       });
       expect(verifyCardByCriteria).toHaveBeenCalledTimes(1);
       expect(findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers 429 on the 31st verification of an account and does not ask catalog-sync', async () => {
+      findMany.mockResolvedValue([]);
+
+      for (let i = 0; i < 30; i += 1) await service.findAll(USER, precise);
+      await expect(service.findAll(USER, precise)).rejects.toBeInstanceOf(
+        TooManyRequestsException,
+      );
+
+      expect(verifyCardByCriteria).toHaveBeenCalledTimes(30);
+    });
+
+    it('counts each account on its own', async () => {
+      findMany.mockResolvedValue([]);
+      for (let i = 0; i < 30; i += 1) await service.findAll(USER, precise);
+
+      await expect(service.findAll('user-b', precise)).resolves.toMatchObject({
+        total: 0,
+      });
+    });
+
+    it('uses none of the limit when the search finds the card, even after 100 searches', async () => {
+      for (let i = 0; i < 100; i += 1) {
+        findMany
+          .mockResolvedValueOnce([eevee()])
+          .mockResolvedValueOnce([row('swsh3-136')]);
+        await expect(service.findAll(USER, precise)).resolves.toMatchObject({
+          total: 1,
+        });
+      }
+
+      expect(verifyCardByCriteria).not.toHaveBeenCalled();
     });
 
     it('fails with 503 when the verification is unavailable, never an empty page', async () => {

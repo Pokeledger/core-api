@@ -19,6 +19,7 @@ const CODES: Readonly<Record<number, string>> = {
   404: 'NOT_FOUND',
   409: 'CONFLICT',
   413: 'PAYLOAD_TOO_LARGE',
+  429: 'TOO_MANY_REQUESTS',
   503: 'SERVICE_UNAVAILABLE',
 };
 const INTERNAL_ERROR_MESSAGE = 'Internal server error.';
@@ -61,6 +62,17 @@ function messageOf(payload: unknown, fallback: string): string {
   return typeof message === 'string' ? message : fallback;
 }
 
+// Seules les reponses 429 de Core portent `retryAfterSeconds` ; il va dans l'en-tete, pas dans le corps.
+function retryAfterOf(payload: unknown): number | undefined {
+  const seconds =
+    payload && typeof payload === 'object'
+      ? (payload as { retryAfterSeconds?: unknown }).retryAfterSeconds
+      : undefined;
+  return typeof seconds === 'number' && Number.isInteger(seconds) && seconds > 0
+    ? seconds
+    : undefined;
+}
+
 function bodyOf(exception: HttpException): ErrorBody {
   const status = exception.getStatus();
   const payload = exception.getResponse();
@@ -88,6 +100,10 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const response = host.switchToHttp().getResponse<Response>();
     if (exception instanceof HttpException) {
       const body = bodyOf(exception);
+      const retryAfter = retryAfterOf(exception.getResponse());
+      if (retryAfter !== undefined) {
+        response.setHeader('Retry-After', String(retryAfter));
+      }
       response.status(body.statusCode).json(body);
       return;
     }
