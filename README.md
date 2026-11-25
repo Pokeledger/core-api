@@ -390,7 +390,8 @@ passent en premier, suivies des correspondances du numérateur seul.
 Le nom exact puis la similarité du nom (paires de caractères, sans casse)
 déterminent ensuite l'ordre. Les zéros initiaux du
 numéro sont ignorés. À similarité égale, une fraction complète correspondante,
-puis le total de l'extension et le numéro Pokédex départagent les cartes. Le
+puis le numéro Pokédex départagent les cartes. Si le catalogue ne contient que
+le numéro sans fraction, celui-ci peut correspondre au numérateur scanné. Le
 total de l'extension est une approximation : il ne garantit pas le nombre
 imprimé sur la carte. Les égalités restantes sont départagées par identifiant
 et les impressions restent distinctes.
