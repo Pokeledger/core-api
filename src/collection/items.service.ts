@@ -19,6 +19,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { withSerializableRetry } from '../prisma/serializable-retry';
 import { recordMovement } from '../history/history-recorder';
 import { CatalogVerifier } from './catalog-verifier';
+import { CatalogVerifyRateLimiter } from './catalog-verify-rate-limiter';
 import type { FinishName } from './finish';
 import { itemPhotoContentType, photoUrlOf } from './item-photo';
 import { buildItemWhere } from './item-where';
@@ -139,6 +140,7 @@ export class ItemsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly verifier: CatalogVerifier,
+    private readonly verifyLimiter: CatalogVerifyRateLimiter,
   ) {}
 
   // RM-INV-06 : cumul atomique ; RM-CAT-14 : carte inconnue -> verification.
@@ -197,7 +199,7 @@ export class ItemsService {
       return toView(row);
     }
     // La verification (reseau, 3 s au plus) reste hors transaction.
-    await this.assertAbsentFromCatalog(input);
+    await this.assertAbsentFromCatalog(userId, input);
     // Le controle est refait dans la transaction serialisable : deux demandes
     // identiques en meme temps ne peuvent pas creer deux cartes (la perdante est
     // rejouee, retrouve la carte et s'y rattache).
@@ -566,8 +568,10 @@ export class ItemsService {
   }
 
   private async assertAbsentFromCatalog(
+    userId: string,
     input: CreateLocalCardInput,
   ): Promise<void> {
+    await this.verifyLimiter.consume(userId);
     const verdict = await this.verifier.verifyCardByCriteria({
       setId: input.setId,
       name: input.name,
@@ -593,7 +597,8 @@ export class ItemsService {
     finish: FinishName,
   ): Promise<void> {
     const card =
-      (await this.findCardRules(cardId)) ?? (await this.verifyThenFind(cardId));
+      (await this.findCardRules(cardId)) ??
+      (await this.verifyThenFind(userId, cardId));
     // Une carte locale n'est visible que par son proprietaire (RM-CAT-12).
     if (card.ownerId !== null && card.ownerId !== userId) {
       throw cardNotFound('Card not found in catalog');
@@ -604,7 +609,11 @@ export class ItemsService {
     assertFinishAvailable(card, finish);
   }
 
-  private async verifyThenFind(cardId: string): Promise<CatalogCardRules> {
+  private async verifyThenFind(
+    userId: string,
+    cardId: string,
+  ): Promise<CatalogCardRules> {
+    await this.verifyLimiter.consume(userId);
     const verdict = await this.verifier.verifyCard(cardId);
     if (verdict.status === 'absent') {
       throw cardNotFound('Card not found in catalog');

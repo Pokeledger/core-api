@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createCatalogVerifyRateLimiter } from '../src/collection/catalog-verify-rate-limiter';
 import { CardsService } from '../src/cards/cards.service';
 import { StubCatalogVerifier } from '../src/collection/catalog-verifier';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -51,7 +52,11 @@ describeDb('Catalog rarities against PostgreSQL', () => {
   });
 
   it('lists filterable official rarities and matches Rare exactly, irrespective of case', async () => {
-    const service = new CardsService(prisma, new StubCatalogVerifier());
+    const service = new CardsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
     const { items } = await service.listRarities();
     expect(
       items

@@ -5,6 +5,7 @@
 // puis test/db/catalog-seed.sql, puis les migrations de ce depot) ; puis :
 //   TEST_DATABASE_URL=postgresql://... npm run test:db
 // Les cartes et extensions ajoutees ici (identifiants `cdb*`) sont retirees a la fin.
+import { createCatalogVerifyRateLimiter } from '../src/collection/catalog-verify-rate-limiter';
 import { CardsService } from '../src/cards/cards.service';
 import {
   CatalogVerifier,
@@ -19,8 +20,8 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
   let prisma: PrismaService;
   let cards: CardsService;
   // Faux vérificateur : `found` insère la carte, comme le fait catalog-sync.
-  const verifyCardByCriteria = jest.fn(
-    (): Promise<VerificationResult> => Promise.resolve({ status: 'absent' }),
+  const verifyCardByCriteria = jest.fn((): Promise<VerificationResult> =>
+    Promise.resolve({ status: 'absent' }),
   );
   const verifier: CatalogVerifier = {
     verifyCard: () => Promise.resolve({ status: 'absent' }),
@@ -48,7 +49,11 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
   beforeAll(async () => {
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     prisma = new PrismaService();
-    cards = new CardsService(prisma, verifier);
+    cards = new CardsService(
+      prisma,
+      verifier,
+      createCatalogVerifyRateLimiter({}, {}),
+    );
     await prisma.$executeRaw`
       INSERT INTO catalog.sets (id, name, series, total) VALUES
         ('cdb1', 'Cdb One', 'Test', 12), ('cdb2', 'Cdb Two', 'Test', 3)`;
@@ -98,18 +103,26 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
 
   it('ranks a partial name plus printed number above a closer fuzzy match', async () => {
     await insert('cdb-scan-number', null, '025/165', 'AbcScam', [
-      true, false, false,
+      true,
+      false,
+      false,
     ]);
-    await insert('cdb-scan-both', null, '25/165', 'Rare AbcScan Collector Edition', [
-      true, false, false,
-    ]);
+    await insert(
+      'cdb-scan-both',
+      null,
+      '25/165',
+      'Rare AbcScan Collector Edition',
+      [true, false, false],
+    );
     const result = await cards.match(
       USER,
       { name: 'AbcScan', collectorNumber: '025/165' },
       { page: 1, pageSize: 100 },
     );
     expect(
-      result.items.map(({ id }) => id).filter((id) => id.startsWith('cdb-scan-')),
+      result.items
+        .map(({ id }) => id)
+        .filter((id) => id.startsWith('cdb-scan-')),
     ).toEqual(['cdb-scan-both', 'cdb-scan-number']);
   });
 
@@ -129,11 +142,13 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
       'ScanDenominator',
       [true, false, false],
     );
-    await insert('cdb-denominator-c-fraction', null, '025/012', 'ScanDenominator', [
-      true,
-      false,
-      false,
-    ]);
+    await insert(
+      'cdb-denominator-c-fraction',
+      null,
+      '025/012',
+      'ScanDenominator',
+      [true, false, false],
+    );
 
     const result = await cards.match(
       USER,

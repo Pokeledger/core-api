@@ -5,6 +5,7 @@
 // catalog-sync, puis `test/db/catalog-seed.sql`, puis les migrations de ce depot ; puis :
 //   TEST_DATABASE_URL=postgresql://... npm run test:db
 // Chaque test utilise ses propres utilisateurs : aucune remise a zero necessaire.
+import { createCatalogVerifyRateLimiter } from '../src/collection/catalog-verify-rate-limiter';
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { StubCatalogVerifier } from '../src/collection/catalog-verifier';
@@ -25,7 +26,11 @@ describeDb('Goals against a real PostgreSQL', () => {
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     prisma = new PrismaService();
     goals = new GoalsService(prisma);
-    items = new ItemsService(prisma, new StubCatalogVerifier());
+    items = new ItemsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
   });
 
   afterAll(async () => {

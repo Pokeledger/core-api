@@ -13,6 +13,7 @@ import {
 } from './card-view';
 import { orderCards, type CardSort } from './card-order';
 import { CatalogVerifier } from '../collection/catalog-verifier';
+import { CatalogVerifyRateLimiter } from '../collection/catalog-verify-rate-limiter';
 import type { FinishName } from '../collection/finish';
 import {
   buildCardWhere,
@@ -61,6 +62,7 @@ export class CardsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly verifier: CatalogVerifier,
+    private readonly verifyLimiter: CatalogVerifyRateLimiter,
   ) {}
 
   async listRarities(): Promise<{ items: { name: string; rank: number }[] }> {
@@ -199,7 +201,8 @@ export class CardsService {
     ) {
       return result;
     }
-    // Réseau, 3 s au plus (voir CatalogVerifier).
+    // Limite par compte (P2A26E1-210), puis réseau, 3 s au plus (voir CatalogVerifier).
+    await this.verifyLimiter.consume(userId);
     const verdict = await this.verifier.verifyCardByCriteria({
       setId,
       name,

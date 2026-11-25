@@ -1,6 +1,7 @@
 // Test contre un VRAI PostgreSQL : amis, demandes et profils publics (P2A26E1-59).
 // Ignore tant que TEST_DATABASE_URL n'est pas defini. Meme preparation que
 // trade-offers-db.e2e-spec.ts. Chaque test utilise ses propres comptes (UUID neufs).
+import { createCatalogVerifyRateLimiter } from '../src/collection/catalog-verify-rate-limiter';
 import { randomUUID } from 'node:crypto';
 import { StubCatalogVerifier } from '../src/collection/catalog-verifier';
 import { ItemsService } from '../src/collection/items.service';
@@ -385,7 +386,11 @@ describeDb('Friends and public profiles against a real PostgreSQL', () => {
   });
 
   it('fills owner_id on offers created before the profile, and leaves other accounts alone', async () => {
-    const items = new ItemsService(prisma, new StubCatalogVerifier());
+    const items = new ItemsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
     const owner = {
       userId: randomUUID(),
       username: tag(),
@@ -437,7 +442,11 @@ describeDb('Friends and public profiles against a real PostgreSQL', () => {
   });
 
   it('hides the private offers of a former friend as soon as the friendship ends', async () => {
-    const items = new ItemsService(prisma, new StubCatalogVerifier());
+    const items = new ItemsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
     const offers = new TradeOffersService(prisma, graph, directory);
     const [owner, viewer] = [
       await account(tag(), 'private'),

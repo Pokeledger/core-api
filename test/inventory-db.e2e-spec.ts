@@ -7,6 +7,7 @@
 //   3. prisma/migrations/*/migration.sql de ce depot
 // puis : TEST_DATABASE_URL=postgresql://... npm run test:db
 // Chaque test utilise ses propres utilisateurs : aucune remise a zero necessaire.
+import { createCatalogVerifyRateLimiter } from '../src/collection/catalog-verify-rate-limiter';
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -40,9 +41,17 @@ describeDb('Inventory against a real PostgreSQL', () => {
   beforeAll(() => {
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     prisma = new PrismaService();
-    items = new ItemsService(prisma, new StubCatalogVerifier());
+    items = new ItemsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
     binders = new BindersService(prisma);
-    cards = new CardsService(prisma, new StubCatalogVerifier());
+    cards = new CardsService(
+      prisma,
+      new StubCatalogVerifier(),
+      createCatalogVerifyRateLimiter({}, {}),
+    );
     shelves = new ShelvesService(prisma);
   });
 

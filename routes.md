@@ -38,7 +38,7 @@ Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
 
 | Méthode et route | Réponse |
 | --- | --- |
-| `GET /catalog/cards` | `200` : page `{ items, page, pageSize, total }` |
+| `GET /catalog/cards` | `200` : page `{ items, page, pageSize, total }` ; `429` si la recherche précise dépasse 30 vérifications Cardex par minute et par compte (en-tête `Retry-After`) |
 | `GET /catalog/cards/match` | `200` : page de correspondances du scan |
 | `GET /catalog/cards/:id` | `200` : carte ; `404 CARD_NOT_FOUND` si absente ou inaccessible |
 | `GET /catalogue/cards` | Alias de la liste de cartes |
@@ -113,8 +113,8 @@ Une possession correspond à une carte et une finition (`normal`, `holo` ou
 
 | Méthode et route | Corps ou paramètres | Réponse |
 | --- | --- | --- |
-| `POST /collection/items` | `cardId`, `finish`, `quantity` ; `scanned` facultatif | `201` si créée, `200` si cumulée ; possession résultante |
-| `POST /collection/items/local` | `name`, `number`, `setId`, `finish`, `quantity` ; `scanned` facultatif | `201` : possession locale ; nouvelle carte créée uniquement après confirmation d'absence par catalog-sync, carte existante réutilisée sans vérification |
+| `POST /collection/items` | `cardId`, `finish`, `quantity` ; `scanned` facultatif | `201` si créée, `200` si cumulée ; possession résultante ; `429` si la carte est absente de la base et que le compte dépasse 30 vérifications Cardex par minute (en-tête `Retry-After`) |
+| `POST /collection/items/local` | `name`, `number`, `setId`, `finish`, `quantity` ; `scanned` facultatif | `201` : possession locale ; nouvelle carte créée uniquement après confirmation d'absence par catalog-sync, carte existante réutilisée sans vérification ; `429` au-delà de 30 vérifications Cardex par minute et par compte (en-tête `Retry-After`) |
 | `GET /collection/items` | Filtres et pagination ci-dessous | `200` : `{ items, page, pageSize, total }` |
 | `GET /collection/sets` | `page`, `pageSize` ; filtres `name`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` ; `sort` (`name`, `cards`, `cards_asc`) | `200` : `{ items, page, pageSize, total }`, une ligne par extension |
 | `GET /collection/summary` | Filtres `name`, `setId`, `rarity`, `finish`, `nationalPokedexNumber`, `quantity`, `minQuantity` | `200` : `{ copies, distinctCards, duplicates }` |
