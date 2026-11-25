@@ -1232,4 +1232,141 @@ describeDb('Inventory against a real PostgreSQL', () => {
       }
     });
   });
+
+  it('applies one of two writes that start from the same revision and rejects the stale one without mutation (P2A26E1-187)', async () => {
+    // Deux clients (deux clients Prisma, donc de vraies connexions paralleles) lisent la
+    // meme revision puis ecrivent : une seule gagne, l'autre recoit REVISION_CONFLICT.
+    const other = new PrismaService();
+    const otherBinders = new BindersService(other);
+    const conflict = { response: { code: 'REVISION_CONFLICT' } };
+    try {
+      for (let round = 0; round < 5; round += 1) {
+        const user = randomUUID();
+        const first = await add(user, 'swsh3-136', 'normal');
+        const second = await add(user, 'swsh3-201', 'normal');
+        const binder = await binders.create(user, {
+          name: 'Course',
+          complete: false,
+        });
+
+        const links = await Promise.allSettled([
+          binders.linkItem(user, binder.id, Number(first.id), {
+            expectedRevision: binder.revision,
+          }),
+          otherBinders.linkItem(user, binder.id, Number(second.id), {
+            expectedRevision: binder.revision,
+          }),
+        ]);
+        expect(links.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        expect(links.find((r) => r.status === 'rejected')).toMatchObject({
+          reason: conflict,
+        });
+        const afterLink = await binders.readDetail(user, binder.id, 'custom');
+        expect(afterLink.entries).toHaveLength(1);
+        expect(afterLink.revision).toBe(binder.revision + 1);
+
+        const renames = await Promise.allSettled([
+          binders.update(user, binder.id, {
+            name: 'Client 1',
+            expectedRevision: afterLink.revision,
+          }),
+          otherBinders.update(user, binder.id, {
+            name: 'Client 2',
+            expectedRevision: afterLink.revision,
+          }),
+        ]);
+        expect(renames.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        expect(renames.find((r) => r.status === 'rejected')).toMatchObject({
+          reason: conflict,
+        });
+        const afterRename = await binders.readDetail(user, binder.id, 'custom');
+        expect(afterRename.revision).toBe(afterLink.revision + 1);
+
+        const entryItemId = Number(afterRename.entries[0].possession.id);
+        const removals = await Promise.allSettled([
+          binders.unlinkItem(user, binder.id, entryItemId, {
+            expectedRevision: afterRename.revision,
+          }),
+          otherBinders.unlinkItem(user, binder.id, entryItemId, {
+            expectedRevision: afterRename.revision,
+          }),
+        ]);
+        expect(removals.filter((r) => r.status === 'fulfilled')).toHaveLength(
+          1,
+        );
+        expect(removals.find((r) => r.status === 'rejected')).toMatchObject({
+          reason: conflict,
+        });
+        const afterRemoval = await binders.readDetail(
+          user,
+          binder.id,
+          'custom',
+        );
+        expect(afterRemoval.entries).toHaveLength(0);
+        expect(afterRemoval.revision).toBe(afterRename.revision + 1);
+      }
+    } finally {
+      await other.$disconnect();
+    }
+  });
+
+  it('leaves the binder untouched on a stale revision, a duplicate or a foreign binder (P2A26E1-187)', async () => {
+    const user = randomUUID();
+    const stranger = randomUUID();
+    const normal = await add(user, 'swsh3-136', 'normal');
+    const holo = await add(user, 'swsh3-136', 'holo');
+    const binder = await binders.create(user, {
+      name: 'Intact',
+      complete: false,
+    });
+    const linked = await binders.linkItem(user, binder.id, Number(normal.id), {
+      expectedRevision: binder.revision,
+    });
+    const before = await binders.readDetail(user, binder.id, 'custom');
+
+    await expect(
+      binders.update(user, binder.id, {
+        name: 'Perime',
+        expectedRevision: binder.revision,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'REVISION_CONFLICT' } });
+    await expect(
+      binders.unlinkItem(user, binder.id, Number(normal.id), {
+        expectedRevision: binder.revision,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'REVISION_CONFLICT' } });
+    // Doublon : meme possession (aucun effet) puis autre finition (409), revision inchangee.
+    await expect(
+      binders.linkItem(user, binder.id, Number(normal.id), {
+        expectedRevision: before.revision,
+      }),
+    ).resolves.toMatchObject({ id: linked.id });
+    await expect(
+      binders.linkItem(user, binder.id, Number(holo.id), {
+        expectedRevision: before.revision,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'CARD_ALREADY_IN_BINDER' } });
+    // Un autre compte : 404, meme avec la bonne revision.
+    await expect(
+      binders.update(stranger, binder.id, {
+        name: 'Pirate',
+        expectedRevision: before.revision,
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      binders.unlinkItem(stranger, binder.id, Number(normal.id), {
+        expectedRevision: before.revision,
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(await binders.readDetail(user, binder.id, 'custom')).toEqual(before);
+
+    // Chemins historiques : sans revision, rien n'est compare.
+    await expect(
+      binders.update(user, binder.id, { name: 'Sans revision' }),
+    ).resolves.toMatchObject({ name: 'Sans revision' });
+    await expect(
+      binders.unlinkItem(user, binder.id, Number(normal.id)),
+    ).resolves.toEqual({ deleted: true });
+  });
 });

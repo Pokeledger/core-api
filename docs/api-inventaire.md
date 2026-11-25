@@ -299,7 +299,7 @@ Un classeur est un regroupement de possessions. Il ne change jamais les quantit�
 | `GET /binders?name=...` | | liste des classeurs du compte |
 | `POST /binders` | `{ "name": "Mes Évoli", "complete": false }` | `201` le classeur |
 | `GET /binders/:binderId` | | le classeur |
-| `PUT /binders/:binderId` | `{ "name": "...", "complete": true }` (au moins un champ) | le classeur |
+| `PUT /binders/:binderId` | `{ "name": "...", "complete": true }` (au moins un champ ; `expectedRevision` facultatif, voir plus bas) | le classeur |
 | `DELETE /binders/:binderId` | | `{ "deleted": true }` ; les possessions restent |
 | `GET /binders/:binderId/items` | | liens dans l'ordre manuel, avec la possession et sa carte |
 | `POST /binders/:binderId/items` | `{ "itemId": 12 }` | le lien, ajouté en dernière position |
@@ -365,6 +365,53 @@ ci-dessus, puis envoyer les identifiants de **BinderEntry** et la révision du
 détail au PUT global. La route historique de déplacement unitaire reste
 disponible durant cette migration. Appliquer la migration Prisma avant de
 déployer cette version de Core.
+
+### Écritures v2 et contrôle de révision (P2A26E1-187)
+
+Les quatre écritures ci-dessous suivent la même règle que les lectures : le format
+v2 s'active avec `X-PokeLedger-Binders-Version: 2`, et la révision attendue
+s'envoie dans `expectedRevision`, **indépendamment** de l'en-tête. Sans en-tête,
+la réponse reste celle de l'ancienne forme (ligne du classeur ou lien, identifiants
+numériques). Avec l'en-tête, la réponse est le **détail du classeur** en ordre
+`custom`, avec sa nouvelle révision, comme `PUT /binders/:binderId/order` :
+`{id, name, color, revision, sort, entries, coverage}`. Android n'a donc plus à
+relire le classeur après une écriture.
+
+| Route | Révision attendue | Réponse sans en-tête | Réponse avec l'en-tête v2 | Sans `expectedRevision` |
+| --- | --- | --- | --- | --- |
+| `POST /binders` | sans objet : la création n'a pas de révision précédente (le classeur naît à la révision 0) ; `expectedRevision` est refusé (`400`) | `201` ligne du classeur | `201` détail (vide, révision 0) | sans objet |
+| `PUT /binders/:binderId` | `expectedRevision` dans le corps, avec au moins un de `name`, `complete`, `color` | `200` ligne du classeur | `200` détail | écriture historique : appliquée sans comparaison (dernière écriture gagnante) |
+| `POST /binders/:binderId/items` | `expectedRevision` dans le corps, avec `itemId` | `201` lien | `201` détail | écriture historique : sans comparaison |
+| `DELETE /binders/:binderId/items/:itemId` | `?expectedRevision=` dans l'adresse (pas de corps) | `200` `{ "deleted": true }` | `200` détail | écriture historique : sans comparaison |
+
+Comportement commun, pour une modification d'un classeur existant :
+
+- La comparaison et la mise à jour de la révision se font dans la **même transaction** :
+  `PUT` compare dans l'`UPDATE` même ; l'ajout et le retrait verrouillent d'abord le
+  classeur par un `UPDATE` conditionnel sur la révision. Deux clients qui partent de
+  la même révision : un seul réussit, l'autre reçoit `409 REVISION_CONFLICT`.
+- Une révision périmée renvoie `409 REVISION_CONFLICT` **sans aucune mutation**
+  (pas de lien ajouté ou retiré, pas de renommage). Le client relit le détail, puis
+  décide de rejouer.
+- Ordre des contrôles : session (`401`), classeur du compte (`404 BINDER_NOT_FOUND`,
+  y compris pour un classeur d'autrui avec une révision correcte ou périmée), révision
+  (`409`), puis règles de la route (possession absente ou d'autrui `404`, lien absent
+  `404`, doublon `409 CARD_ALREADY_IN_BINDER`).
+- Ajouter une possession déjà liée ne modifie rien (la révision reste la même) ; ajouter
+  une autre finition de la même carte renvoie `409 CARD_ALREADY_IN_BINDER` sans modification.
+  Le code d'erreur reste `CARD_ALREADY_IN_BINDER`, celui déjà publié.
+- `expectedRevision` doit être un entier de 0 à 2 147 483 647 : sinon `400 VALIDATION_FAILED`
+  (corps) ou `400` (adresse). Un paramètre d'adresse inconnu sur `DELETE` est refusé.
+- La révision de départ est celle de la dernière lecture v2 ou de la dernière réponse v2
+  d'écriture. Les écritures historiques (sans `expectedRevision`) continuent de fonctionner et
+  augmentent la révision comme avant.
+
+Quand retirer la relecture Android (proposition, à valider avec l'équipe Android) : une
+fois Core déployé avec ce changement, la relecture du classeur après une écriture n'est plus
+nécessaire pour les requêtes qui envoient l'en-tête v2 et lisent la réponse. Elle reste
+nécessaire (a) pour toute écriture historique sans en-tête, et (b) après un `409` pour
+resynchroniser la révision. À retirer côté Android quand les quatre écritures envoient
+l'en-tête v2 et `expectedRevision`.
 
 # Aperçu d’import CSV
 

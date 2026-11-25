@@ -209,7 +209,7 @@ existante.
 | `DELETE /trade-offers/:id?expectedRevision=` | Retire l'offre ; le stock n'est jamais modifié | Session |
 | `POST /trade-proposals` | Propose d'acheter des copies d'une offre visible, avec ou sans cartes en retour (`offerId`, `quantity`, `offeredItems`) ; aucun stock modifié | Session |
 | `GET /trade-proposals`, `GET /trade-proposals/:id` | Propositions reçues ou envoyées (`direction`, `status`, pagination), détail ; participants seulement | Session |
-| `POST /trade-proposals/:id/accept`, `/reject`, `/cancel` | Fait avancer la proposition (`expectedRevision`) ; l'acceptation relit l'offre et les stocks ; détail dans [routes.md](routes.md#propositions-déchange) | Session |
+| `POST /trade-proposals/:id/accept`, `/reject`, `/cancel`, `/complete` | Fait avancer la proposition (`expectedRevision`) ; l'acceptation relit l'offre et les stocks ; détail dans [routes.md](routes.md#propositions-déchange) | Session |
 | `GET /trade-proposals/:id/contact` | Contact des deux participants (pseudo, message), seulement une fois acceptée | Session |
 | `GET /collection/valuation` | Estimation de la collection : une ligne par possession avec le prix de sa finition (USD, TCGplayer) ou `missingReason`, et le total exact ; détail dans [routes.md](routes.md#estimation-de-la-collection) | Session |
 | `GET /collection/statistics` | Statistiques de la collection (exemplaires, cartes distinctes, doubles, raretés, progression par extension), filtres `setId`, `rarity`, `finish` ; détail dans [routes.md](routes.md#statistiques-de-la-collection) | Session |
@@ -478,7 +478,7 @@ et export partagé est disponible sur cette branche. Contrats et preuves :
 - Marketplace d'échange (livré) : profil (visibilité `public` ou `private`, privé par défaut, message de contact,
   avatar), demandes d'ami et amis, offres d'échange sur ses possessions, propositions d'échange
   (accepter, refuser, annuler) et contact des deux participants une fois la proposition acceptée. Routes : [routes.md](routes.md#amis-et-profils-publics-p2a26e1-59).
-  Pas encore livré : la lecture des classeurs ou de l'inventaire d'un autre compte et la confirmation de l'échange physique.
+  Pas encore livré : la lecture des classeurs ou de l'inventaire d'un autre compte (la confirmation de l'échange physique, `POST /trade-proposals/:id/complete`, est livrée sans mouvement de stock).
 
 La restauration de l'historique et les notifications push sont hors MVP.
 Les prix ne servent qu'à l'estimation de la collection : pas de suivi ni d'historique de prix.

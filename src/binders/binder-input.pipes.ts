@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { MAX_INT4, validationFailed } from '../common/api-errors';
 import { MAX_NAME_LENGTH } from '../cards/card-criteria';
-import { rejectUnknownQuery, textOf } from '../common/query-params';
+import { integerOf, rejectUnknownQuery, textOf } from '../common/query-params';
 
 export interface CreateBinderInput {
   name: string;
@@ -17,6 +17,7 @@ export interface UpdateBinderInput {
   name?: string;
   complete?: boolean;
   color?: string | null;
+  expectedRevision?: number;
 }
 
 export interface BinderFilters {
@@ -82,6 +83,21 @@ function colorOf(value: unknown): string | null {
   return value.toUpperCase();
 }
 
+// Revision lue par le client dans un detail v2. Absente : ecriture historique, sans controle.
+function expectedRevisionOf(value: unknown): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > MAX_INT4
+  ) {
+    throw validationFailed('expectedRevision must be a non-negative int32', [
+      { field: 'expectedRevision', code: 'INVALID' },
+    ]);
+  }
+  return value;
+}
+
 @Injectable()
 export class CreateBinderPipe implements PipeTransform<
   unknown,
@@ -105,7 +121,7 @@ export class UpdateBinderPipe implements PipeTransform<
 > {
   transform(value: unknown): UpdateBinderInput {
     const body = asObject(value);
-    rejectUnknown(body, ['name', 'complete', 'color']);
+    rejectUnknown(body, ['name', 'complete', 'color', 'expectedRevision']);
     const input: UpdateBinderInput = {
       ...(body.name === undefined ? {} : { name: nameOf(body.name) }),
       ...(body.color === undefined ? {} : { color: colorOf(body.color) }),
@@ -115,7 +131,12 @@ export class UpdateBinderPipe implements PipeTransform<
     };
     if (Object.keys(input).length === 0)
       throw bad('At least one field must be provided');
-    return input;
+    return body.expectedRevision === undefined
+      ? input
+      : {
+          ...input,
+          expectedRevision: expectedRevisionOf(body.expectedRevision),
+        };
   }
 }
 
@@ -123,16 +144,21 @@ export class UpdateBinderPipe implements PipeTransform<
 @Injectable()
 export class LinkItemPipe implements PipeTransform<
   unknown,
-  { itemId: number }
+  { itemId: number; expectedRevision?: number }
 > {
-  transform(value: unknown): { itemId: number } {
+  transform(value: unknown): { itemId: number; expectedRevision?: number } {
     const body = asObject(value);
-    rejectUnknown(body, ['itemId']);
+    rejectUnknown(body, ['itemId', 'expectedRevision']);
     const { itemId } = body;
     if (typeof itemId !== 'number' || !Number.isInteger(itemId) || itemId < 1) {
       throw bad('itemId must be an integer greater than or equal to 1');
     }
-    return { itemId };
+    return body.expectedRevision === undefined
+      ? { itemId }
+      : {
+          itemId,
+          expectedRevision: expectedRevisionOf(body.expectedRevision),
+        };
   }
 }
 
@@ -195,17 +221,7 @@ export class BinderOrderPipe implements PipeTransform<
   transform(value: unknown): BinderOrderInput {
     const body = asObject(value);
     rejectUnknown(body, ['entryIds', 'expectedRevision']);
-    const { expectedRevision } = body;
-    if (
-      typeof expectedRevision !== 'number' ||
-      !Number.isInteger(expectedRevision) ||
-      expectedRevision < 0 ||
-      expectedRevision > MAX_INT4
-    ) {
-      throw validationFailed('expectedRevision must be a non-negative int32', [
-        { field: 'expectedRevision', code: 'INVALID' },
-      ]);
-    }
+    const expectedRevision = expectedRevisionOf(body.expectedRevision);
     const ids: unknown = body.entryIds;
     if (!Array.isArray(ids)) throw invalidOrder();
     const entryIds = ids.map((id: unknown) => {
@@ -219,5 +235,26 @@ export class BinderOrderPipe implements PipeTransform<
     });
     if (new Set(entryIds).size !== entryIds.length) throw invalidOrder();
     return { entryIds, expectedRevision };
+  }
+}
+
+// DELETE n'a pas de corps : la revision attendue voyage dans `?expectedRevision=`.
+@Injectable()
+export class ExpectedRevisionQueryPipe implements PipeTransform<
+  Record<string, unknown>,
+  { expectedRevision?: number }
+> {
+  transform(query: Record<string, unknown>): { expectedRevision?: number } {
+    rejectUnknownQuery(query, ['expectedRevision']);
+    return query.expectedRevision === undefined
+      ? {}
+      : {
+          expectedRevision: integerOf(
+            query.expectedRevision,
+            'expectedRevision',
+            0,
+            MAX_INT4,
+          ),
+        };
   }
 }

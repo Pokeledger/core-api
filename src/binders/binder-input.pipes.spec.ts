@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import {
   BinderFiltersPipe,
+  ExpectedRevisionQueryPipe,
   CreateBinderPipe,
   LinkItemPipe,
   MoveItemPipe,
@@ -102,5 +103,57 @@ describe('BinderFiltersPipe', () => {
     expect(() => pipe.transform({ name: 'x'.repeat(101) })).toThrow(
       BadRequestException,
     );
+  });
+});
+
+describe('expectedRevision on binder writes (P2A26E1-187)', () => {
+  it('stays optional on update and link, and is refused on create', () => {
+    expect(new UpdateBinderPipe().transform({ name: 'A' })).toEqual({
+      name: 'A',
+    });
+    expect(
+      new UpdateBinderPipe().transform({ name: 'A', expectedRevision: 3 }),
+    ).toEqual({ name: 'A', expectedRevision: 3 });
+    expect(
+      new LinkItemPipe().transform({ itemId: 4, expectedRevision: 0 }),
+    ).toEqual({ itemId: 4, expectedRevision: 0 });
+    expect(() =>
+      new CreateBinderPipe().transform({ name: 'A', expectedRevision: 0 }),
+    ).toThrow(BadRequestException);
+  });
+
+  it('does not count expectedRevision as a field to update', () => {
+    expect(() =>
+      new UpdateBinderPipe().transform({ expectedRevision: 1 }),
+    ).toThrow(BadRequestException);
+  });
+
+  it.each([-1, 1.5, '2', null, 2_147_483_648])(
+    'rejects the expectedRevision %p',
+    (expectedRevision) => {
+      expect(() =>
+        new UpdateBinderPipe().transform({ name: 'A', expectedRevision }),
+      ).toThrow(BadRequestException);
+      expect(() =>
+        new LinkItemPipe().transform({ itemId: 4, expectedRevision }),
+      ).toThrow(BadRequestException);
+    },
+  );
+
+  it('reads ?expectedRevision= on DELETE and rejects any other parameter', () => {
+    const pipe = new ExpectedRevisionQueryPipe();
+    expect(pipe.transform({})).toEqual({});
+    expect(pipe.transform({ expectedRevision: '4' })).toEqual({
+      expectedRevision: 4,
+    });
+    for (const query of [
+      { expectedRevision: 'abc' },
+      { expectedRevision: '-1' },
+      { expectedRevision: ['1', '2'] },
+      { expectedRevision: '2147483648' },
+      { other: '1' },
+    ]) {
+      expect(() => pipe.transform(query)).toThrow(BadRequestException);
+    }
   });
 });

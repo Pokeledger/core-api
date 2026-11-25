@@ -91,8 +91,8 @@ Do not treat planned features as already implemented.
   (one row per pair, `userLowId < userHighId`), `TradeOffer`, `TradeProposal` and `TradeProposalCard` (a snapshot of the cards
   offered in return). Visibility is decided in one place, `SocialGraphService`: a public profile is seen by every signed-in account,
   a private one by its friends, everyone sees their own; offers follow their owner's profile. **Nothing in the marketplace ever
-  changes `collection.items`** (an offer, a proposal or an acceptance never moves stock). A trade contact (`GET /trade-proposals/:id/contact`)
-  is shown only to the two participants of an **accepted** proposal and comes from Core's `Profile`, never from `auth.users`.
+  changes `collection.items`** (an offer, a proposal, an acceptance or a completion never moves stock). A trade contact (`GET /trade-proposals/:id/contact`)
+  is shown only to the two participants of an **accepted** proposal (`accepted` -> `completed` by either participant through `POST /trade-proposals/:id/complete`, P2A26E1-198; contract in `docs/api-echanges.md`) and comes from Core's `Profile`, never from `auth.users`.
   Contracts: the frontend's `docs/api/trades-contract.md`, `social-contract.md` and `profile-contract.md`; routes in `routes.md`.
   Migrations run with
   `npm run migrate:deploy` (Docker target `migrate`) as `core_svc`, after catalog-sync's. The journal
@@ -118,8 +118,8 @@ Do not treat planned features as already implemented.
   against an external app (see infra docs, RM-IMX-02). The only queue is `catalog-sync`
   (jobs `sync`, `verify`).
 - History restore and push notifications are outside the MVP. Friends, profiles, trade offers and trade proposals are implemented
-  (see above); **not implemented**: reading another account's binders or inventory (`GET /profiles/:id/binders`), the physical-exchange
-  confirmation (`completed`: no route, `status=completed` only returns an empty page) and any stock movement caused by an exchange. Prices exist only to estimate
+  (see above); **not implemented**: reading another account's binders or inventory (`GET /profiles/:id/binders`), any stock movement caused by an exchange (the physical-exchange
+  confirmation exists: `completed`, see above). Prices exist only to estimate
   the collection (`GET /collection/valuation`): Core reads `catalog.card_prices` (TCGplayer `market`,
   USD, per finish, written by catalog-sync), never Cardex; no price tracking or history.
   Consult the architecture document before implementing new behavior.
