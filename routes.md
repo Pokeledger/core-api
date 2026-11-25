@@ -130,8 +130,8 @@ la collection filtrée, jamais une page. Les deux routes refusent (`400`) un par
 s'applique pas (`setId` et `cardId` pour les rayons ; `page`, `pageSize`, `sort` et `cardId` pour le
 résumé). Contrat : [contrat d'inventaire](docs/api-inventaire.md).
 
-Toute possession porte `photoUrl` (`null` sans photo, sinon l'URL absolue de `GET …/photo?v=<date>`,
-construite avec la variable `CORE_PUBLIC_URL`). Pour les règles de fusion, les filtres,
+Toute possession porte `photoUrl` (`null` sans photo, sinon le chemin relatif de `GET …/photo?v=<date>`,
+sans `/` initial, relatif à l'adresse de Core comme les photos des classeurs partagés). Pour les règles de fusion, les filtres,
 réponses et erreurs détaillés, voir le [contrat d'inventaire](docs/api-inventaire.md).
 
 ## Historique

@@ -316,12 +316,10 @@ describeDb('Inventory against a real PostgreSQL', () => {
     const target = await add(user, 'swsh3-136', 'holo');
     const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
     try {
-      process.env.CORE_PUBLIC_URL = 'https://core.example.test';
+      delete process.env.CORE_PUBLIC_URL;
       const stored = await items.updatePhoto(user, Number(source.id), image);
       expect(stored.photoUrl).toMatch(
-        new RegExp(
-          `^https://core.example.test/collection/items/${source.id}/photo\\?v=\\d+$`,
-        ),
+        new RegExp(`^collection/items/${source.id}/photo\\?v=\\d+$`),
       );
       expect((await items.list(user, filters)).items[0].photoUrl).toBe(
         stored.photoUrl,
@@ -349,7 +347,6 @@ describeDb('Inventory against a real PostgreSQL', () => {
         items.getPhoto(user, Number(target.id)),
       ).rejects.toBeInstanceOf(NotFoundException);
     } finally {
-      delete process.env.CORE_PUBLIC_URL;
       await prisma.item.deleteMany({ where: { userId: user } });
     }
   });
