@@ -166,7 +166,7 @@ L'inventaire est le classeur virtuel par défaut et n'a pas de `binderId`.
 
 | Méthode et route | Corps ou paramètres | Réponse |
 | --- | --- | --- |
-| `GET /binders` | `name` facultatif | `200` : classeurs du compte |
+| `GET /binders` | `name` et `cardId` facultatifs ; en-tête `X-PokeLedger-Binders-Version: 2` facultatif | `200` : classeurs du compte. Avec `cardId` (format v2) : **tous** les classeurs du compte, triés par nom ; `possessionIds` ne liste que les possessions de cette carte (`[]` si le classeur ne la contient pas) |
 | `POST /binders` | `name` requis, `complete` et `color` facultatifs | `201` : classeur créé (détail v2 avec l’en-tête) |
 | `GET /binders/:binderId` | — | `200` : classeur |
 | `PUT /binders/:binderId` | Au moins un de `name`, `complete`, `color` ; `expectedRevision` facultatif | `200` : classeur modifié (détail v2 avec l’en-tête) ; `409 REVISION_CONFLICT` |

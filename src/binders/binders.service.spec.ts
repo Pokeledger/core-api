@@ -480,6 +480,72 @@ describe('BindersService enriched reads', () => {
     });
   });
 
+  it('returns every binder of the account for the card picker, matching or not (P2A26E1-188)', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.findMany.mockResolvedValue([
+      {
+        id: 9,
+        name: 'Vide',
+        color: null,
+        revision: 0,
+        _count: { cards: 0 },
+        cards: [],
+      },
+      {
+        id: 7,
+        name: 'Avec Eevee',
+        color: '#123ABC',
+        revision: 2,
+        _count: { cards: 3 },
+        cards: [{ itemId: 18 }],
+      },
+      {
+        id: 8,
+        name: 'Bulbasaur seulement',
+        color: null,
+        revision: 1,
+        _count: { cards: 1 },
+        cards: [],
+      },
+    ]);
+
+    await expect(
+      service.listSummaries(USER_A, { cardId: 'swsh3-136' }),
+    ).resolves.toEqual({
+      items: [
+        expect.objectContaining({ id: '7', possessionIds: ['18'] }),
+        expect.objectContaining({ id: '8', possessionIds: [] }),
+        expect.objectContaining({ id: '9', cardCount: 0, possessionIds: [] }),
+      ],
+    });
+    // Aucun filtre d'exclusion des classeurs : seule la sélection des liens dépend de la carte.
+    expect(prisma.binder.findMany).toHaveBeenCalledWith({
+      where: { userId: USER_A },
+      select: expect.objectContaining({
+        cards: {
+          where: { item: { cardId: 'swsh3-136', userId: USER_A } },
+          select: { itemId: true },
+          orderBy: { itemId: 'asc' },
+        },
+      }),
+    });
+  });
+
+  it('keeps the name filter alongside cardId without excluding binders', async () => {
+    const { prisma, service } = setup();
+    prisma.binder.findMany.mockResolvedValue([]);
+
+    await service.listSummaries(USER_A, { cardId: 'swsh3-136', name: 'ee' });
+    expect(prisma.binder.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          userId: USER_A,
+          name: { contains: 'ee', mode: 'insensitive' },
+        },
+      }),
+    );
+  });
+
   it('sorts the view while keeping the original positions and integrated quantities', async () => {
     const { prisma, service } = setup();
     const card = {

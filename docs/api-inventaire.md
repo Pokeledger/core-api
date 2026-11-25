@@ -335,7 +335,7 @@ numériques en omettant cet en-tête et les nouveaux paramètres.
 
 | Route | Format enrichi |
 | --- | --- |
-| `GET /binders?name=…&cardId=…` | `{items: [{id, name, cardCount, possessionIds, color, revision}]}`. Le compteur couvre toutes les entrées. `possessionIds` liste uniquement les possessions de la carte filtrée et vaut `[]` sans filtre de carte. |
+| `GET /binders?name=…&cardId=…` | `{items: [{id, name, cardCount, possessionIds, color, revision}]}`. Le compteur couvre toutes les entrées. `cardId` ne retire aucun classeur : la réponse contient tous les classeurs du compte (sélecteur de classeurs d'une carte, P2A26E1-188), y compris ceux qui ne contiennent pas la carte et les classeurs vides. `possessionIds` liste uniquement les possessions de la carte filtrée dans ce classeur ; il vaut `[]` si le classeur ne la contient pas, et `[]` sans filtre de carte. `name` filtre toujours par nom. |
 | `GET /binders/:binderId?sort=…` | `{id, name, color, revision, sort, entries, coverage}`. Chaque entrée contient `{id, position, possession}`. |
 | `PUT /binders/:binderId/order` | `{ "entryIds": ["12", "18"], "expectedRevision": 4 }`. Renvoie le détail en ordre `custom`, avec la nouvelle révision. |
 
