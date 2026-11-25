@@ -22,6 +22,7 @@ import {
   BinderOrderPipe,
   type BinderOrderInput,
   CreateBinderPipe,
+  ExpectedRevisionQueryPipe,
   LinkItemPipe,
   MoveItemPipe,
   UpdateBinderPipe,
@@ -32,6 +33,8 @@ import {
 import { oneOf, rejectUnknownQuery } from '../common/query-params';
 import { BINDER_SORTS } from './binder-view';
 import { BindersService } from './binders.service';
+
+const VARY = 'X-PokeLedger-Binders-Version';
 
 // Classeurs de l'utilisateur de la session. Aucun `userId` dans l'adresse :
 // il vient toujours de la session (RM-SEC-02).
@@ -54,11 +57,15 @@ export class BindersController {
   }
 
   @Post()
+  @Header('Vary', VARY)
   create(
     @CurrentSession() session: AuthenticatedSession,
     @Body(CreateBinderPipe) input: CreateBinderInput,
+    @Headers('x-pokeledger-binders-version') version?: string,
   ) {
-    return this.bindersService.create(session.userId, input);
+    return this.bindersService.create(session.userId, input, {
+      v2: version === '2',
+    });
   }
 
   @Get(':binderId')
@@ -90,12 +97,16 @@ export class BindersController {
   }
 
   @Put(':binderId')
+  @Header('Vary', VARY)
   update(
     @CurrentSession() session: AuthenticatedSession,
     @Param('binderId', ParseIntPipe) binderId: number,
     @Body(UpdateBinderPipe) input: UpdateBinderInput,
+    @Headers('x-pokeledger-binders-version') version?: string,
   ) {
-    return this.bindersService.update(session.userId, binderId, input);
+    return this.bindersService.update(session.userId, binderId, input, {
+      v2: version === '2',
+    });
   }
 
   @Delete(':binderId')
@@ -115,12 +126,22 @@ export class BindersController {
   }
 
   @Post(':binderId/items')
+  @Header('Vary', VARY)
   linkItem(
     @CurrentSession() session: AuthenticatedSession,
     @Param('binderId', ParseIntPipe) binderId: number,
-    @Body(LinkItemPipe) input: { itemId: number },
+    @Body(LinkItemPipe) input: { itemId: number; expectedRevision?: number },
+    @Headers('x-pokeledger-binders-version') version?: string,
   ) {
-    return this.bindersService.linkItem(session.userId, binderId, input.itemId);
+    return this.bindersService.linkItem(
+      session.userId,
+      binderId,
+      input.itemId,
+      {
+        expectedRevision: input.expectedRevision,
+        v2: version === '2',
+      },
+    );
   }
 
   @Put(':binderId/items/:itemId')
@@ -139,11 +160,17 @@ export class BindersController {
   }
 
   @Delete(':binderId/items/:itemId')
+  @Header('Vary', VARY)
   unlinkItem(
     @CurrentSession() session: AuthenticatedSession,
     @Param('binderId', ParseIntPipe) binderId: number,
     @Param('itemId', ParseIntPipe) itemId: number,
+    @Query(ExpectedRevisionQueryPipe) query: { expectedRevision?: number },
+    @Headers('x-pokeledger-binders-version') version?: string,
   ) {
-    return this.bindersService.unlinkItem(session.userId, binderId, itemId);
+    return this.bindersService.unlinkItem(session.userId, binderId, itemId, {
+      expectedRevision: query.expectedRevision,
+      v2: version === '2',
+    });
   }
 }
