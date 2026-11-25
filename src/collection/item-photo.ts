@@ -71,42 +71,13 @@ export class PhotoTooLargeFilter implements ExceptionFilter {
   }
 }
 
-// Base de `CORE_PUBLIC_URL` : http(s), sans query ni fragment, sans `/` final. Analysee une
-// seule fois par valeur (une liste de possessions appelle `photoUrlOf` pour chaque ligne).
-let parsedBase: { raw: string; base: string | null } | undefined;
-
-function publicBase(raw: string | undefined): string | null {
-  const value = raw?.trim() ?? '';
-  if (parsedBase?.raw === value) return parsedBase.base;
-  parsedBase = { raw: value, base: parseBase(value) };
-  return parsedBase.base;
-}
-
-function parseBase(value: string): string | null {
-  try {
-    const url = new URL(value);
-    const ok =
-      (url.protocol === 'http:' || url.protocol === 'https:') &&
-      !url.search &&
-      !url.hash &&
-      !/\s/.test(value);
-    return ok ? `${url.origin}${url.pathname.replace(/\/+$/, '')}` : null;
-  } catch {
-    return null;
-  }
-}
-
-// URL absolue de `GET /collection/items/:id/photo` (l'application ne montre qu'une
-// URL `https://` ou la route privee de Core). `CORE_PUBLIC_URL` = adresse publique de
-// Core, sans valeur par defaut : absente ou invalide, il n'y a pas d'URL (null).
-// `v` = date d'envoi : l'URL change a chaque remplacement, donc aucun cache obsolete.
+// Chemin RELATIF de `GET /collection/items/:id/photo`, sans `/` initial, a joindre a
+// l'adresse de Core que le client connait deja (comme les photos des classeurs partages).
+// `v` = date d'envoi : le chemin change a chaque remplacement, donc aucun cache obsolete.
 export function photoUrlOf(
   id: number,
   photoUpdatedAt: Date | null | undefined,
-  env: { CORE_PUBLIC_URL?: string } = process.env,
 ): string | null {
   if (!photoUpdatedAt) return null;
-  const base = publicBase(env.CORE_PUBLIC_URL);
-  if (!base) return null;
-  return `${base}/collection/items/${id}/photo?v=${photoUpdatedAt.getTime()}`;
+  return `collection/items/${id}/photo?v=${photoUpdatedAt.getTime()}`;
 }

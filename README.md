@@ -86,7 +86,6 @@ Modifiez `.env` avec les paramètres de votre base :
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL, par exemple `postgresql://utilisateur:mot-de-passe@localhost:5432/pokeledger` |
 | `PORT` | Port HTTP ; `3000` par défaut |
-| `CORE_PUBLIC_URL` | Adresse publique de Core (ex. `https://core.example.com`), base des `photoUrl` des possessions. Sans elle, `photoUrl` vaut `null` |
 
 Le port PostgreSQL est configuré dans `DATABASE_URL`. Les routes du catalogue
 supposent que les migrations de catalog-sync ont créé la table `catalog.cards`.

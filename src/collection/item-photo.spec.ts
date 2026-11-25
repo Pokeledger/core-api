@@ -77,43 +77,43 @@ describe('validateItemPhoto', () => {
 
 describe('photoUrlOf', () => {
   const date = new Date('2026-11-19T12:00:00.000Z');
-  const env = (CORE_PUBLIC_URL?: string) => ({ CORE_PUBLIC_URL });
 
-  it('builds an absolute URL versioned by the photo date', () => {
-    expect(photoUrlOf(7, date, env('https://core.example.test'))).toBe(
-      `https://core.example.test/collection/items/7/photo?v=${date.getTime()}`,
+  it('builds a relative path without leading slash, versioned by the photo date', () => {
+    expect(photoUrlOf(7, date)).toBe(
+      `collection/items/7/photo?v=${date.getTime()}`,
     );
   });
 
-  it('keeps a base path and ignores trailing slashes', () => {
-    expect(photoUrlOf(7, date, env('https://example.test/core//'))).toBe(
-      `https://example.test/core/collection/items/7/photo?v=${date.getTime()}`,
-    );
+  it('gives a relative path even when CORE_PUBLIC_URL is missing or invalid', () => {
+    const saved = process.env.CORE_PUBLIC_URL;
+    try {
+      for (const value of [undefined, '', 'not a url', 'ftp://c.test']) {
+        if (value === undefined) delete process.env.CORE_PUBLIC_URL;
+        else process.env.CORE_PUBLIC_URL = value;
+        expect(photoUrlOf(7, date)).toBe(
+          `collection/items/7/photo?v=${date.getTime()}`,
+        );
+      }
+    } finally {
+      if (saved === undefined) delete process.env.CORE_PUBLIC_URL;
+      else process.env.CORE_PUBLIC_URL = saved;
+    }
   });
 
-  it('changes when the photo is replaced', () => {
+  it('does not start with a slash or a scheme', () => {
+    expect(photoUrlOf(7, date)).not.toMatch(/^(\/|[a-z]+:)/);
+  });
+
+  it('changes the version when the photo is replaced', () => {
     const later = new Date(date.getTime() + 1);
-    expect(photoUrlOf(7, later, env('https://c.test'))).not.toBe(
-      photoUrlOf(7, date, env('https://c.test')),
+    expect(photoUrlOf(7, later)).toBe(
+      `collection/items/7/photo?v=${date.getTime() + 1}`,
     );
+    expect(photoUrlOf(7, later)).not.toBe(photoUrlOf(7, date));
   });
 
   it('is null without a photo', () => {
-    expect(photoUrlOf(7, null, env('https://c.test'))).toBeNull();
-    expect(photoUrlOf(7, undefined, env('https://c.test'))).toBeNull();
-  });
-
-  it.each([
-    undefined,
-    '',
-    '  ',
-    'not a url',
-    'ftp://c.test',
-    '/relative',
-    'https://c.test?x=1',
-    'https://c.test#a',
-    'https://c.test/a b',
-  ])('is null when CORE_PUBLIC_URL is %p', (value) => {
-    expect(photoUrlOf(7, date, env(value))).toBeNull();
+    expect(photoUrlOf(7, null)).toBeNull();
+    expect(photoUrlOf(7, undefined)).toBeNull();
   });
 });
