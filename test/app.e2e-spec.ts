@@ -3,6 +3,8 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
+import { AccountPurgeScheduler } from '../src/account-purge/account-purge.scheduler';
+import { AccountPurgeService } from '../src/account-purge/account-purge.service';
 import {
   CATALOG_QUEUE_EVENTS_TOKEN,
   CATALOG_QUEUE_TOKEN,
@@ -39,6 +41,17 @@ describe('AppController (e2e)', () => {
       .get('/health/live')
       .expect(200)
       .expect({ status: 'ok' });
+  });
+
+  // test/setup-e2e.ts coupe le cron de purge : sinon il appellerait chaque minute le Prisma simulé.
+  it('keeps the account purge cron off during e2e tests', async () => {
+    expect(process.env.ACCOUNT_PURGE_ENABLED).toBe('false');
+    const purgePending = jest.spyOn(
+      app.get(AccountPurgeService),
+      'purgePending',
+    );
+    await app.get(AccountPurgeScheduler).purgeDeletedAccounts();
+    expect(purgePending).not.toHaveBeenCalled();
   });
 
   afterEach(async () => {
