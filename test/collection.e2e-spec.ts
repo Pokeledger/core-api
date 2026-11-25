@@ -562,6 +562,51 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       );
     });
 
+    // P2A26E1-201 : un ancien client omet `scanned` ; l'acquisition est alors non scannee.
+    it.each([
+      ['an old client that omits scanned', {}, false],
+      ['a manual add', { scanned: false }, false],
+      ['a scanned add', { scanned: true }, true],
+    ])(
+      'records the acquisition of %s with scanned: %s',
+      async (_label, extra, scanned) => {
+        prisma.item.upsert.mockResolvedValue({
+          id: 1,
+          userId: MOCK_USER_A_ID,
+          cardId: CARD.id,
+          finish: 'holo',
+          quantity: 1,
+          scanned,
+          card: CARD,
+        });
+
+        const response = await request(app.getHttpServer())
+          .post('/collection/items')
+          .set(asA)
+          .send({ cardId: CARD.id, finish: 'holo', quantity: 1, ...extra })
+          .expect(201);
+
+        expect(response.body.scanned).toBe(scanned);
+        expect(prisma.movementEvent.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            userId: MOCK_USER_A_ID,
+            type: 'acquisition',
+            quantityDelta: 1,
+            scanned,
+          }),
+        });
+      },
+    );
+
+    it('answers 400 for a non boolean scanned and records nothing', async () => {
+      await request(app.getHttpServer())
+        .post('/collection/items')
+        .set(asA)
+        .send({ cardId: CARD.id, finish: 'holo', quantity: 1, scanned: 'yes' })
+        .expect(400);
+      expect(prisma.movementEvent.create).not.toHaveBeenCalled();
+    });
+
     it('answers 200, not 201, when the quantity is added to an existing possession', async () => {
       prisma.item.upsert.mockResolvedValue({
         id: 1,

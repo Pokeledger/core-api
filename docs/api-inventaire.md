@@ -118,6 +118,23 @@ QUANTITY_OVERFLOW` si le total dépasserait 2 147 483 647.
 Une carte absente de la base locale déclenche une vérification auprès de catalog-sync :
 `absent` → `404 CARD_NOT_FOUND`, `unavailable` → `503`.
 
+#### Marqueur de scan (P2A26E1-201)
+
+`scanned` est **déclaré par le client** : `true` quand l'ajout confirme un candidat de
+`GET /catalog/cards/match`, omis ou `false` pour un ajout depuis la recherche ou une saisie manuelle.
+Core ne le déduit pas et ne le vérifie pas ; une valeur non booléenne répond `400 VALIDATION_FAILED`.
+Il vit à deux niveaux :
+
+| Niveau | Où | Sens |
+| --- | --- | --- |
+| Acquisition | `history.movement_events.scanned`, exposé par `GET /history/events` sur les événements `acquisition` | Le mode de **cet** ajout. Un ancien client qui omet le champ donne `false` ; les événements antérieurs à la migration `20261124100000_movement_event_scanned` valent `false` (inconnu, rien n'est reconstitué) |
+| Possession | `collection.items.scanned`, dans la réponse de toutes les routes de possession | « Au moins une acquisition scannée » : un ajout non scanné ne le remet jamais à `false`, la fusion de finition garde `true` |
+
+Possession cumulée depuis plusieurs modes : 1 scannée puis 2 manuelles donnent une possession de 3,
+`scanned: true`, et deux acquisitions dans l'historique (`scanned: true` pour 1, `false` pour 2).
+Le nombre de copies scannées se lit dans l'historique. Les retraits, corrections et imports n'ont pas
+de marqueur.
+
 Autres refus : `409` si la carte est retirée, `400` (`finish` : `NOT_AVAILABLE`) si la finition n'existe pas
 pour la carte (`hasHolo: false`, par exemple), `404 CARD_NOT_FOUND` pour la carte locale d'un autre compte.
 

@@ -167,6 +167,7 @@ export class ItemsService {
         cardId: input.cardId,
         finish: input.finish,
         quantityDelta: input.quantity,
+        scanned: input.scanned,
       });
       return row;
     });
@@ -226,6 +227,7 @@ export class ItemsService {
             cardId,
             finish: input.finish,
             quantityDelta: input.quantity,
+            scanned: input.scanned,
           });
           return saved;
         },

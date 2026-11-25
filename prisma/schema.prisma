@@ -439,6 +439,9 @@ model MovementEvent {
   finish         Finish?
   previousFinish Finish?
   quantityDelta  Int?
+  // P2A26E1-201 : acquisition confirmee depuis un scan (declare par le client). `false` sinon,
+  // y compris pour un ancien client et les evenements anterieurs. Expose pour `acquisition` seulement.
+  scanned        Boolean      @default(false)
 
   card Card? @relation(fields: [cardId], references: [id], onDelete: SetNull)
 
