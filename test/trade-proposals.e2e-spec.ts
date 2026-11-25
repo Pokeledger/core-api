@@ -158,6 +158,7 @@ describe('Trade proposals over HTTP (e2e, mocked Prisma)', () => {
     ['post', `/trade-proposals/${PROPOSAL}/accept`],
     ['post', `/trade-proposals/${PROPOSAL}/reject`],
     ['post', `/trade-proposals/${PROPOSAL}/cancel`],
+    ['post', `/trade-proposals/${PROPOSAL}/complete`],
     ['get', `/trade-proposals/${PROPOSAL}/contact`],
   ] as const)(
     'answers 401 UNAUTHORIZED to %s %s without a token',
@@ -389,6 +390,39 @@ describe('Trade proposals over HTTP (e2e, mocked Prisma)', () => {
         expect(response.body.revision).toBe(2);
       },
     );
+
+    it('POST /complete answers 200 completed to a participant of an accepted proposal, 409 otherwise', async () => {
+      prisma.tradeProposal.findFirst.mockResolvedValue(
+        proposal({ status: 'accepted', revision: 2, cards: [] }),
+      );
+      prisma.tradeProposal.update.mockResolvedValue(
+        proposal({ status: 'completed', revision: 3, cards: [] }),
+      );
+      const done = await request(app.getHttpServer())
+        .post(`/trade-proposals/${PROPOSAL}/complete`)
+        .set(asA)
+        .send({ expectedRevision: 2 })
+        .expect(200);
+      expect(done.body).toMatchObject({ status: 'completed', revision: 3 });
+
+      prisma.tradeProposal.findFirst.mockResolvedValue(
+        proposal({ status: 'completed', revision: 3, cards: [] }),
+      );
+      const again = await request(app.getHttpServer())
+        .post(`/trade-proposals/${PROPOSAL}/complete`)
+        .set(asA)
+        .send({ expectedRevision: 3 })
+        .expect(409);
+      expect(again.body.code).toBe('INVALID_TRANSITION');
+
+      prisma.tradeProposal.findFirst.mockResolvedValue(null);
+      const stranger = await request(app.getHttpServer())
+        .post(`/trade-proposals/${PROPOSAL}/complete`)
+        .set(asA)
+        .send({ expectedRevision: 2 })
+        .expect(404);
+      expect(stranger.body.code).toBe('PROPOSAL_NOT_FOUND');
+    });
 
     it('answers 409 REVISION_CONFLICT, 409 INVALID_TRANSITION and 409 OFFER_UNAVAILABLE', async () => {
       prisma.tradeProposal.findFirst.mockResolvedValue(

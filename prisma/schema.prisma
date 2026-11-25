@@ -303,6 +303,7 @@ enum TradeProposalStatus {
   accepted
   rejected
   cancelled
+  completed
 
   @@map("trade_proposal_status")
   @@schema("collection")

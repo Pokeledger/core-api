@@ -25,7 +25,7 @@ export interface ProposalRecord {
   id: string;
   offerId: string;
   quantity: number;
-  status: 'pending' | 'accepted' | 'rejected' | 'cancelled';
+  status: 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'completed';
   revision: number;
   requester: PublicProfileRow;
   owner: PublicProfileRow;
