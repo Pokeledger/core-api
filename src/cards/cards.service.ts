@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { cardNotFound } from '../common/api-errors';
 import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -8,6 +12,7 @@ import {
   type CatalogCardView,
 } from './card-view';
 import { orderCards, type CardSort } from './card-order';
+import { CatalogVerifier } from '../collection/catalog-verifier';
 import type { FinishName } from '../collection/finish';
 import {
   buildCardWhere,
@@ -53,7 +58,10 @@ function finishCondition(finish: FinishName): Prisma.CardWhereInput {
 
 @Injectable()
 export class CardsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly verifier: CatalogVerifier,
+  ) {}
 
   async listRarities(): Promise<{ items: { name: string; rank: number }[] }> {
     const rows = await this.prisma.card.groupBy({
@@ -175,7 +183,42 @@ export class CardsService {
   }
 
   // Page du catalogue au format du contrat Android : `{ items, page, pageSize, total }`.
+  // Recherche précise (setId + name + number, page 1) sans résultat : Core demande à
+  // catalog-sync de vérifier la carte chez Cardex, puis refait la recherche une fois.
   async findAll(userId: string, filters: CardFilters = {}): Promise<CardPage> {
+    const result = await this.search(userId, filters);
+    const { setId, name, number } = filters;
+    if (
+      result.total !== 0 ||
+      result.page !== 1 ||
+      filters.collectorNumber !== undefined ||
+      filters.pokedexNumber !== undefined ||
+      !setId ||
+      !name ||
+      !number
+    ) {
+      return result;
+    }
+    // Réseau, 3 s au plus (voir CatalogVerifier).
+    const verdict = await this.verifier.verifyCardByCriteria({
+      setId,
+      name,
+      number,
+    });
+    if (verdict.status === 'unavailable') {
+      throw new ServiceUnavailableException(
+        'Catalog verification is unavailable',
+      );
+    }
+    return verdict.status === 'found'
+      ? this.search(userId, filters)
+      : result;
+  }
+
+  private async search(
+    userId: string,
+    filters: CardFilters,
+  ): Promise<CardPage> {
     if (
       filters.collectorNumber !== undefined ||
       filters.pokedexNumber !== undefined

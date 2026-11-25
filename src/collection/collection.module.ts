@@ -28,6 +28,6 @@ import { ShelvesService } from './shelves.service';
       useFactory: () => createCatalogVerifier(process.env),
     },
   ],
-  exports: [ItemsService],
+  exports: [ItemsService, CatalogVerifier],
 })
 export class CollectionModule {}

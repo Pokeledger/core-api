@@ -10,6 +10,7 @@ import {
   MOCK_USER_B_ID,
 } from '../src/auth-guard/mock-session.lookup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { CatalogVerifier } from '../src/collection/catalog-verifier';
 import {
   CATALOG_QUEUE_EVENTS_TOKEN,
   CATALOG_QUEUE_TOKEN,
@@ -85,6 +86,7 @@ describe('Cards routes (e2e)', () => {
   const queryRaw = jest.fn();
   const setFindMany = jest.fn();
   const groupRarities = jest.fn();
+  const verifyCardByCriteria = jest.fn();
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
@@ -96,6 +98,8 @@ describe('Cards routes (e2e)', () => {
         $transaction: (operations: Promise<unknown>[]) =>
           Promise.all(operations),
       })
+      .overrideProvider(CatalogVerifier)
+      .useValue({ verifyCardByCriteria })
       .overrideProvider(CATALOG_QUEUE_TOKEN)
       .useValue(null)
       .overrideProvider(CATALOG_QUEUE_EVENTS_TOKEN)
@@ -111,6 +115,7 @@ describe('Cards routes (e2e)', () => {
 
   beforeEach(() => {
     groupRarities.mockReset();
+    verifyCardByCriteria.mockReset().mockResolvedValue({ status: 'absent' });
     findMany.mockReset().mockResolvedValue([card]);
     findUnique.mockReset().mockResolvedValue(card);
     queryRaw.mockReset().mockResolvedValue([{ ids: [card.id], total: 1n }]);
@@ -726,5 +731,67 @@ describe('Cards routes (e2e)', () => {
       .expect(400);
     expect(findMany).not.toHaveBeenCalled();
     expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  describe('precise search verified at Cardex', () => {
+    const precise = { setId: 'swsh3', name: 'Eevee', number: '136' };
+    const sortable = {
+      id: card.id,
+      name: card.name,
+      setId: card.setId,
+      collectionNumber: card.collectionNumber,
+      types: card.types,
+    };
+
+    it('answers 503 when the verification is unavailable, not an empty page', async () => {
+      findMany.mockReset().mockResolvedValue([]);
+      verifyCardByCriteria.mockResolvedValue({ status: 'unavailable' });
+
+      await request(app.getHttpServer())
+        .get(LIST)
+        .set(asA)
+        .query(precise)
+        .expect(503);
+      expect(verifyCardByCriteria).toHaveBeenCalledWith(precise);
+    });
+
+    it('verifies, searches again and returns the card with the usual JSON shape', async () => {
+      findMany
+        .mockReset()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([sortable])
+        .mockResolvedValueOnce([card]);
+      verifyCardByCriteria.mockResolvedValue({ status: 'found' });
+
+      await request(app.getHttpServer())
+        .get(LIST)
+        .set(asA)
+        .query(precise)
+        .expect(200)
+        .expect({ items: [cardView], page: 1, pageSize: 20, total: 1 });
+      expect(verifyCardByCriteria).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers the usual empty page when Cardex says absent', async () => {
+      findMany.mockReset().mockResolvedValue([]);
+
+      await request(app.getHttpServer())
+        .get(LIST)
+        .set(asA)
+        .query(precise)
+        .expect(200)
+        .expect({ items: [], page: 1, pageSize: 20, total: 0 });
+    });
+
+    it('does not verify on the match route', async () => {
+      queryRaw.mockResolvedValue([{ ids: [], total: 0n }]);
+
+      await request(app.getHttpServer())
+        .get(`${LIST}/match`)
+        .set(asA)
+        .query({ name: 'Eevee' })
+        .expect(200);
+      expect(verifyCardByCriteria).not.toHaveBeenCalled();
+    });
   });
 });
