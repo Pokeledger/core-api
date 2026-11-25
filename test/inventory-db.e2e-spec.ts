@@ -630,7 +630,11 @@ describeDb('Inventory against a real PostgreSQL', () => {
     }
   });
 
-  it('uses the set total to rank matching numbers, below an explicit matching fraction', async () => {
+  // P2A26E1-208 : le total de l'extension (secrètes comprises) ne sert plus au classement du scan.
+  // Seule une fraction explicite égale à celle lue passe en premier ; le reste est départagé par
+  // identifiant. `matchingSet` est dans une extension dont le total vaut 198, comme la fraction
+  // lue, et ne passe pas avant les autres (voir aussi cards-db.e2e-spec.ts).
+  it('ranks an explicit matching fraction first and ignores the set total', async () => {
     const user = randomUUID();
     const suffix = randomUUID();
     const number = BigInt(`0x${suffix.replace(/-/g, '')}`).toString();
@@ -661,9 +665,9 @@ describeDb('Inventory against a real PostgreSQL', () => {
       expect(first.total).toBe(4);
       expect([...first.items, ...second.items].map((card) => card.id)).toEqual([
         ids.full,
-        ids.matchingSet,
         ids.wrongFraction,
         ids.wrongSet,
+        ids.matchingSet,
       ]);
     } finally {
       await prisma.card.deleteMany({
