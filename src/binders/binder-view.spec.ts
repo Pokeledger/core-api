@@ -26,14 +26,6 @@ const CARD = {
 
 describe('binderDetail photoUrl', () => {
   const photoDate = new Date('2026-11-19T12:00:00.000Z');
-  const saved = process.env.CORE_PUBLIC_URL;
-  beforeAll(() => {
-    process.env.CORE_PUBLIC_URL = 'https://core.example.test';
-  });
-  afterAll(() => {
-    if (saved === undefined) delete process.env.CORE_PUBLIC_URL;
-    else process.env.CORE_PUBLIC_URL = saved;
-  });
 
   it('gives the same photoUrl as the inventory, and null without a photo', () => {
     const entry = (id: number, photoUpdatedAt: Date | null) => ({
@@ -62,7 +54,7 @@ describe('binderDetail photoUrl', () => {
     };
     const view = binderDetail(binder as never, 'custom');
     expect(view.entries.map((e) => e.possession.photoUrl)).toEqual([
-      `https://core.example.test/collection/items/11/photo?v=${photoDate.getTime()}`,
+      `collection/items/11/photo?v=${photoDate.getTime()}`,
       null,
     ]);
   });

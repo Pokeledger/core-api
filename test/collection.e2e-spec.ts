@@ -246,11 +246,11 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
       const savedEnv = process.env.CORE_PUBLIC_URL;
 
       beforeAll(() => {
-        process.env.CORE_PUBLIC_URL = 'https://core.example.test/';
+        // Le chemin relatif ne depend pas de ce reglage : on le retire.
+        delete process.env.CORE_PUBLIC_URL;
       });
       afterAll(() => {
-        if (savedEnv === undefined) delete process.env.CORE_PUBLIC_URL;
-        else process.env.CORE_PUBLIC_URL = savedEnv;
+        if (savedEnv !== undefined) process.env.CORE_PUBLIC_URL = savedEnv;
       });
 
       it('requires a session', async () => {
@@ -286,7 +286,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
             duplicates: 1,
             scanned: false,
             cover: false,
-            photoUrl: `https://core.example.test/collection/items/5/photo?v=${PHOTO_DATE.getTime()}`,
+            photoUrl: `collection/items/5/photo?v=${PHOTO_DATE.getTime()}`,
           });
           expect(prisma.item.updateMany).toHaveBeenCalledWith({
             where: { id: 5, userId: MOCK_USER_A_ID },
@@ -462,10 +462,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
           response.body.items.map(
             (item: { photoUrl: string | null }) => item.photoUrl,
           ),
-        ).toEqual([
-          `https://core.example.test/collection/items/5/photo?v=${PHOTO_DATE.getTime()}`,
-          null,
-        ]);
+        ).toEqual([`collection/items/5/photo?v=${PHOTO_DATE.getTime()}`, null]);
       });
     });
 
