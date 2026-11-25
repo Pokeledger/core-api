@@ -68,6 +68,15 @@ Chaque `name` est utilisable dans le filtre `rarity`, qui compare les noms
 par égalité sans distinction de casse, comme le catalogue Android simulé.
 `Rare`, `Rare Holo` et `Rare Holo VMAX` sont donc trois choix distincts.
 
+Recherche précise vérifiée auprès de Cardex : quand `GET /catalog/cards`, à la
+page 1, ne trouve aucune carte et que `setId`, `name` et `number` sont tous
+fournis (non vides), Core demande à `catalog-sync` de vérifier la carte chez
+Cardex (3 s au plus), puis refait la même recherche une seule fois. `absent`
+rend la page vide `200` comme avant ; une panne, un quota ou un délai rend
+`503` (jamais une page vide). Aucune vérification pour une autre page, une
+recherche avec résultat, le scan (`collectorNumber`, `pokedexNumber`) ni
+`GET /catalog/cards/match`. Le format de réponse ne change pas.
+
 `GET /catalog/cards/match` accepte uniquement `name`, `collectorNumber`
 (`numéro/total`), `pokedexNumber` (entier de 1 à 1500), `page` et `pageSize`.
 Sans critère, la page est vide. Le numéro de collection et le numéro Pokédex

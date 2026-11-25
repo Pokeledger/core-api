@@ -226,6 +226,15 @@ existante.
 | `POST /admin/catalog/sync` | Lance une synchronisation | Session en base, rôle `admin` |
 | `GET /admin/catalog/sync/:id` | Consulte la synchronisation identifiée par `runId` | Session en base, rôle `admin` |
 
+Recherche précise vérifiée auprès de Cardex : quand `GET /catalog/cards`, à la
+page 1, ne trouve aucune carte et que `setId`, `name` et `number` sont tous
+fournis (non vides), Core demande à `catalog-sync` de vérifier la carte chez
+Cardex (3 s au plus), puis refait la même recherche une seule fois. `absent`
+rend la page vide `200` comme avant ; une panne, un quota ou un délai rend
+`503` (jamais une page vide). Aucune vérification pour une autre page, une
+recherche avec résultat, le scan (`collectorNumber`, `pokedexNumber`) ni
+`GET /catalog/cards/match`. Le format de réponse ne change pas.
+
 Les routes non publiques exigent `Authorization: Bearer <jeton>`. Sans jeton valide, la réponse
 est `401 UNAUTHORIZED`. L'identifiant de l'utilisateur vient toujours de la session
 et jamais de l'adresse ni du corps de la requête ; la ressource d'un autre

@@ -6,6 +6,10 @@
 //   TEST_DATABASE_URL=postgresql://... npm run test:db
 // Les cartes et extensions ajoutees ici (identifiants `cdb*`) sont retirees a la fin.
 import { CardsService } from '../src/cards/cards.service';
+import {
+  CatalogVerifier,
+  type VerificationResult,
+} from '../src/collection/catalog-verifier';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const describeDb = process.env.TEST_DATABASE_URL ? describe : describe.skip;
@@ -14,6 +18,14 @@ const USER = '00000000-0000-4000-8000-0000000000cd';
 describeDb('GET /catalog/cards against a real PostgreSQL', () => {
   let prisma: PrismaService;
   let cards: CardsService;
+  // Faux vérificateur : `found` insère la carte, comme le fait catalog-sync.
+  const verifyCardByCriteria = jest.fn(
+    (): Promise<VerificationResult> => Promise.resolve({ status: 'absent' }),
+  );
+  const verifier: CatalogVerifier = {
+    verifyCard: () => Promise.resolve({ status: 'absent' }),
+    verifyCardByCriteria,
+  };
 
   const originalDatabaseUrl = process.env.DATABASE_URL;
 
@@ -36,7 +48,7 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
   beforeAll(async () => {
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     prisma = new PrismaService();
-    cards = new CardsService(prisma);
+    cards = new CardsService(prisma, verifier);
     await prisma.$executeRaw`
       INSERT INTO catalog.sets (id, name, series, total) VALUES
         ('cdb1', 'Cdb One', 'Test', 12), ('cdb2', 'Cdb Two', 'Test', 3)`;
@@ -206,5 +218,24 @@ describeDb('GET /catalog/cards against a real PostgreSQL', () => {
       (await cards.findAll(USER, { number: 'TG02' })).items[0].isSecret,
     ).toBe(true);
     expect((await cards.findById(USER, 'cdb1-1')).isSecret).toBe(false);
+  });
+
+  it('verifies an unknown precise search, then finds the card saved by catalog-sync', async () => {
+    const precise = { setId: 'cdb1', name: 'Cdbverified', number: '77' };
+    expect(await idsOf(precise)).toEqual([]);
+    expect(verifyCardByCriteria).toHaveBeenLastCalledWith(precise);
+
+    verifyCardByCriteria.mockImplementationOnce(async () => {
+      await insert('cdb1-77', 'cdb1', '77', 'Cdbverified', [true, true, true]);
+      return { status: 'found' };
+    });
+    const page = await cards.findAll(USER, precise);
+
+    expect(page.items.map(({ id }) => id)).toEqual(['cdb1-77']);
+    expect(page.total).toBe(1);
+    // Maintenant en base : plus aucune vérification.
+    verifyCardByCriteria.mockClear();
+    expect(await idsOf(precise)).toEqual(['cdb1-77']);
+    expect(verifyCardByCriteria).not.toHaveBeenCalled();
   });
 });

@@ -42,7 +42,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
     prisma = new PrismaService();
     items = new ItemsService(prisma, new StubCatalogVerifier());
     binders = new BindersService(prisma);
-    cards = new CardsService(prisma);
+    cards = new CardsService(prisma, new StubCatalogVerifier());
     shelves = new ShelvesService(prisma);
   });
 
