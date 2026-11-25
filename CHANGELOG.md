@@ -9,6 +9,25 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+## [0.3.0] - 2026-11-25
+
+### Ajouté
+- Confirmation d'un échange physique terminé (P2A26E1-198, N3.10, suite de P2A26E1-162) : `POST /trade-proposals/:id/complete` fait passer une proposition `accepted` à `completed`, par le demandeur ou le propriétaire, avec `expectedRevision` ; `completed` est final, `status=completed` liste enfin les propositions terminées, aucun stock n'est modifié. Règles proposées, à valider par la PO ; contrat dans [docs/api-echanges.md](docs/api-echanges.md). Migration `20261124100000_trade_proposal_completed` (valeur d'enum).
+- Préférences d'affichage du compte (P2A26E1-200) : `GET` et `PATCH /profiles/me/preferences` (`theme` parmi les 9 Eeveelutions, `darkMode`, `language`), modification partielle, défauts pour les comptes sans préférence. Table `collection.account_preferences`, migration `20261123100000_account_preferences`.
+- Purge des données d'un compte supprimé (P2A26E1-199, RM-ACC-11) : toutes les minutes, Core lit `auth.account_deletions` (écrite par Auth, `SELECT` seulement) et supprime, une transaction par compte, profil, liens sociaux, offres et propositions (y compris acceptées), historique, imports, objectifs, classeurs, possessions et photos, cartes locales. Table `collection.account_purges`, migration `20261123120000_account_purges`. `ACCOUNT_PURGE_ENABLED=false` coupe le job.
+
+- Marqueur de scan par acquisition (P2A26E1-201) : chaque événement `acquisition` de `GET /history/events` porte `scanned` (mode de cet ajout, déclaré par le client, `false` s'il est omis). `collection.items.scanned` reste « au moins une acquisition scannée ». Colonne `history.movement_events.scanned`, migration `20261124100000_movement_event_scanned` (événements existants à `false`).
+
+### Corrigé
+- Sélecteur de classeurs d'une carte (P2A26E1-188) : `GET /binders?cardId=` ne rendait que les classeurs qui contenaient déjà la carte, ce qui obligeait Android à fusionner deux lectures. Il rend maintenant tous les classeurs du compte ; `possessionIds` ne liste que les possessions de la carte demandée (`[]` sinon). Le filtre `name`, le tri, le format sans `cardId` et l'isolement par compte ne changent pas.
+- Tests e2e : le cron de purge des comptes (P2A26E1-199) tournait dans l'`AppModule` des e2e et appelait `prisma.$queryRaw` sur le Prisma simulé à chaque changement de minute, ce qui faisait échouer au hasard les tests qui comptent ces appels. `test/setup-e2e.ts` (`setupFiles` de `test/jest-e2e.json`) met `ACCOUNT_PURGE_ENABLED=false` pour toutes les specs e2e.
+- Écritures v2 des classeurs (P2A26E1-187) : `PUT /binders/:id` rejetait `expectedRevision`, `POST` et `DELETE /binders/:id/items` l’ignoraient ou le rejetaient, et les quatre écritures répondaient toujours dans l’ancienne forme. `PUT`, `POST items` (corps) et `DELETE items` (`?expectedRevision=`) comparent maintenant la révision dans la même transaction que la modification et renvoient `409 REVISION_CONFLICT` sans rien modifier si elle est périmée ; sans `expectedRevision`, l’écriture historique reste inchangée. Avec `X-PokeLedger-Binders-Version: 2`, `POST`/`PUT /binders` et `POST`/`DELETE /binders/:id/items` répondent par le détail du classeur. Le retrait d’un lien est transactionnel. Aucune migration.
+- Tri `lineage` des classeurs (P2A26E1-190) : une arête entre deux formes de la même espèce (`Eevee V` → `Eevee VMAX`, toutes deux normalisées en `eevee`) était prise pour un cycle, et toute la famille Eevee passait parmi les cartes de lignée inconnue. Ces arêtes sont maintenant ignorées ; l'espèce reste connue et `coverage` la compte.
+- Détail v2 des classeurs (P2A26E1-189) : `possession.cover` renvoyait toujours `false`. Il porte maintenant la couverture choisie dans l'inventaire (`PUT /collection/items/{itemId}/cover`), comme les autres lectures de possession.
+
+### Décisions
+- Suppression de compte (P2A26E1-199) : les propositions d'échange où le compte participe sont supprimées, même acceptées, y compris chez l'autre participant (option A, décidée le 2026-11-25). Option B à reprendre plus tard : garder les échanges acceptés pour l'autre participant avec « compte supprimé » (changement de base de données avec migration, contrat à valider avec Android, environ 1 à 2 jours).
+
 ## [0.2.0-preview] - 2026-11-19
 
 Préversion de développement, pas la version finale. Limites connues : aucun serveur déployé ni HTTPS ; secrets d'exemple dans la pile ; catalogue partiel (10 extensions refusées par la synchro Cardex) ; non vérifié sur appareil réel ni au-delà de 1 000 cartes.

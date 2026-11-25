@@ -48,10 +48,13 @@ function lineageKeys(entries: Entry[], catalog: LineageCard[]) {
     if (!card.evolvesFrom?.trim()) continue;
     const child = baseName(card.name);
     const parent = baseName(card.evolvesFrom);
-    const previous = parents.get(child);
-    if (previous === undefined || parent < previous) parents.set(child, parent);
     known.add(child);
     known.add(parent);
+    // Eevee V -> Eevee VMAX normalizes to eevee -> eevee: same species, not
+    // an evolution. Keeping it would look like a cycle and hide the lineage.
+    if (child === parent) continue;
+    const previous = parents.get(child);
+    if (previous === undefined || parent < previous) parents.set(child, parent);
   }
 
   return new Map(
@@ -163,7 +166,7 @@ export function binderDetail(
         quantity: item.quantity,
         duplicates: Math.max(0, item.quantity - 1),
         photoUrl: photoUrlOf(item.id, item.photoUpdatedAt),
-        cover: false,
+        cover: item.cover,
       },
     })),
     coverage:

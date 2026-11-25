@@ -65,7 +65,7 @@ Forme lue par l'application Android (`PossessionDto`) :
     "setId": "swsh3",
     "setName": "Darkness Ablaze",
     "number": "136",
-    "printedTotal": 189,
+    "printedTotal": null,
     "rarity": "Rare",
     "supertype": "Pokémon",
     "types": ["Colorless"],
@@ -95,7 +95,7 @@ couverture, photo) et dans `possession` du détail de classeur v2.
   interprètent ce même identifiant comme un entier dans le chemin.
 - `duplicates = max(quantity − 1, 0)`, par carte **et** finition (RM-INV-07).
 - La carte porte les noms d'Android : `number` (colonne `collection_number`), `nationalPokedexNumbers`
-  (colonne `pokedex_numbers`), `setName` et `printedTotal` (table `catalog.sets`, `name` et `total`),
+  (colonne `pokedex_numbers`), `setName` (table `catalog.sets`, `name`). `printedTotal` est `null` tant qu’une source fiable du total hors secrètes n’est pas disponible : `catalog.sets.total` est le total général fournisseur et peut inclure les secrètes.
   `isLocal` (`ownerId` non nul : carte personnelle, sans extension). Les colonnes que l'application ne
   lit pas (`providerId`, `ownerId`, `imageLarge`, `isSecret`, `status`…) ne sont pas envoyées.
 - `availableFinishes` : les finitions dont le fournisseur n'a pas dit `false`. Quand il ne dit rien
@@ -117,6 +117,23 @@ QUANTITY_OVERFLOW` si le total dépasserait 2 147 483 647.
 
 Une carte absente de la base locale déclenche une vérification auprès de catalog-sync :
 `absent` → `404 CARD_NOT_FOUND`, `unavailable` → `503`.
+
+#### Marqueur de scan (P2A26E1-201)
+
+`scanned` est **déclaré par le client** : `true` quand l'ajout confirme un candidat de
+`GET /catalog/cards/match`, omis ou `false` pour un ajout depuis la recherche ou une saisie manuelle.
+Core ne le déduit pas et ne le vérifie pas ; une valeur non booléenne répond `400 VALIDATION_FAILED`.
+Il vit à deux niveaux :
+
+| Niveau | Où | Sens |
+| --- | --- | --- |
+| Acquisition | `history.movement_events.scanned`, exposé par `GET /history/events` sur les événements `acquisition` | Le mode de **cet** ajout. Un ancien client qui omet le champ donne `false` ; les événements antérieurs à la migration `20261124100000_movement_event_scanned` valent `false` (inconnu, rien n'est reconstitué) |
+| Possession | `collection.items.scanned`, dans la réponse de toutes les routes de possession | « Au moins une acquisition scannée » : un ajout non scanné ne le remet jamais à `false`, la fusion de finition garde `true` |
+
+Possession cumulée depuis plusieurs modes : 1 scannée puis 2 manuelles donnent une possession de 3,
+`scanned: true`, et deux acquisitions dans l'historique (`scanned: true` pour 1, `false` pour 2).
+Le nombre de copies scannées se lit dans l'historique. Les retraits, corrections et imports n'ont pas
+de marqueur.
 
 Autres refus : `409` si la carte est retirée, `400` (`finish` : `NOT_AVAILABLE`) si la finition n'existe pas
 pour la carte (`hasHolo: false`, par exemple), `404 CARD_NOT_FOUND` pour la carte locale d'un autre compte.
@@ -299,7 +316,7 @@ Un classeur est un regroupement de possessions. Il ne change jamais les quantit�
 | `GET /binders?name=...` | | liste des classeurs du compte |
 | `POST /binders` | `{ "name": "Mes Évoli", "complete": false }` | `201` le classeur |
 | `GET /binders/:binderId` | | le classeur |
-| `PUT /binders/:binderId` | `{ "name": "...", "complete": true }` (au moins un champ) | le classeur |
+| `PUT /binders/:binderId` | `{ "name": "...", "complete": true }` (au moins un champ ; `expectedRevision` facultatif, voir plus bas) | le classeur |
 | `DELETE /binders/:binderId` | | `{ "deleted": true }` ; les possessions restent |
 | `GET /binders/:binderId/items` | | liens dans l'ordre manuel, avec la possession et sa carte |
 | `POST /binders/:binderId/items` | `{ "itemId": 12 }` | le lien, ajouté en dernière position |
@@ -335,7 +352,7 @@ numériques en omettant cet en-tête et les nouveaux paramètres.
 
 | Route | Format enrichi |
 | --- | --- |
-| `GET /binders?name=…&cardId=…` | `{items: [{id, name, cardCount, possessionIds, color, revision}]}`. Le compteur couvre toutes les entrées. `possessionIds` liste uniquement les possessions de la carte filtrée et vaut `[]` sans filtre de carte. |
+| `GET /binders?name=…&cardId=…` | `{items: [{id, name, cardCount, possessionIds, color, revision}]}`. Le compteur couvre toutes les entrées. `cardId` ne retire aucun classeur : la réponse contient tous les classeurs du compte (sélecteur de classeurs d'une carte, P2A26E1-188), y compris ceux qui ne contiennent pas la carte et les classeurs vides. `possessionIds` liste uniquement les possessions de la carte filtrée dans ce classeur ; il vaut `[]` si le classeur ne la contient pas, et `[]` sans filtre de carte. `name` filtre toujours par nom. |
 | `GET /binders/:binderId?sort=…` | `{id, name, color, revision, sort, entries, coverage}`. Chaque entrée contient `{id, position, possession}`. |
 | `PUT /binders/:binderId/order` | `{ "entryIds": ["12", "18"], "expectedRevision": 4 }`. Renvoie le détail en ordre `custom`, avec la nouvelle révision. |
 
@@ -347,9 +364,10 @@ est `custom`. Les autres valeurs sont `number`, `lineage`, `name`, `set`,
 `rarity`, `finish` et `pokedex`. Un tri de lecture conserve les positions
 personnelles. La couverture de lignée compte les cartes distinctes avec une
 lignée connue dans le catalogue actif. Elle vaut `null` pour les autres tris.
-La personnalisation de couleur relève du contrat N1. Ce format retourne
-actuellement `color: null` et `cover: false` ; `photoUrl` est celui de la possession
-(voir « Une possession »).
+La personnalisation de couleur relève du contrat N1. `possession.cover` est
+la valeur de l'inventaire (P2A26E1-189) : `true` seulement pour la finition
+choisie avec `PUT /collection/items/{itemId}/cover` (voir « Couverture d'une
+possession »), et `photoUrl` est celui de la possession (voir « Une possession »).
 
 La liste envoyée à `PUT /order` contient exactement une fois chaque identifiant
 d'entrée actuel. `[]` est valide pour un classeur vide. Une liste invalide
@@ -364,6 +382,53 @@ ci-dessus, puis envoyer les identifiants de **BinderEntry** et la révision du
 détail au PUT global. La route historique de déplacement unitaire reste
 disponible durant cette migration. Appliquer la migration Prisma avant de
 déployer cette version de Core.
+
+### Écritures v2 et contrôle de révision (P2A26E1-187)
+
+Les quatre écritures ci-dessous suivent la même règle que les lectures : le format
+v2 s'active avec `X-PokeLedger-Binders-Version: 2`, et la révision attendue
+s'envoie dans `expectedRevision`, **indépendamment** de l'en-tête. Sans en-tête,
+la réponse reste celle de l'ancienne forme (ligne du classeur ou lien, identifiants
+numériques). Avec l'en-tête, la réponse est le **détail du classeur** en ordre
+`custom`, avec sa nouvelle révision, comme `PUT /binders/:binderId/order` :
+`{id, name, color, revision, sort, entries, coverage}`. Android n'a donc plus à
+relire le classeur après une écriture.
+
+| Route | Révision attendue | Réponse sans en-tête | Réponse avec l'en-tête v2 | Sans `expectedRevision` |
+| --- | --- | --- | --- | --- |
+| `POST /binders` | sans objet : la création n'a pas de révision précédente (le classeur naît à la révision 0) ; `expectedRevision` est refusé (`400`) | `201` ligne du classeur | `201` détail (vide, révision 0) | sans objet |
+| `PUT /binders/:binderId` | `expectedRevision` dans le corps, avec au moins un de `name`, `complete`, `color` | `200` ligne du classeur | `200` détail | écriture historique : appliquée sans comparaison (dernière écriture gagnante) |
+| `POST /binders/:binderId/items` | `expectedRevision` dans le corps, avec `itemId` | `201` lien | `201` détail | écriture historique : sans comparaison |
+| `DELETE /binders/:binderId/items/:itemId` | `?expectedRevision=` dans l'adresse (pas de corps) | `200` `{ "deleted": true }` | `200` détail | écriture historique : sans comparaison |
+
+Comportement commun, pour une modification d'un classeur existant :
+
+- La comparaison et la mise à jour de la révision se font dans la **même transaction** :
+  `PUT` compare dans l'`UPDATE` même ; l'ajout et le retrait verrouillent d'abord le
+  classeur par un `UPDATE` conditionnel sur la révision. Deux clients qui partent de
+  la même révision : un seul réussit, l'autre reçoit `409 REVISION_CONFLICT`.
+- Une révision périmée renvoie `409 REVISION_CONFLICT` **sans aucune mutation**
+  (pas de lien ajouté ou retiré, pas de renommage). Le client relit le détail, puis
+  décide de rejouer.
+- Ordre des contrôles : session (`401`), classeur du compte (`404 BINDER_NOT_FOUND`,
+  y compris pour un classeur d'autrui avec une révision correcte ou périmée), révision
+  (`409`), puis règles de la route (possession absente ou d'autrui `404`, lien absent
+  `404`, doublon `409 CARD_ALREADY_IN_BINDER`).
+- Ajouter une possession déjà liée ne modifie rien (la révision reste la même) ; ajouter
+  une autre finition de la même carte renvoie `409 CARD_ALREADY_IN_BINDER` sans modification.
+  Le code d'erreur reste `CARD_ALREADY_IN_BINDER`, celui déjà publié.
+- `expectedRevision` doit être un entier de 0 à 2 147 483 647 : sinon `400 VALIDATION_FAILED`
+  (corps) ou `400` (adresse). Un paramètre d'adresse inconnu sur `DELETE` est refusé.
+- La révision de départ est celle de la dernière lecture v2 ou de la dernière réponse v2
+  d'écriture. Les écritures historiques (sans `expectedRevision`) continuent de fonctionner et
+  augmentent la révision comme avant.
+
+Quand retirer la relecture Android (proposition, à valider avec l'équipe Android) : une
+fois Core déployé avec ce changement, la relecture du classeur après une écriture n'est plus
+nécessaire pour les requêtes qui envoient l'en-tête v2 et lisent la réponse. Elle reste
+nécessaire (a) pour toute écriture historique sans en-tête, et (b) après un `409` pour
+resynchroniser la révision. À retirer côté Android quand les quatre écritures envoient
+l'en-tête v2 et `expectedRevision`.
 
 # Aperçu d’import CSV
 

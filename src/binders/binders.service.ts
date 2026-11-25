@@ -29,6 +29,20 @@ const cardAlreadyInBinder = () =>
     message: 'Card already in binder',
   });
 
+const revisionConflict = () =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'REVISION_CONFLICT',
+    message: 'Binder revision changed',
+  });
+
+// `expectedRevision` absent : ecriture historique, sans controle de revision.
+// `v2` : l'ecriture repond par le detail du classeur (ordre `custom`, nouvelle revision).
+export interface BinderWriteOptions {
+  expectedRevision?: number;
+  v2?: boolean;
+}
+
 const isUniqueViolation = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError &&
   error.code === 'P2002';
@@ -55,6 +69,9 @@ export class BindersService {
     });
   }
 
+  // Avec `cardId`, la liste sert au selecteur de classeurs d'une carte (P2A26E1-188) :
+  // tous les classeurs du compte sont rendus, et `possessionIds` ne garde que les
+  // possessions de cette carte (vide si le classeur ne la contient pas).
   async listSummaries(userId: string, filters: BinderFilters) {
     const { cardId, name } = filters;
     const matching =
@@ -65,7 +82,6 @@ export class BindersService {
         ...(name === undefined
           ? {}
           : { name: { contains: escapeLike(name), mode: 'insensitive' } }),
-        ...(matching === undefined ? {} : { cards: { some: matching } }),
       },
       select: {
         id: true,
@@ -112,19 +128,7 @@ export class BindersService {
     return withSerializableRetry(() =>
       this.prisma.$transaction(
         async (tx) => {
-          // L'UPDATE conditionnel verrouille le classeur avant la validation de ses liens.
-          const locked = await tx.binder.updateMany({
-            where: { id: binderId, userId, revision: input.expectedRevision },
-            data: { revision: { increment: 0 } },
-          });
-          if (!locked.count) {
-            await this.assertOwnsBinder(tx, userId, binderId);
-            throw new ConflictException({
-              statusCode: 409,
-              code: 'REVISION_CONFLICT',
-              message: 'Binder revision changed',
-            });
-          }
+          await this.lockBinder(tx, userId, binderId, input.expectedRevision);
 
           const entries = await tx.binderCard.findMany({
             where: { binderId },
@@ -196,21 +200,46 @@ export class BindersService {
     return binder;
   }
 
-  create(userId: string, input: CreateBinderInput) {
-    return this.prisma.binder.create({
-      data: { userId, ...input },
+  // Creation : pas de revision precedente, donc rien a comparer.
+  async create(
+    userId: string,
+    input: CreateBinderInput,
+    { v2 }: BinderWriteOptions = {},
+  ) {
+    if (!v2) return this.prisma.binder.create({ data: { userId, ...input } });
+    return this.prisma.$transaction(async (tx) => {
+      const binder = await tx.binder.create({ data: { userId, ...input } });
+      return this.detail(tx, userId, binder.id, 'custom');
     });
   }
 
-  async update(userId: string, binderId: number, input: UpdateBinderInput) {
+  async update(
+    userId: string,
+    binderId: number,
+    { expectedRevision, ...input }: UpdateBinderInput,
+    { v2 }: Pick<BinderWriteOptions, 'v2'> = {},
+  ) {
     // Meme transaction : la ligne modifiee reste verrouillee jusqu'a la relecture,
-    // une suppression concurrente ne peut pas s'intercaler.
+    // une suppression concurrente ne peut pas s'intercaler. La revision attendue est
+    // comparee dans le meme UPDATE : une revision perimee ne modifie rien.
     return this.prisma.$transaction(async (tx) => {
       const result = await tx.binder.updateMany({
-        where: { id: binderId, userId },
+        where: {
+          id: binderId,
+          userId,
+          ...(expectedRevision === undefined
+            ? {}
+            : { revision: expectedRevision }),
+        },
         data: input,
       });
-      if (result.count === 0) throw binderNotFound();
+      if (result.count === 0) {
+        if (expectedRevision === undefined) throw binderNotFound();
+        // Classeur d'autrui ou supprime : 404 ; sinon la revision a change : 409.
+        await this.assertOwnsBinder(tx, userId, binderId);
+        throw revisionConflict();
+      }
+      if (v2) return this.detail(tx, userId, binderId, 'custom');
       const binder = await tx.binder.findFirst({
         where: { id: binderId, userId },
       });
@@ -240,9 +269,14 @@ export class BindersService {
   }
 
   // RM-BND-03/04 : lien vers une possession du MEME utilisateur, sans doublon.
-  async linkItem(userId: string, binderId: number, itemId: number) {
+  async linkItem(
+    userId: string,
+    binderId: number,
+    itemId: number,
+    options: BinderWriteOptions = {},
+  ) {
     try {
-      return await this.linkItemOnce(userId, binderId, itemId);
+      return await this.linkItemOnce(userId, binderId, itemId, options);
     } catch (error) {
       // Deux demandes simultanees pour deux finitions de la meme carte : la perdante est
       // rejouee (voir `withSerializableRetry`) et trouve alors l'entree de la gagnante (409).
@@ -253,12 +287,19 @@ export class BindersService {
     }
   }
 
-  private linkItemOnce(userId: string, binderId: number, itemId: number) {
+  private linkItemOnce(
+    userId: string,
+    binderId: number,
+    itemId: number,
+    { expectedRevision, v2 }: BinderWriteOptions,
+  ) {
     return withSerializableRetry(
       () =>
         this.prisma.$transaction(
           async (tx) => {
-            await this.assertOwnsBinder(tx, userId, binderId);
+            await this.lockBinder(tx, userId, binderId, expectedRevision);
+            const respond = <T>(link: T) =>
+              v2 ? this.detail(tx, userId, binderId, 'custom') : link;
             const item = await tx.item.findFirst({
               where: { id: itemId, userId },
               select: { cardId: true },
@@ -269,7 +310,7 @@ export class BindersService {
               where: { binderId, cardId: item.cardId },
             });
             if (existing) {
-              if (existing.itemId === itemId) return existing;
+              if (existing.itemId === itemId) return respond(existing);
               throw cardAlreadyInBinder();
             }
 
@@ -278,9 +319,11 @@ export class BindersService {
               _max: { position: true },
             });
             const position = (last._max.position ?? -1) + 1;
-            return tx.binderCard.create({
-              data: { binderId, itemId, cardId: item.cardId, position },
-            });
+            return respond(
+              await tx.binderCard.create({
+                data: { binderId, itemId, cardId: item.cardId, position },
+              }),
+            );
           },
           { isolationLevel: 'Serializable' },
         ),
@@ -311,14 +354,48 @@ export class BindersService {
     return link;
   }
 
-  async unlinkItem(userId: string, binderId: number, itemId: number) {
-    await this.assertOwnsBinder(this.prisma, userId, binderId);
-    const result = await this.prisma.binderCard.deleteMany({
-      where: { binderId, itemId },
+  async unlinkItem(
+    userId: string,
+    binderId: number,
+    itemId: number,
+    { expectedRevision, v2 }: BinderWriteOptions = {},
+  ) {
+    // Une transaction : la revision est comparee avant le retrait, et un retrait refuse
+    // (revision perimee, lien absent) ne laisse aucune modification.
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockBinder(tx, userId, binderId, expectedRevision);
+      const result = await tx.binderCard.deleteMany({
+        where: { binderId, itemId },
+      });
+      if (result.count === 0)
+        throw new NotFoundException('Item not found in binder');
+      return v2
+        ? this.detail(tx, userId, binderId, 'custom')
+        : { deleted: true };
     });
-    if (result.count === 0)
-      throw new NotFoundException('Item not found in binder');
-    return { deleted: true };
+  }
+
+  // Sans revision attendue : simple controle de propriete. Avec : un UPDATE conditionnel
+  // (sans changement de valeur) compare la revision ET verrouille le classeur jusqu'a la
+  // fin de la transaction ; la demande perdante d'une course lit ensuite la revision du
+  // gagnant, donc 409 sans avoir rien modifie.
+  private async lockBinder(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    binderId: number,
+    expectedRevision?: number,
+  ): Promise<void> {
+    if (expectedRevision === undefined) {
+      await this.assertOwnsBinder(tx, userId, binderId);
+      return;
+    }
+    const locked = await tx.binder.updateMany({
+      where: { id: binderId, userId, revision: expectedRevision },
+      data: { revision: { increment: 0 } },
+    });
+    if (locked.count) return;
+    await this.assertOwnsBinder(tx, userId, binderId);
+    throw revisionConflict();
   }
 
   private async assertOwnsBinder(

@@ -45,7 +45,7 @@ Les chemins `/catalogue/cards` sont des alias avec les mêmes comportements.
 | `GET /catalogue/cards/match` | Alias de la correspondance du scan |
 | `GET /catalogue/cards/:id` | Alias du détail d'une carte |
 | `GET /catalog/rarities` | `200` avec `{ items: [{ name, rank }] }`, sans pagination |
-| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, releaseDate, supported }] }`, sans pagination |
+| `GET /sets` | `200` : `{ items: [{ id, name, printedTotal, total, releaseDate, supported }] }`, sans pagination |
 | `GET /pokemon` | `200` : `{ items: [{ nationalPokedexNumber, name }] }`, trié par numéro, sans pagination |
 
 La liste des cartes accepte `name`, `setId`, `supertype`, `rarity`, `number`,
@@ -54,7 +54,8 @@ sont combinés ; la pagination vaut par défaut `page=1`, `pageSize=20`, avec un
 maximum de 100 éléments par page. `setId=personal` cible les cartes locales.
 `finish` (`normal`, `holo` ou `reverse`) garde les cartes offertes dans cette finition
 (`availableFinishes` la contient). `number` est le numéro imprimé de la carte, sans le total,
-en égalité sans casse. `sort` vaut `relevance` (défaut) ou `name_asc` (nom sans casse, puis
+en égalité sans casse. Les zéros initiaux sont ignorés pour les numéros entièrement
+numériques (`1` et `001` sont équivalents). `sort` vaut `relevance` (défaut) ou `name_asc` (nom sans casse, puis
 identifiant) ; sans `sort`, l'ordre est naturel : extension, puis numéro de collection
 numérique (2 avant 10), puis identifiant. Une valeur invalide donne `400`. Chaque carte du
 catalogue porte `isSecret` (`true`, `false` ou `null` si le fournisseur ne le dit pas).
@@ -146,6 +147,9 @@ la mutation (RM-HIS-03). Un compte ne voit que ses événements.
 Un événement porte `id`, `type`, `occurredAt` (ISO 8601 UTC), `card` (`id`, `name`,
 `setName`, `number`), `finish`, `quantityDelta` (signée) et, pour une correction de
 finition, `previousFinish` (la `quantityDelta` est alors la quantité déplacée, positive).
+Une `acquisition` porte aussi `scanned` (booléen, P2A26E1-201) : `true` si cet ajout a été déclaré
+fait depuis un scan (`scanned: true` dans `POST /collection/items` ou `/local`), `false` pour un ajout
+manuel, un client qui omet le champ ou un événement antérieur au marqueur. Absent des autres types.
 L'ordre est `occurredAt` puis `id`, dans le sens de `order` ; `nextCursor` est `null` sur la
 dernière page. Le curseur est opaque et ne vaut que pour le `type` et l'`order` de la
 requête qui l'a donné. Une modification qui ne change ni la quantité ni la finition (par exemple `scanned` seul) n'écrit
@@ -165,15 +169,15 @@ L'inventaire est le classeur virtuel par défaut et n'a pas de `binderId`.
 
 | Méthode et route | Corps ou paramètres | Réponse |
 | --- | --- | --- |
-| `GET /binders` | `name` facultatif | `200` : classeurs du compte |
-| `POST /binders` | `name` requis, `complete` et `color` facultatifs | `201` : classeur créé |
+| `GET /binders` | `name` et `cardId` facultatifs ; en-tête `X-PokeLedger-Binders-Version: 2` facultatif | `200` : classeurs du compte. Avec `cardId` (format v2) : **tous** les classeurs du compte, triés par nom ; `possessionIds` ne liste que les possessions de cette carte (`[]` si le classeur ne la contient pas) |
+| `POST /binders` | `name` requis, `complete` et `color` facultatifs | `201` : classeur créé (détail v2 avec l’en-tête) |
 | `GET /binders/:binderId` | — | `200` : classeur |
-| `PUT /binders/:binderId` | Au moins un de `name`, `complete`, `color` | `200` : classeur modifié |
+| `PUT /binders/:binderId` | Au moins un de `name`, `complete`, `color` ; `expectedRevision` facultatif | `200` : classeur modifié (détail v2 avec l’en-tête) ; `409 REVISION_CONFLICT` |
 | `DELETE /binders/:binderId` | — | `200` : `{ "deleted": true }` ; les possessions restent |
 | `GET /binders/:binderId/items` | — | `200` : liens et possessions dans l'ordre manuel |
-| `POST /binders/:binderId/items` | `{ "itemId": 12 }` | `201` : lien, ajouté à la fin sans doublon |
+| `POST /binders/:binderId/items` | `{ "itemId": 12 }`, `expectedRevision` facultatif | `201` : lien, ajouté à la fin sans doublon (détail v2 avec l’en-tête) ; `409 REVISION_CONFLICT` ou `CARD_ALREADY_IN_BINDER` |
 | `PUT /binders/:binderId/items/:itemId` | `{ "position": 0 }` | `200` : lien déplacé |
-| `DELETE /binders/:binderId/items/:itemId` | — | `200` : `{ "deleted": true }` |
+| `DELETE /binders/:binderId/items/:itemId` | `?expectedRevision=` facultatif | `200` : `{ "deleted": true }` (détail v2 avec l’en-tête) ; `409 REVISION_CONFLICT` |
 
 Le nom accepte de 1 à 100 caractères après retrait des espaces aux extrémités,
 avec le même calcul de longueur qu’Android. La création exige un nom et la
@@ -182,6 +186,13 @@ renvoient `400 VALIDATION_FAILED` avec `errors: [{ field: "name", code: "REQUIRE
 Un nom de plus de 100 caractères renvoie `TOO_LONG` pour le champ `name`.
 Un changement de nom, de statut `complete` ou de couleur augmente la révision de
 1 par mise à jour. Réappliquer les mêmes valeurs conserve la révision.
+
+**Écritures v2 (P2A26E1-187).** Avec `X-PokeLedger-Binders-Version: 2`, `POST` et `PUT /binders`,
+`POST` et `DELETE /binders/:binderId/items` répondent par le détail du classeur (ordre `custom`,
+nouvelle révision). `expectedRevision` (corps, ou `?expectedRevision=` pour `DELETE`) est comparé
+et la révision mise à jour dans la même transaction : une révision périmée renvoie
+`409 REVISION_CONFLICT` sans modification ; absente, l’écriture reste historique (sans comparaison).
+La création n’a pas de révision précédente. Matrice complète : [docs/api-inventaire.md](docs/api-inventaire.md#écritures-v2-et-contrôle-de-révision-p2a26e1-187).
 
 ## Objectifs et wishlist
 
@@ -233,6 +244,8 @@ au premier accès, avec le pseudo Auth comme nom affiché.
 | `PUT /profiles/me/avatar` | multipart : `photo` (JPEG) et `expectedRevision` | `200` : profil avec la nouvelle `avatarUrl` |
 | `DELETE /profiles/me/avatar?expectedRevision=` | — | `200` : profil, `avatarUrl` à `null` |
 | `GET /profiles/avatars/:avatarId` | — | `200` : le JPEG (`Cache-Control: private, no-store`) |
+| `GET /profiles/me/preferences` | — | `200` : `theme`, `darkMode`, `language` (défauts `eevee`, `system`, `system` si rien n'est enregistré) |
+| `PATCH /profiles/me/preferences` | `theme`, `darkMode`, `language`, tous facultatifs (modification partielle) | `200` : les trois champs ; `400 VALIDATION_FAILED` (`UNKNOWN_FIELD`, `INVALID_VALUE`) |
 
 ## Amis et profils publics (P2A26E1-59)
 
@@ -335,10 +348,11 @@ propriétaire de l'offre voient une proposition ; pour tout autre compte elle n'
 | `POST /trade-proposals/:id/accept` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` (`revision` + 1) |
 | `POST /trade-proposals/:id/reject` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` |
 | `POST /trade-proposals/:id/cancel` | `{ "expectedRevision": 1 }` | `200` : `ProposalDto` |
+| `POST /trade-proposals/:id/complete` | `{ "expectedRevision": 2 }` | `200` : `ProposalDto` (`completed`, `revision` + 1) ; contrat dans [docs/api-echanges.md](docs/api-echanges.md) |
 | `GET /trade-proposals/:id/contact` | — | `200` : `{ participants: [{ profileId, username, contactMessage }] }` (demandeur puis propriétaire) |
 
 `ProposalDto` : `id`, `offerId`, `requester` et `owner` (`PublicProfile`), `quantity`, `status`
-(`pending`, `accepted`, `rejected`, `cancelled`), `revision`, `offeredCards` `[{ card, finish, quantity }]`.
+(`pending`, `accepted`, `rejected`, `cancelled`, `completed`), `revision`, `offeredCards` `[{ card, finish, quantity }]`.
 Les cartes proposées sont un instantané : jamais l'identifiant de la possession, la photo, le stock
 total ni les classeurs. Elles sont rendues par carte puis finition.
 
@@ -350,14 +364,15 @@ du catalogue, quantité ≤ stock, sinon `409 OFFER_UNAVAILABLE` ; offre visible
 active, quantité ≤ offerte et ≤ stock relu du propriétaire, sinon `409 OFFER_UNAVAILABLE`.
 
 Transitions : accepter ou refuser = propriétaire, proposition en attente ; annuler = demandeur
-si en attente, ou l'un ou l'autre une fois acceptée ; sinon `409 INVALID_TRANSITION`. Contrôles
+si en attente, ou l'un ou l'autre une fois acceptée ; terminer (`complete`, P2A26E1-198, règle proposée à valider) = l'un ou l'autre
+des participants, proposition acceptée seulement, `completed` est final ; sinon `409 INVALID_TRANSITION`. Contrôles
 dans l'ordre : participant (`404 PROPOSAL_NOT_FOUND`), `409 REVISION_CONFLICT`, transition permise,
 puis, à l'acceptation, offre et stocks relus (offre active, propriétaire, demandeur : identité,
 carte, finition, quantité) sinon `409 OFFER_UNAVAILABLE`. Chaque transition ajoute 1 à `revision`
 (transaction sérialisable, rejouée en cas de course). Contact : proposition acceptée seulement,
 sinon `403 CONTACT_NOT_AVAILABLE` ; il vient des profils de Core (jamais de courriel ni de
-`auth.users`). `status=completed` est accepté et renvoie une page vide (aucune route de
-confirmation physique, N3.10). `direction` ou `status` invalide : `400`.
+`auth.users`). `status=completed` renvoie les propositions terminées (N3.10). Aucune transition, `complete`
+comprise, ne modifie un stock. `direction` ou `status` invalide : `400`.
 
 ## Statistiques de la collection
 
@@ -416,3 +431,12 @@ Contrat lu par l'application : `docs/api/valuation-contract.md` du dépôt `poke
   avec prix ; `null` si aucune ligne n'a de prix, y compris collection vide (réponse `200`).
 - Lecture seule ; l'utilisateur vient de la session ; réponse `Cache-Control: private, no-store`.
   Une panne de base donne une erreur serveur, jamais une collection vide.
+
+## Session du portail d’administration (P2A26E1-206)
+
+`GET /admin/session` exige un bearer opaque valide et le rôle `admin`.
+Réponse 200 `{ "userId": "<uuid>", "role": "admin" }`, `Cache-Control: no-store`.
+Session absente/expirée/supprimée : 401 ; rôle autre que admin : 403.
+Même garde SQL en lecture seule que `/admin/catalog/sync`, vérifiée à chaque appel.
+Ne crée ni ne renouvelle de session, ne lit pas `auth.users`, ne renvoie jamais le token.
+Le portail utilise cette route pour protéger ses pages, Swagger et les JSON OpenAPI.

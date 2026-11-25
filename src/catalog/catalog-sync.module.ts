@@ -8,6 +8,7 @@ import {
 } from './catalog-queue.service';
 import {
   CatalogSyncController,
+  AdminSessionController,
   CatalogVerifyController,
 } from './catalog-sync.controller';
 import { AdminRoleGuard, SessionAuthGuard } from '../auth/session-auth.guard';
@@ -15,7 +16,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 
 @Module({
   imports: [PrismaModule],
-  controllers: [CatalogSyncController, CatalogVerifyController],
+  controllers: [CatalogSyncController, CatalogVerifyController, AdminSessionController],
   providers: [
     { provide: CATALOG_QUEUE_TOKEN, useFactory: createCatalogQueue },
     {

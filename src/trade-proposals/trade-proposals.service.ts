@@ -29,7 +29,7 @@ import {
   type ProposalView,
 } from './trade-proposal-view';
 
-export type ProposalAction = 'accept' | 'reject' | 'cancel';
+export type ProposalAction = 'accept' | 'reject' | 'cancel' | 'complete';
 
 type Tx = Prisma.TransactionClient;
 
@@ -176,15 +176,6 @@ export class TradeProposalsService {
 
   // Recues (compte = proprietaire) ou envoyees (compte = demandeur), les plus recentes d'abord.
   async list(userId: string, query: ProposalsQuery) {
-    const empty = {
-      items: [],
-      page: query.page,
-      pageSize: query.pageSize,
-      total: 0,
-    };
-    // `completed` existe dans l'application, pas encore dans Core (aucune route de
-    // confirmation) : aucune proposition n'a cet etat.
-    if (query.status === 'completed') return empty;
     const where = {
       ...(query.direction === 'incoming'
         ? { ownerId: userId }
@@ -218,7 +209,7 @@ export class TradeProposalsService {
     return toProposalView(row);
   }
 
-  // Accepter, refuser ou annuler. Controles dans l'ordre du mock : participant (404), revision
+  // Accepter, refuser, annuler ou terminer. Controles dans l'ordre du mock : participant (404), revision
   // (409), transition permise (409), puis, a l'acceptation, offre et stocks relus (409).
   transition(
     userId: string,
@@ -321,7 +312,8 @@ const participating = (id: string, userId: string) =>
   }) satisfies Prisma.TradeProposalWhereInput;
 
 // Accepter/refuser : proprietaire, en attente. Annuler : demandeur en attente, ou l'un ou
-// l'autre une fois acceptee.
+// l'autre une fois acceptee. Terminer (P2A26E1-198) : l'un ou l'autre, une fois acceptee ;
+// `completed` est final et ne touche aucun stock.
 function nextStatus(
   action: ProposalAction,
   isOwner: boolean,
@@ -332,5 +324,6 @@ function nextStatus(
   if (action === 'cancel' && !isOwner && status === 'pending')
     return 'cancelled';
   if (action === 'cancel' && status === 'accepted') return 'cancelled';
+  if (action === 'complete' && status === 'accepted') return 'completed';
   return null;
 }

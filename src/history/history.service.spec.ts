@@ -13,6 +13,7 @@ function movement(over: Record<string, unknown> = {}) {
     finish: 'holo',
     previousFinish: null,
     quantityDelta: 2,
+    scanned: false,
     card: {
       id: 'sv3pt5-133',
       name: 'Eevee',
@@ -125,9 +126,32 @@ describe('HistoryService.list', () => {
         },
         finish: 'holo',
         quantityDelta: 2,
+        scanned: false,
       },
     ]);
   });
+
+  // P2A26E1-201 : `scanned` n'a de sens que pour une acquisition ; ailleurs il est absent.
+  it('answers scanned: true for a scanned acquisition', async () => {
+    const { service } = setup({ movements: [movement({ scanned: true })] });
+
+    const page = await service.list(USER_A, defaults);
+
+    expect(page.items[0]).toMatchObject({ type: 'acquisition', scanned: true });
+  });
+
+  it.each(['removal', 'correction'])(
+    'leaves scanned out of a %s event',
+    async (type) => {
+      const { service } = setup({
+        movements: [movement({ type, quantityDelta: -1 })],
+      });
+
+      const page = await service.list(USER_A, defaults);
+
+      expect(page.items[0]).not.toHaveProperty('scanned');
+    },
+  );
 
   it('adds previousFinish only for a finish correction', async () => {
     const { service } = setup({

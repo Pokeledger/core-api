@@ -32,6 +32,7 @@ function eventRow(id: number, over: Record<string, unknown> = {}) {
     finish: 'holo',
     previousFinish: null,
     quantityDelta: 2,
+    scanned: false,
     summary: null,
     card: {
       id: 'sv3pt5-133',
@@ -115,6 +116,7 @@ describe('History over HTTP (e2e, mocked Prisma)', () => {
         },
         finish: 'holo',
         quantityDelta: 2,
+        scanned: false,
       },
     ]);
     expect(typeof response.body.nextCursor).toBe('string');

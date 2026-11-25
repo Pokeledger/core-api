@@ -57,7 +57,11 @@ Do not treat planned features as already implemented.
 
 - Auth and Core are separate NestJS deployments. Auth alone handles accounts,
   login, sessions and the `auth` PostgreSQL schema. Core must not write `auth.*`, must read
-  only `auth.sessions` (SELECT, never `auth.users`) and must not expose `/auth/*` endpoints.
+  only `auth.sessions` and `auth.account_deletions` (SELECT, never `auth.users`) and must not expose `/auth/*` endpoints.
+  Account deletion (P2A26E1-199): Auth deletes the account and queues its id in `auth.account_deletions`;
+  `src/account-purge/` purges every Core row of that id once a minute (one transaction per account) and records it in
+  `collection.account_purges`. A new table holding a user id must be added to `AccountPurgeService.purgeUser` and to
+  `test/account-purge-db.e2e-spec.ts` (the test fails otherwise).
 - Core handles catalog, collection, goals, history, **import/export (a Core module)** and the **social marketplace**
   (profiles, friends, trade offers, trade proposals: `src/profiles/`, `src/social/`, `src/friends/`, `src/trade-offers/`,
   `src/trade-proposals/`).
@@ -76,7 +80,9 @@ Do not treat planned features as already implemented.
   (RM-INV-01, RM-BND-10); `binder_cards` is only a link plus a `position`. The inventory is the
   virtual default binder (RM-BND-09): it has no row in `Binder`. `history.movement_events` holds one
   event per validated acquisition, removal or correction, written in the same transaction as the
-  mutation (RM-HIS-03), and `history.import_events` one per confirmed import (RM-HIS-02). Both take
+  mutation (RM-HIS-03); an acquisition carries `scanned`, the add mode declared by the client
+  (P2A26E1-201; `collection.items.scanned` stays the sticky "at least one scanned acquisition"),
+  and `history.import_events` one per confirmed import (RM-HIS-02). Both take
   their `id` from the same sequence `history.event_id_seq`, so an id is never shared and the order
   (date, then id) stays total. `GET /history/events` (one controller, `src/history/`) reads both as one
   flow; the contract is the frontend's `docs/api/history.md`.
@@ -87,8 +93,8 @@ Do not treat planned features as already implemented.
   (one row per pair, `userLowId < userHighId`), `TradeOffer`, `TradeProposal` and `TradeProposalCard` (a snapshot of the cards
   offered in return). Visibility is decided in one place, `SocialGraphService`: a public profile is seen by every signed-in account,
   a private one by its friends, everyone sees their own; offers follow their owner's profile. **Nothing in the marketplace ever
-  changes `collection.items`** (an offer, a proposal or an acceptance never moves stock). A trade contact (`GET /trade-proposals/:id/contact`)
-  is shown only to the two participants of an **accepted** proposal and comes from Core's `Profile`, never from `auth.users`.
+  changes `collection.items`** (an offer, a proposal, an acceptance or a completion never moves stock). A trade contact (`GET /trade-proposals/:id/contact`)
+  is shown only to the two participants of an **accepted** proposal (`accepted` -> `completed` by either participant through `POST /trade-proposals/:id/complete`, P2A26E1-198; contract in `docs/api-echanges.md`) and comes from Core's `Profile`, never from `auth.users`.
   Contracts: the frontend's `docs/api/trades-contract.md`, `social-contract.md` and `profile-contract.md`; routes in `routes.md`.
   Migrations run with
   `npm run migrate:deploy` (Docker target `migrate`) as `core_svc`, after catalog-sync's. The journal
@@ -114,8 +120,8 @@ Do not treat planned features as already implemented.
   against an external app (see infra docs, RM-IMX-02). The only queue is `catalog-sync`
   (jobs `sync`, `verify`).
 - History restore and push notifications are outside the MVP. Friends, profiles, trade offers and trade proposals are implemented
-  (see above); **not implemented**: reading another account's binders or inventory (`GET /profiles/:id/binders`), the physical-exchange
-  confirmation (`completed`: no route, `status=completed` only returns an empty page) and any stock movement caused by an exchange. Prices exist only to estimate
+  (see above); **not implemented**: reading another account's binders or inventory (`GET /profiles/:id/binders`), any stock movement caused by an exchange (the physical-exchange
+  confirmation exists: `completed`, see above). Prices exist only to estimate
   the collection (`GET /collection/valuation`): Core reads `catalog.card_prices` (TCGplayer `market`,
   USD, per finish, written by catalog-sync), never Cardex; no price tracking or history.
   Consult the architecture document before implementing new behavior.

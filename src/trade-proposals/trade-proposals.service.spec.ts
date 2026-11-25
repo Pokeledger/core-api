@@ -312,17 +312,18 @@ describe('TradeProposalsService.list and findById', () => {
     });
   });
 
-  it('answers an empty page to the status `completed` without querying', async () => {
+  it('filters on the status `completed` like on any other', async () => {
     const { prisma, service } = setup();
-    await expect(
-      service.list(ME, {
-        direction: 'outgoing',
-        status: 'completed',
-        page: 1,
-        pageSize: 20,
-      }),
-    ).resolves.toEqual({ items: [], page: 1, pageSize: 20, total: 0 });
-    expect(prisma.tradeProposal.findMany).not.toHaveBeenCalled();
+    await service.list(ME, {
+      direction: 'outgoing',
+      status: 'completed',
+      page: 1,
+      pageSize: 20,
+    });
+    expect(prisma.tradeProposal.findMany.mock.calls[0][0].where).toEqual({
+      requesterId: ME,
+      status: 'completed',
+    });
   });
 
   it('reads a proposal for a participant only (404 PROPOSAL_NOT_FOUND otherwise)', async () => {
@@ -347,7 +348,7 @@ describe('TradeProposalsService.transition', () => {
   const run = (
     ctx: ReturnType<typeof setup>,
     user: string,
-    action: 'accept' | 'reject' | 'cancel',
+    action: 'accept' | 'reject' | 'cancel' | 'complete',
     revision = 1,
   ) => ctx.service.transition(user, PROPOSAL, action, revision);
 
@@ -357,6 +358,8 @@ describe('TradeProposalsService.transition', () => {
     [ME, 'cancel', 'pending', 'cancelled'],
     [ME, 'cancel', 'accepted', 'cancelled'],
     [OTHER, 'cancel', 'accepted', 'cancelled'],
+    [ME, 'complete', 'accepted', 'completed'],
+    [OTHER, 'complete', 'accepted', 'completed'],
   ] as const)(
     '%s %s on a %s proposal gives %s and bumps the revision',
     async (user, action, from, to) => {
@@ -388,6 +391,16 @@ describe('TradeProposalsService.transition', () => {
     [OTHER, 'accept', 'rejected'],
     [ME, 'cancel', 'rejected'],
     [ME, 'cancel', 'cancelled'],
+    [ME, 'complete', 'pending'],
+    [OTHER, 'complete', 'pending'],
+    [ME, 'complete', 'rejected'],
+    [OTHER, 'complete', 'cancelled'],
+    [ME, 'complete', 'completed'],
+    [OTHER, 'complete', 'completed'],
+    [ME, 'cancel', 'completed'],
+    [OTHER, 'cancel', 'completed'],
+    [OTHER, 'accept', 'completed'],
+    [OTHER, 'reject', 'completed'],
   ] as const)(
     '%s %s on a %s proposal is 409 INVALID_TRANSITION',
     async (user, action, from) => {

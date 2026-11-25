@@ -361,6 +361,137 @@ describeDb('Trade proposals against a real PostgreSQL', () => {
     }
   });
 
+  it('completes an accepted proposal once, for a participant only, and never changes a stock', async () => {
+    const [alice, bob, carol] = [
+      await account(),
+      await account(),
+      await account(),
+    ];
+    try {
+      const { offer } = await offering(bob);
+      const mine = await own(alice, 3, 'reverse');
+      const before = await stockOf(alice, bob);
+      const created = await proposals.create(alice, {
+        offerId: offer.id,
+        quantity: 2,
+        offeredItems: [{ itemId: mine.id, quantity: 2 }],
+      });
+
+      // pas encore acceptee : personne ne peut terminer
+      for (const user of [alice, bob]) {
+        expect(
+          await codeOf(
+            proposals.transition(user.userId, created.id, 'complete', 1),
+          ),
+        ).toBe('INVALID_TRANSITION');
+      }
+      await proposals.transition(bob.userId, created.id, 'accept', 1);
+
+      // un tiers ne voit pas la proposition ; une revision perimee est refusee
+      expect(
+        await codeOf(
+          proposals.transition(carol.userId, created.id, 'complete', 2),
+        ),
+      ).toBe('PROPOSAL_NOT_FOUND');
+      expect(
+        await codeOf(
+          proposals.transition(alice.userId, created.id, 'complete', 1),
+        ),
+      ).toBe('REVISION_CONFLICT');
+
+      const done = await proposals.transition(
+        alice.userId,
+        created.id,
+        'complete',
+        2,
+      );
+      expect(done).toMatchObject({ status: 'completed', revision: 3 });
+      expect(done.offeredCards).toHaveLength(1);
+
+      // repetition (meme participant ou l'autre) : erreur claire, rien ne change
+      for (const user of [alice, bob]) {
+        expect(
+          await codeOf(
+            proposals.transition(user.userId, created.id, 'complete', 3),
+          ),
+        ).toBe('INVALID_TRANSITION');
+        expect(
+          await codeOf(
+            proposals.transition(user.userId, created.id, 'cancel', 3),
+          ),
+        ).toBe('INVALID_TRANSITION');
+      }
+      expect(
+        await codeOf(
+          proposals.transition(bob.userId, created.id, 'complete', 2),
+        ),
+      ).toBe('REVISION_CONFLICT');
+      expect(await codeOf(proposals.contact(alice.userId, created.id))).toBe(
+        'CONTACT_NOT_AVAILABLE',
+      );
+
+      const sent = await proposals.list(alice.userId, {
+        direction: 'outgoing',
+        status: 'completed',
+        page: 1,
+        pageSize: 20,
+      });
+      expect(sent.items.map((p) => p.id)).toEqual([created.id]);
+      expect(
+        (
+          await proposals.list(bob.userId, {
+            direction: 'incoming',
+            status: 'accepted',
+            page: 1,
+            pageSize: 20,
+          })
+        ).total,
+      ).toBe(0);
+      expect(await stockOf(alice, bob)).toEqual(before);
+    } finally {
+      await clean(alice, bob, carol);
+    }
+  });
+
+  it('lets exactly one of two simultaneous completions win, and one of complete and cancel', async () => {
+    const [alice, bob] = [await account(), await account()];
+    try {
+      const { offer } = await offering(bob);
+      for (let round = 0; round < 5; round += 1) {
+        const created = await proposals.create(alice, {
+          offerId: offer.id,
+          quantity: 1,
+          offeredItems: [],
+        });
+        await proposals.transition(bob.userId, created.id, 'accept', 1);
+        const both = await Promise.all([
+          codeOf(proposals.transition(alice.userId, created.id, 'complete', 2)),
+          codeOf(proposals.transition(bob.userId, created.id, 'complete', 2)),
+        ]);
+        expect(both.filter((r) => r === 'no error')).toHaveLength(1);
+        expect(both.filter((r) => r === 'REVISION_CONFLICT')).toHaveLength(1);
+        const final = await prisma.tradeProposal.findUniqueOrThrow({
+          where: { id: created.id },
+        });
+        expect(final).toMatchObject({ status: 'completed', revision: 3 });
+      }
+      const created = await proposals.create(alice, {
+        offerId: offer.id,
+        quantity: 1,
+        offeredItems: [],
+      });
+      await proposals.transition(bob.userId, created.id, 'accept', 1);
+      const race = await Promise.all([
+        codeOf(proposals.transition(alice.userId, created.id, 'complete', 2)),
+        codeOf(proposals.transition(bob.userId, created.id, 'cancel', 2)),
+      ]);
+      expect(race.filter((r) => r === 'no error')).toHaveLength(1);
+      expect(race.filter((r) => r === 'REVISION_CONFLICT')).toHaveLength(1);
+    } finally {
+      await clean(alice, bob);
+    }
+  });
+
   it('lets the owner cancel an accepted proposal, and refuse a pending one', async () => {
     const [alice, bob] = [await account(), await account()];
     try {

@@ -134,8 +134,18 @@ describe('Profile visitor routes', () => {
         pageSize: 1,
         total: 1,
       });
-    const photo = `${path}/binders/3/entries/4/photo`;
-    await api.get(photo).set('Authorization', auth).expect(200);
+    const photo = `${path}/binders/3/entries/4/photo?v=1763553600000`;
+    await api.get(photo).expect(401);
+    await api
+      .get(photo)
+      .set('Authorization', auth)
+      .expect('Cache-Control', 'private, no-store')
+      .expect('Content-Type', /image\/jpeg/)
+      .expect(200);
+
+    db.binderCard.findFirst.mockResolvedValue({ item: { imageScanned: null } });
+    const removed = await api.get(photo).set('Authorization', auth).expect(404);
+    expect(removed.body).toMatchObject({ code: 'PHOTO_NOT_FOUND' });
     db.friendship.findUnique.mockResolvedValue(null);
     for (const resource of [
       path,

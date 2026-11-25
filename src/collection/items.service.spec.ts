@@ -554,7 +554,7 @@ describe('ItemsService.list', () => {
       card: expect.objectContaining({
         id: 'swsh3-136',
         setName: 'Darkness Ablaze',
-        printedTotal: 189,
+        printedTotal: null,
         number: '136',
         nationalPokedexNumbers: [133],
         availableFinishes: ['normal', 'holo', 'reverse'],
@@ -1044,8 +1044,47 @@ describe('ItemsService history events (docs/api/history.md)', () => {
         cardId: CARD.id,
         finish: 'holo',
         quantityDelta: 2,
+        scanned: false,
       },
     });
+  });
+
+  // P2A26E1-201 : le mode d'ajout est porte par l'acquisition, pas seulement par la possession.
+  it('records scanned: true on the acquisition of a scanned add', async () => {
+    const { prisma, service } = setup();
+
+    await service.add(USER_A, {
+      cardId: CARD.id,
+      finish: 'holo',
+      quantity: 1,
+      scanned: true,
+    });
+
+    expect(prisma.movementEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'acquisition', scanned: true }),
+    });
+  });
+
+  it('records scanned: false on a manual add cumulated on a scanned possession, which stays scanned', async () => {
+    const { prisma, service } = setup();
+    prisma.item.upsert.mockResolvedValue(row({ quantity: 3, scanned: true }));
+
+    const result = await service.add(USER_A, {
+      cardId: CARD.id,
+      finish: 'holo',
+      quantity: 2,
+      scanned: false,
+    });
+
+    expect(prisma.movementEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        type: 'acquisition',
+        quantityDelta: 2,
+        scanned: false,
+      }),
+    });
+    expect(prisma.item.upsert.mock.calls[0][0].update.scanned).toBeUndefined();
+    expect(result.item.scanned).toBe(true);
   });
 
   it('writes no event when the add is refused (card absent from the catalog)', async () => {
@@ -1099,6 +1138,7 @@ describe('ItemsService history events (docs/api/history.md)', () => {
         cardId: 'local-1',
         finish: 'normal',
         quantityDelta: 3,
+        scanned: false,
       }),
     });
   });
