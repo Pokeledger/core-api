@@ -69,6 +69,9 @@ export class BindersService {
     });
   }
 
+  // Avec `cardId`, la liste sert au selecteur de classeurs d'une carte (P2A26E1-188) :
+  // tous les classeurs du compte sont rendus, et `possessionIds` ne garde que les
+  // possessions de cette carte (vide si le classeur ne la contient pas).
   async listSummaries(userId: string, filters: BinderFilters) {
     const { cardId, name } = filters;
     const matching =
@@ -79,7 +82,6 @@ export class BindersService {
         ...(name === undefined
           ? {}
           : { name: { contains: escapeLike(name), mode: 'insensitive' } }),
-        ...(matching === undefined ? {} : { cards: { some: matching } }),
       },
       select: {
         id: true,

@@ -193,7 +193,7 @@ existante.
 | `DELETE /collection/items/:id/photo` | Supprime la photo personnelle ; rend la possession complète | Session |
 | `DELETE /collection/items/:id` | Retire la possession et ses liens aux classeurs | Session |
 | `GET /history/events` | Historique de la collection par curseur (`limit`, `cursor`, `type`, `order`) : `{ items, nextCursor }` ; lecture seule | Session |
-| `GET /binders?name=...` | Liste les classeurs de l'utilisateur | Session |
+| `GET /binders?name=...&cardId=...` | Liste les classeurs de l'utilisateur ; avec `cardId`, tous les classeurs et, dans chacun, les possessions de cette carte | Session |
 | `POST /binders` | Crée un classeur (`name`, `complete`) | Session |
 | `GET /binders/:binderId` | Détail d'un classeur | Session |
 | `PUT /binders/:binderId` | Modifie un classeur | Session |
