@@ -9,6 +9,14 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+## [0.3.2] - 2026-11-26
+
+### Modifié
+- Migrations du ticket P2A26E1-211 puis P2A26E1-212 : une vue `collection.owned_cards` est créée puis supprimée, avec son droit de lecture pour `catalog-sync`. Résultat net : aucune vue, et `catalog-sync` n'a aucun droit sur le schéma `collection`, comme dans la 0.3.1. Un test vérifie cet état final.
+
+### Limites connues
+- Prix : environ 55 % des cartes n'ont aucun prix TCGplayer chez Cardex (11 810 sur 21 421 le 2026-11-26 ; 57 extensions n'en ont aucun, par exemple `bp` et `tk1a`). La valeur de la collection les affiche « prix inconnu » et les exclut du total. C'est une limite de la source, pas du code. Une seconde source de prix (TCGdex) a été évaluée mais n'est pas retenue pour l'instant.
+
 ## [0.3.1] - 2026-11-25
 
 ### Ajouté
