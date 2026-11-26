@@ -64,19 +64,6 @@ se lancent avec `npm run migrate:deploy` (ou l'image Docker cible `migrate`), av
 connexion `core_svc`, **après** les migrations du catalogue (repo catalog-sync). Ne lancez
 pas de `db push` ni d'introspection sur une base partagée.
 
-### Droit de lecture de catalog-sync sur les cartes possédées
-
-catalog-sync doit savoir quelles cartes sont possédées pour rafraîchir leurs prix, mais il n'a aucun droit
-sur le schéma `collection`. La migration `20261126090000_owned_cards_view` crée la vue
-`collection.owned_cards` (une seule colonne `card_id`, texte, valeurs distinctes) et donne à
-`catalog_sync_svc` `USAGE` sur le schéma `collection` et `SELECT` sur cette vue, rien d'autre : ni
-`collection.items`, ni une autre table. Les cartes locales (`catalog.cards.owner_id` non nul) sont
-exclues ; la vue n'expose ni compte, ni quantité, ni finition, ni date. Elle s'exécute avec les droits de
-`core_svc` (son propriétaire). Si `catalog_sync_svc` n'existe pas, la migration crée la vue et saute les
-droits. N'ajoutez pas `FORCE ROW LEVEL SECURITY` sur `collection.items` ou `catalog.cards` sans policy pour
-`core_svc` : la vue serait vide. Sans cette vue, catalog-sync continue mais ne rafraîchit pas les prix :
-déployez Core (migration) avant ou en même temps que catalog-sync.
-
 ## Démarrage local
 
 ### Prérequis
