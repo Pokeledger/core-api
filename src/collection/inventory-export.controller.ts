@@ -28,7 +28,20 @@ export class InventoryExportController {
       throw badRequest('Export does not accept filters');
     const items = await this.prisma.item.findMany({
       where: { userId: session.userId },
-      include: { card: { include: { set: true } } },
+      // Only the exported columns: at 100 000 possessions (P2A26E1-215) the full
+      // card and set rows would be loaded for nothing.
+      select: {
+        cardId: true,
+        finish: true,
+        quantity: true,
+        card: {
+          select: {
+            name: true,
+            collectionNumber: true,
+            set: { select: { name: true } },
+          },
+        },
+      },
       orderBy: [{ cardId: 'asc' }, { finish: 'asc' }],
     });
     const lines = items.map((item) =>

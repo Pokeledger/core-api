@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { CARD_WITH_SET, toCardView } from '../cards/card-view';
 import { MAX_INT4, validationFailed } from '../common/api-errors';
-import type { Prisma } from '../generated/prisma/client';
+import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   InvalidInventoryCsv,
@@ -17,9 +17,24 @@ import {
   type InventoryImportRow,
 } from './import-csv';
 
-export const MAX_IMPORT_BYTES = 1024 * 1024;
-const MAX_IMPORT_ROWS = 10_000;
+// P2A26E1-215 (rencontres 4 et 5) : un export de 100 000 lignes doit se réimporter.
+// Une ligne d'export fait environ 100 octets et une ligne CollectHolo environ 160 ;
+// 32 Mio laissent la marge pour les colonnes externes (notes, prix) sans que la
+// limite en octets ne refuse un fichier avant la limite de lignes.
+export const MAX_IMPORT_ROWS = 100_000;
+export const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
+// Taille des lots de lecture (`IN`) et d'écriture : au plus 3 paramètres par ligne
+// écrite, loin de la limite de 65 535 paramètres de PostgreSQL.
+const LOOKUP_CHUNK = 5_000;
+const WRITE_CHUNK = 5_000;
 const PREVIEW_TTL_MS = 15 * 60_000;
+
+function chunks<T>(values: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let offset = 0; offset < values.length; offset += size)
+    result.push(values.slice(offset, offset + size));
+  return result;
+}
 
 const invalidImport = (message: string) =>
   new BadRequestException({ code: 'INVALID_IMPORT', message });
@@ -134,56 +149,89 @@ export class ImportsService {
               ).length,
             };
             // Stable order reduces deadlocks between different batches.
-            for (const [, group] of [...groups].sort(([a], [b]) =>
-              a.localeCompare(b),
-            )) {
-              const card = await tx.card.findFirst({
+            const sorted = [...groups]
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([, group]) => group);
+            // P2A26E1-215: read and write by chunks instead of 3 to 4 queries per
+            // card/finish, so 100 000 rows fit in the transaction timeout.
+            const cardIds = [...new Set(sorted.map((group) => group.cardId))];
+            const finishes = new Map<string, string[]>();
+            for (const ids of chunks(cardIds, LOOKUP_CHUNK)) {
+              const cards = await tx.card.findMany({
                 where: {
-                  id: group.cardId,
+                  id: { in: ids },
                   OR: [{ ownerId: null }, { ownerId: userId }],
                 },
                 include: CARD_WITH_SET,
               });
-              if (
-                !card ||
-                !toCardView(card).availableFinishes.includes(group.finish)
-              )
-                throw staleImport();
-              const item = await tx.item.findUnique({
-                where: {
-                  userId_cardId_finish: {
-                    userId,
-                    cardId: group.cardId,
-                    finish: group.finish,
-                  },
+              for (const card of cards)
+                finishes.set(card.id, toCardView(card).availableFinishes);
+            }
+            const items = new Map<string, { id: number; quantity: number }>();
+            for (const ids of chunks(cardIds, LOOKUP_CHUNK)) {
+              const owned = await tx.item.findMany({
+                where: { userId, cardId: { in: ids } },
+                select: {
+                  id: true,
+                  cardId: true,
+                  finish: true,
+                  quantity: true,
                 },
               });
+              for (const item of owned)
+                items.set(JSON.stringify([item.cardId, item.finish]), item);
+            }
+            const updates: {
+              id: number;
+              existing: number;
+              quantity: number;
+            }[] = [];
+            const creates: Prisma.ItemCreateManyInput[] = [];
+            for (const group of sorted) {
+              if (!finishes.get(group.cardId)?.includes(group.finish))
+                throw staleImport();
+              const item = items.get(
+                JSON.stringify([group.cardId, group.finish]),
+              );
               if (
                 (item?.quantity ?? 0) !== group.existing ||
                 group.existing + group.quantity !== group.resulting ||
                 group.resulting > MAX_INT4
               )
                 throw staleImport();
-              if (item) {
-                const changed = await tx.item.updateMany({
-                  where: { id: item.id, quantity: group.existing },
-                  data: { quantity: { increment: group.quantity } },
+              if (item)
+                updates.push({
+                  id: item.id,
+                  existing: group.existing,
+                  quantity: group.quantity,
                 });
-                if (changed.count !== 1) throw staleImport();
-                summary.cardsUpdated++;
-              } else {
-                await tx.item.create({
-                  data: {
-                    userId,
-                    cardId: group.cardId,
-                    finish: group.finish,
-                    quantity: group.quantity,
-                  },
+              else
+                creates.push({
+                  userId,
+                  cardId: group.cardId,
+                  finish: group.finish,
+                  quantity: group.quantity,
                 });
-                summary.cardsCreated++;
-              }
               summary.copiesAdded += group.quantity;
             }
+            for (const chunk of chunks(updates, WRITE_CHUNK)) {
+              // The quantity guard keeps the former updateMany semantics: a row
+              // changed since the read fails the whole import (409).
+              const changed = await tx.$executeRaw`UPDATE collection.items AS i
+                SET quantity = i.quantity + v.added
+                FROM (VALUES ${Prisma.join(
+                  chunk.map(
+                    (update) =>
+                      Prisma.sql`(${update.id}::int, ${update.existing}::int, ${update.quantity}::int)`,
+                  ),
+                )}) AS v(id, expected, added)
+                WHERE i.id = v.id AND i."userId" = ${userId}::uuid AND i.quantity = v.expected`;
+              if (changed !== chunk.length) throw staleImport();
+            }
+            for (const chunk of chunks(creates, WRITE_CHUNK))
+              await tx.item.createMany({ data: chunk });
+            summary.cardsUpdated = updates.length;
+            summary.cardsCreated = creates.length;
             const result = { id: importId, status: 'completed', summary };
             await tx.inventoryImport.update({
               where: { id: importId },
@@ -232,7 +280,7 @@ export class ImportsService {
     if (file.length > MAX_IMPORT_BYTES) {
       throw new PayloadTooLargeException({
         code: 'IMPORT_TOO_LARGE',
-        message: 'CSV must be at most 1 MiB',
+        message: `CSV must be at most ${MAX_IMPORT_BYTES / 1024 / 1024} MiB`,
       });
     }
     let source: string;
@@ -274,17 +322,18 @@ export class ImportsService {
       }
     }
 
-    const criteria = [...descriptions.values()];
-    if (ids.size) criteria.unshift({ id: { in: [...ids] } });
+    // Identifiers (the export's case) are read by large `IN` chunks; descriptive
+    // matches stay in OR chunks of 200 (case-insensitive comparisons).
+    const criteria: Prisma.CardWhereInput[][] = [
+      ...chunks([...ids], LOOKUP_CHUNK).map((chunk) => [{ id: { in: chunk } }]),
+      ...chunks([...descriptions.values()], 200),
+    ];
     const cards = [];
-    for (let offset = 0; offset < criteria.length; offset += 200) {
+    for (const or of criteria) {
       cards.push(
         ...(await this.prisma.card.findMany({
           where: {
-            AND: [
-              { OR: [{ ownerId: null }, { ownerId: userId }] },
-              { OR: criteria.slice(offset, offset + 200) },
-            ],
+            AND: [{ OR: [{ ownerId: null }, { ownerId: userId }] }, { OR: or }],
           },
           include: CARD_WITH_SET,
         })),
@@ -373,14 +422,13 @@ export class ImportsService {
       groups.set(key, group);
     }
 
-    const itemKeys = [...groups.values()].map(({ cardId, finish }) => ({
-      cardId,
-      finish,
-    }));
+    const groupCardIds = [
+      ...new Set([...groups.values()].map(({ cardId }) => cardId)),
+    ];
     const existing = new Map<string, number>();
-    for (let offset = 0; offset < itemKeys.length; offset += 200) {
+    for (const chunk of chunks(groupCardIds, LOOKUP_CHUNK)) {
       const items = await this.prisma.item.findMany({
-        where: { userId, OR: itemKeys.slice(offset, offset + 200) },
+        where: { userId, cardId: { in: chunk } },
         select: { cardId: true, finish: true, quantity: true },
       });
       for (const item of items) {
@@ -411,8 +459,24 @@ export class ImportsService {
       copiesToAdd,
     };
     const expiresAt = new Date(Date.now() + PREVIEW_TTL_MS);
+    // The snapshot keeps only what confirm() reads (PreviewRow): storing the full
+    // card view of 100 000 rows would multiply the JSONB size for nothing.
+    const snapshotRows: PreviewRow[] = rows.map((row) => ({
+      card: row.card
+        ? { id: row.card.id, availableFinishes: row.card.availableFinishes }
+        : null,
+      finish: row.finish,
+      quantity: row.quantity,
+      existingQuantity: row.existingQuantity,
+      resultingQuantity: row.resultingQuantity,
+      status: row.status,
+    }));
     const preview = await this.prisma.inventoryImport.create({
-      data: { userId, expiresAt, snapshot: { rows, summary } },
+      data: {
+        userId,
+        expiresAt,
+        snapshot: { rows: snapshotRows, summary } as Prisma.InputJsonValue,
+      },
       select: { id: true, revision: true },
     });
     return { ...preview, expiresAt, rows, summary };

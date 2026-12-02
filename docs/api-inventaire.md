@@ -435,7 +435,12 @@ l'en-tête v2 et `expectedRevision`.
 
 `POST /collection/imports/preview` attend une session Bearer et un formulaire
 `multipart/form-data` avec `file` et `format=pokeledger_csv_v1`. Le serveur accepte
-un CSV UTF-8 de 1 Mio au maximum et jusqu’à 10 000 lignes de données.
+un CSV UTF-8 de 32 Mio au maximum et jusqu’à 100 000 lignes de données
+(P2A26E1-215 : un export de 100 000 possessions se réimporte ; une ligne d’export
+fait environ 100 octets, la limite en octets ne refuse donc jamais avant la limite
+de lignes). Au-delà de l’une ou l’autre : `413 IMPORT_TOO_LARGE`, avec un message
+qui donne la limite dépassée (`CSV must contain at most 100000 data rows` ou
+`CSV must be at most 32 MiB`). Rien n’est enregistré.
 
 Les colonnes d’identité acceptées sont `pokeledger_card_id` ou `cardex_id`.
 Sans identifiant, `set_name`, `number` (ou `collector_number`) et `name` (ou
@@ -468,7 +473,9 @@ carte/finition distinctes, pas les lignes CSV ; `unrecognized` compte toutes les
 lignes ignorées, invalides incluses. Aucun remplacement global n’est possible.
 
 La confirmation relit les possessions et la disponibilité des finitions dans une
-transaction sérialisable. Un stock différent de l’aperçu ou une révision différente
+transaction sérialisable, par lots (lecture par paquets de 5 000 cartes, mise à jour
+et création groupées) pour tenir 100 000 lignes dans le délai de la transaction
+(60 s). Un stock différent de l’aperçu ou une révision différente
 donne `409 IMPORT_PREVIEW_STALE` : demander un nouvel aperçu. Un lot non confirmé
 expiré donne `410 IMPORT_PREVIEW_EXPIRED`. Lot inconnu ou d’autrui :
 `404 IMPORT_NOT_FOUND` ; session absente : 401 ; corps invalide :
