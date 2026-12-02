@@ -19,6 +19,7 @@ pas nécessairement celui du code courant.
 - Marqueur de scan par acquisition (P2A26E1-201) : chaque événement `acquisition` de `GET /history/events` porte `scanned` (mode de cet ajout, déclaré par le client, `false` s'il est omis). `collection.items.scanned` reste « au moins une acquisition scannée ». Colonne `history.movement_events.scanned`, migration `20261124100000_movement_event_scanned` (événements existants à `false`).
 
 ### Modifié
+- Ajouts simultanés dans un même classeur (P2A26E1-216, rencontres 4 et 5) : `POST /binders/:binderId/items` ne compare plus `expectedRevision` (toujours validé, mais une révision périmée ne donne plus `409 REVISION_CONFLICT`). Le classeur est verrouillé avant de calculer la position : deux ajouts concurrents de cartes différentes sont gardés, positions distinctes, révision +1 par ajout. Même carte : une seule entrée (`409 CARD_ALREADY_IN_BINDER` pour une autre finition, inchangé). Le `409 REVISION_CONFLICT` reste pour `PUT /binders/:id`, `PUT /binders/:id/order` et `DELETE /binders/:id/items/:itemId`. Aucune migration. Android : un ajout n'a plus de `409` de révision à gérer.
 - Droit de lecture de catalog-sync sur les cartes possédées retiré (P2A26E1-212) : la vue `collection.owned_cards` créée par le ticket P2A26E1-211 est supprimée, la synchronisation incrémentale détecte désormais les changements de prix par empreinte.
 
 ### Corrigé

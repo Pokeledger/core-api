@@ -1,0 +1,19 @@
+Mesure : 2026-12-02T03:46:18Z
+--- 1. Deux ajouts simultanes de cartes differentes, meme revision de depart
+classeur 38, revision 0
+ajout 1 -> 201 {"revision":1,"code":null}
+ajout 2 -> 201 {"revision":2,"code":null}
+classeur -> {"revision":2,"entries":[{"position":1,"possession":"276"},{"position":2,"possession":"277"}]}
+--- 2. Meme possession ajoutee deux fois en meme temps
+ajout 1 -> 201 {"revision":1,"code":null}
+ajout 2 -> 201 {"revision":1,"code":null}
+classeur -> {"revision":1,"entries":[{"position":1,"possession":"276"}]}
+--- 3. Deux finitions de la meme carte en meme temps
+ajout normal -> 201 {"revision":1,"code":null}
+ajout holo -> 409 {"revision":null,"code":"CARD_ALREADY_IN_BINDER"}
+classeur -> {"revision":1,"entries":[{"position":1,"possession":"276"}]}
+--- 4. Rafale de 10 ajouts simultanes, tous avec la revision de creation
+201; 201; 201; 201; 201; 201; 201; 201; 201; 201; 
+classeur -> {"revision":10,"entries":[{"position":1,"possession":"279"},{"position":2,"possession":"280"},{"position":3,"possession":"284"},{"position":4,"possession":"283"},{"position":5,"possession":"287"},{"position":6,"possession":"281"},{"position":7,"possession":"282"},{"position":8,"possession":"288"},{"position":9,"possession":"285"},{"position":10,"possession":"286"}]}
+--- 5. Le renommage garde le 409 sur une revision perimee
+409 {"code":"REVISION_CONFLICT"}
