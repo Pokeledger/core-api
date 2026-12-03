@@ -9,6 +9,12 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+## [0.3.4] - 2026-12-03
+
+### Ajouté
+- Estimation : `price.referencedAtIsReadDate` dans `GET /collection/valuation`, vrai quand la source ne date pas le prix et que `referencedAt` est la date de lecture. Ajout compatible. Exige la migration catalog-sync `20261203120000_card_price_read_date` avant le déploiement.
+- Une nouvelle étiquette de version (`v…`) demande la mise en ligne à pokeledger-infra (variable secrète `DEPLOIEMENT_TOKEN`).
+
 ## [0.3.3] - 2026-12-02
 
 ### Modifié
@@ -28,8 +34,6 @@ pas nécessairement celui du code courant.
 ## [0.3.1] - 2026-11-25
 
 ### Ajouté
-- Estimation : `price.referencedAtIsReadDate` dans `GET /collection/valuation`, vrai quand la source ne date pas le prix et que `referencedAt` est la date de lecture. Ajout compatible. Exige la migration catalog-sync `20261203120000_card_price_read_date` avant le déploiement.
-- Une nouvelle étiquette de version (`v…`) demande la mise en ligne à pokeledger-infra (variable secrète `DEPLOIEMENT_TOKEN`).
 - Limite de fréquence des vérifications Cardex (P2A26E1-210) : 30 par minute et par compte, réglable par `CATALOG_VERIFY_MAX_PER_MINUTE` (défaut 30 ; valeur absente, non entière ou ≤ 0 ignorée avec un avertissement). Elle couvre les trois chemins qui demandent une vérification à catalog-sync : `POST /collection/items` (carte absente de la base), `POST /collection/items/local` et la recherche précise de `GET /catalog/cards`. Une carte déjà en base ne consomme rien. Au-delà : `429` (`TOO_MANY_REQUESTS`) avec `Retry-After`, sans appeler catalog-sync. Compteur dans Redis si `REDIS_URL` est défini (réutilise le client BullMQ, aucune dépendance ajoutée), sinon en mémoire. Aucun changement du format de réponse, aucune migration.
 - Recherche précise vérifiée auprès de Cardex : quand `GET /catalog/cards` (page 1) ne trouve rien et que `setId`, `name` et `number` sont fournis, Core demande à catalog-sync de vérifier la carte chez Cardex puis refait la recherche une fois ; `absent` rend la page vide `200`, une panne rend `503`. Aucun changement du format de réponse, aucune migration.
 
