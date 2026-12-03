@@ -35,7 +35,12 @@ const ITEM_KEYS = [
   'price',
   'missingReason',
 ];
-const PRICE_KEYS = ['amount', 'source', 'referencedAt'];
+const PRICE_KEYS = [
+  'amount',
+  'source',
+  'referencedAt',
+  'referencedAtIsReadDate',
+];
 
 describe('GET /collection/valuation over HTTP (e2e, mocked Prisma)', () => {
   let app: INestApplication<App>;
@@ -85,6 +90,7 @@ describe('GET /collection/valuation over HTTP (e2e, mocked Prisma)', () => {
               currency: 'USD',
               source: 'TCGplayer',
               referencedAt: new Date('2026-11-08T10:20:36.190Z'),
+              referencedAtIsReadDate: false,
             },
           ],
         },
@@ -135,6 +141,7 @@ describe('GET /collection/valuation over HTTP (e2e, mocked Prisma)', () => {
         amount: '4.50',
         source: 'TCGplayer',
         referencedAt: '2026-11-08T10:20:36.190Z',
+        referencedAtIsReadDate: false,
       },
     });
     expect(Object.keys(body.items[0].price as object).sort()).toEqual(

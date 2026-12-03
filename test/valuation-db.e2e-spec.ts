@@ -2,7 +2,7 @@
 // documente. Ignore tant que TEST_DATABASE_URL n'est pas defini.
 //
 // Preparation : TOUTES les migrations de catalog-sync (dont `20261118130000_card_prices`,
-// qui cree `catalog.card_prices`), puis `test/db/catalog-seed.sql`, puis
+// qui cree `catalog.card_prices`, et `20261203120000_card_price_read_date`), puis `test/db/catalog-seed.sql`, puis
 // `test/db/card-prices-seed.sql`, puis les migrations de ce depot ; puis :
 //   TEST_DATABASE_URL=postgresql://... npm run test:db
 //
@@ -94,6 +94,7 @@ describeDb('Collection valuation against a real PostgreSQL', () => {
           amount: '0.24',
           source: 'TCGplayer',
           referencedAt: '2026-11-08T10:20:36.190Z',
+          referencedAtIsReadDate: false,
         },
       });
       expect(byKey.get('swsh3-136/holo')?.price?.amount).toBe('5.50');
@@ -102,6 +103,9 @@ describeDb('Collection valuation against a real PostgreSQL', () => {
         '2026-10-01T00:00:00.000Z',
       );
       expect(byKey.get('sv1-190/normal')?.price?.amount).toBe('0.00');
+      expect(byKey.get('sv1-190/normal')?.price?.referencedAtIsReadDate).toBe(
+        true,
+      );
       expect(byKey.get('sv1-1/normal')).toMatchObject({
         missingReason: 'unknown',
       });

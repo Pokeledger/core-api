@@ -36,6 +36,7 @@ export class ValuationService {
                 currency: true,
                 source: true,
                 referencedAt: true,
+                referencedAtIsReadDate: true,
               },
             },
           },
