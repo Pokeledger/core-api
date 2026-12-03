@@ -25,6 +25,17 @@ definitions:
     prisma: ~/.cache/prisma
 
 pipelines:
+  # Une nouvelle étiquette de version (v1.2.3) prévient pokeledger-infra, qui met en ligne.
+  # Demande la variable secrète DEPLOIEMENT_TOKEN. Voir pokeledger-infra, docs/11.
+  tags:
+    'v*':
+      - step:
+          name: Prévenir le déploiement
+          runs-on: [self.hosted, linux, pokeledger.ci]
+          max-time: 5
+          script:
+            - node scripts/sonner-deploiement.mjs
+
   pull-requests:
     '**':
       - parallel:
@@ -65,6 +76,7 @@ pipelines:
                     exit 1
                   fi
                   node --test scripts/prepare-review.test.mjs
+                  node --test scripts/sonner-deploiement.test.mjs
                   apt-get update && apt-get install -y jq
                   AUTH="Authorization: Bearer $BITBUCKET_REVIEW_TOKEN"
                   API="https://api.bitbucket.org/2.0/repositories/$BITBUCKET_REPO_FULL_NAME/pullrequests/$BITBUCKET_PR_ID"
