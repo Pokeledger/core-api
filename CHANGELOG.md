@@ -9,6 +9,8 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+## [0.3.3] - 2026-12-02
+
 ### Modifié
 - Ajouts simultanés dans un même classeur (P2A26E1-216, rencontres 4 et 5) : `POST /binders/:binderId/items` ne compare plus `expectedRevision` (toujours validé, mais une révision périmée ne donne plus `409 REVISION_CONFLICT`). Le classeur est verrouillé avant de calculer la position : deux ajouts concurrents de cartes différentes sont gardés, positions distinctes, révision +1 par ajout. Même carte : une seule entrée (`409 CARD_ALREADY_IN_BINDER` pour une autre finition, inchangé). Le `409 REVISION_CONFLICT` reste pour `PUT /binders/:id`, `PUT /binders/:id/order` et `DELETE /binders/:id/items/:itemId`. Aucune migration. Android : un ajout n'a plus de `409` de révision à gérer.
 
