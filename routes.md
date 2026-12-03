@@ -431,11 +431,13 @@ Contrat lu par l'application : `docs/api/valuation-contract.md` du dépôt `poke
 - `items` : une ligne par possession (carte et finition), `{ id, cardId, name, setName?, number?,
   finish, quantity, price? | missingReason? }`. `id` est l'identifiant de la possession en texte,
   `cardId` celui de l'inventaire. Triées par nom, identifiant de carte puis finition.
-- `price` : `{ amount, source, referencedAt }`. `amount` est une chaîne décimale à deux décimales
+- `price` : `{ amount, source, referencedAt, referencedAtIsReadDate }`. `amount` est une chaîne décimale à deux décimales
   (le prix « market » de **la finition possédée**, jamais celui d'une autre finition), `source`
-  vaut `TCGplayer`, `referencedAt` est la date du prix chez Cardex (UTC).
+  vaut `TCGplayer`, `referencedAt` est la date du prix chez Cardex (UTC). Si Cardex ne date pas
+  le prix, `referencedAt` est la date où catalog-sync l'a lu et `referencedAtIsReadDate` vaut `true`
+  (`false` sinon) : l'application doit le dire.
 - Un prix inconnu n'est jamais zéro : la ligne porte `missingReason: "unknown"` (carte sans prix
-  pour cette finition, carte personnelle, extension tcgdex, prix sans date valide). Un prix connu
+  pour cette finition, carte personnelle, extension tcgdex, date de prix illisible). Un prix connu
   de zéro est valide. Un prix daté après `estimatedAt` ou dans une autre devise est donné comme
   inconnu. `source_unavailable` n'est pas utilisé : Core lit sa base, pas une source externe.
 - `total` : somme exacte (décimale, jamais des flottants) de prix × quantité des seules lignes

@@ -206,6 +206,8 @@ model CardPrice {
   currency     String   @default("USD")
   source       String   @default("TCGplayer")
   referencedAt DateTime @map("referenced_at") @db.Timestamptz(3)
+  // Prix sans date chez Cardex : `referencedAt` est la date de lecture.
+  referencedAtIsReadDate Boolean @default(false) @map("referenced_at_is_read_date")
 
   @@id([cardId, finish], map: "card_prices_pkey")
   @@map("card_prices")
