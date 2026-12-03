@@ -14,6 +14,7 @@ const price = (
   currency: 'USD',
   source: 'TCGplayer',
   referencedAt: PRICE_DATE,
+  referencedAtIsReadDate: false,
   ...extra,
 });
 
@@ -80,9 +81,23 @@ describe('toValuation', () => {
           amount: '4.50',
           source: 'TCGplayer',
           referencedAt: '2026-11-18T10:20:36.190Z',
+          referencedAtIsReadDate: false,
         },
       },
     ]);
+  });
+
+  it('flags a price whose date is the date it was read, and counts it in the total', () => {
+    const result = toValuation(
+      [
+        row(1, {
+          prices: [price('normal', '2', { referencedAtIsReadDate: true })],
+        }),
+      ],
+      NOW,
+    );
+    expect(result.total).toBe('2.00');
+    expect(result.items[0].price?.referencedAtIsReadDate).toBe(true);
   });
 
   it('marks a possession without price as unknown, never zero, and leaves it out of the total', () => {

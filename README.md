@@ -467,7 +467,7 @@ PostgreSQL : le vrai client Prisma, les vraies requêtes et les vraies migration
 Il est ignoré tant que `TEST_DATABASE_URL` n'est pas défini. Préparer une base
 jetable dans cet ordre : (0) les schémas `catalog`, `collection` et `history`,
 (1) toutes les migrations du dépôt catalog-sync (de `0_init_catalog` à
-`20261118130000_card_prices`, qui crée `catalog.card_prices`),
+`20261203120000_card_price_read_date`),
 (2) `test/db/catalog-seed.sql` puis `test/db/card-prices-seed.sql`, (3) les `prisma/migrations/*/migration.sql` de ce
 dépôt. Les migrations du catalogue appartiennent à catalog-sync
 (`docs/migrations-catalogue.md` chez eux) et passent avant celles de Core.

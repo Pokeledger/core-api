@@ -47,6 +47,7 @@ describe('ValuationService', () => {
               currency: 'USD',
               source: 'TCGplayer',
               referencedAt: new Date('2026-11-08T10:20:36.190Z'),
+              referencedAtIsReadDate: false,
             },
           ],
         },

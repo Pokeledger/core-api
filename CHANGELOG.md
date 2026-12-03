@@ -9,6 +9,12 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+## [0.3.4] - 2026-12-03
+
+### Ajouté
+- Estimation : `price.referencedAtIsReadDate` dans `GET /collection/valuation`, vrai quand la source ne date pas le prix et que `referencedAt` est la date de lecture. Ajout compatible. Exige la migration catalog-sync `20261203120000_card_price_read_date` avant le déploiement.
+- Une nouvelle étiquette de version (`v…`) demande la mise en ligne à pokeledger-infra (variable secrète `DEPLOIEMENT_TOKEN`).
+
 ## [0.3.3] - 2026-12-02
 
 ### Modifié

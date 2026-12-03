@@ -20,6 +20,7 @@ export type PossessionRow = {
       currency: string;
       source: string;
       referencedAt: Date;
+      referencedAtIsReadDate: boolean;
     }[];
   };
 };
@@ -32,7 +33,13 @@ export type ValuedPossession = {
   number?: string;
   finish: 'normal' | 'holo' | 'reverse';
   quantity: number;
-  price?: { amount: string; source: string; referencedAt: string };
+  price?: {
+    amount: string;
+    source: string;
+    referencedAt: string;
+    // Vrai : la source ne date pas ce prix, referencedAt est la date ou il a ete lu.
+    referencedAtIsReadDate: boolean;
+  };
   missingReason?: 'unknown';
 };
 
@@ -80,6 +87,7 @@ export function toValuation(
         amount: price.amount.toFixed(CURRENCY_DIGITS),
         source: price.source,
         referencedAt: price.referencedAt.toISOString(),
+        referencedAtIsReadDate: price.referencedAtIsReadDate,
       },
     };
   });
