@@ -9,27 +9,48 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+### Modifié
+- Ajouts simultanés dans un même classeur (P2A26E1-216, rencontres 4 et 5) : `POST /binders/:binderId/items` ne compare plus `expectedRevision` (toujours validé, mais une révision périmée ne donne plus `409 REVISION_CONFLICT`). Le classeur est verrouillé avant de calculer la position : deux ajouts concurrents de cartes différentes sont gardés, positions distinctes, révision +1 par ajout. Même carte : une seule entrée (`409 CARD_ALREADY_IN_BINDER` pour une autre finition, inchangé). Le `409 REVISION_CONFLICT` reste pour `PUT /binders/:id`, `PUT /binders/:id/order` et `DELETE /binders/:id/items/:itemId`. Aucune migration. Android : un ajout n'a plus de `409` de révision à gérer.
+
+### Corrigé
+- Import CSV jusqu'à 100 000 lignes (P2A26E1-215, rencontres 4 et 5) : un export de plus de 10 000 lignes ou de plus de 1 Mio était refusé à l'import. Limites portées à 100 000 lignes et 32 Mio (`413 IMPORT_TOO_LARGE` au-delà, message avec la limite). La confirmation lit et écrit par lots (au lieu de 3 à 4 requêtes par carte et finition) et l'aperçu ne stocke plus que ce que la confirmation relit. L'export ne charge plus que les colonnes exportées. Aucune migration, format CSV inchangé. À coordonner avec Android (limites vérifiées sur le téléphone avant l'envoi).
+
+## [0.3.2] - 2026-11-26
+
+### Modifié
+- Migrations du ticket P2A26E1-211 puis P2A26E1-212 : une vue `collection.owned_cards` est créée puis supprimée, avec son droit de lecture pour `catalog-sync`. Résultat net : aucune vue, et `catalog-sync` n'a aucun droit sur le schéma `collection`, comme dans la 0.3.1. Un test vérifie cet état final.
+
+### Limites connues
+- Prix : environ 55 % des cartes n'ont aucun prix TCGplayer chez Cardex (11 810 sur 21 421 le 2026-11-26 ; 57 extensions n'en ont aucun, par exemple `bp` et `tk1a`). La valeur de la collection les affiche « prix inconnu » et les exclut du total. C'est une limite de la source, pas du code. Une seconde source de prix (TCGdex) a été évaluée mais n'est pas retenue pour l'instant.
+
+## [0.3.1] - 2026-11-25
+
 ### Ajouté
 - Limite de fréquence des vérifications Cardex (P2A26E1-210) : 30 par minute et par compte, réglable par `CATALOG_VERIFY_MAX_PER_MINUTE` (défaut 30 ; valeur absente, non entière ou ≤ 0 ignorée avec un avertissement). Elle couvre les trois chemins qui demandent une vérification à catalog-sync : `POST /collection/items` (carte absente de la base), `POST /collection/items/local` et la recherche précise de `GET /catalog/cards`. Une carte déjà en base ne consomme rien. Au-delà : `429` (`TOO_MANY_REQUESTS`) avec `Retry-After`, sans appeler catalog-sync. Compteur dans Redis si `REDIS_URL` est défini (réutilise le client BullMQ, aucune dépendance ajoutée), sinon en mémoire. Aucun changement du format de réponse, aucune migration.
 - Recherche précise vérifiée auprès de Cardex : quand `GET /catalog/cards` (page 1) ne trouve rien et que `setId`, `name` et `number` sont fournis, Core demande à catalog-sync de vérifier la carte chez Cardex puis refait la recherche une fois ; `absent` rend la page vide `200`, une panne rend `503`. Aucun changement du format de réponse, aucune migration.
+
+### Corrigé
+- Photos de possession (P2A26E1-207) : `photoUrl` est maintenant un chemin relatif sans `/` initial (`collection/items/{id}/photo?v=<date>`), comme les photos des classeurs partagés. Avant, Core le construisait avec `CORE_PUBLIC_URL` et renvoyait `null` si ce réglage manquait ou était invalide, ce qui masquait des photos existantes. La variable `CORE_PUBLIC_URL` disparaît (code, `.env.example`, README) ; à déployer avec le changement équivalent de pokeledger-infra.
+- Classement du scan (P2A26E1-208) : le total de l'extension (secrètes comprises) ne sert plus à départager les cartes, car il n'est pas le total imprimé. Une fraction explicite égale à celle lue passe en premier ; le reste est départagé par numéro Pokédex puis par identifiant. `printedTotal` reste `null` tant qu'aucune source fiable n'est disponible.
+
+## [0.3.0] - 2026-11-25
+
+### Ajouté
 - Confirmation d'un échange physique terminé (P2A26E1-198, N3.10, suite de P2A26E1-162) : `POST /trade-proposals/:id/complete` fait passer une proposition `accepted` à `completed`, par le demandeur ou le propriétaire, avec `expectedRevision` ; `completed` est final, `status=completed` liste enfin les propositions terminées, aucun stock n'est modifié. Règles proposées, à valider par la PO ; contrat dans [docs/api-echanges.md](docs/api-echanges.md). Migration `20261124100000_trade_proposal_completed` (valeur d'enum).
 - Préférences d'affichage du compte (P2A26E1-200) : `GET` et `PATCH /profiles/me/preferences` (`theme` parmi les 9 Eeveelutions, `darkMode`, `language`), modification partielle, défauts pour les comptes sans préférence. Table `collection.account_preferences`, migration `20261123100000_account_preferences`.
 - Purge des données d'un compte supprimé (P2A26E1-199, RM-ACC-11) : toutes les minutes, Core lit `auth.account_deletions` (écrite par Auth, `SELECT` seulement) et supprime, une transaction par compte, profil, liens sociaux, offres et propositions (y compris acceptées), historique, imports, objectifs, classeurs, possessions et photos, cartes locales. Table `collection.account_purges`, migration `20261123120000_account_purges`. `ACCOUNT_PURGE_ENABLED=false` coupe le job.
 
 - Marqueur de scan par acquisition (P2A26E1-201) : chaque événement `acquisition` de `GET /history/events` porte `scanned` (mode de cet ajout, déclaré par le client, `false` s'il est omis). `collection.items.scanned` reste « au moins une acquisition scannée ». Colonne `history.movement_events.scanned`, migration `20261124100000_movement_event_scanned` (événements existants à `false`).
 
-### Modifié
-- Ajouts simultanés dans un même classeur (P2A26E1-216, rencontres 4 et 5) : `POST /binders/:binderId/items` ne compare plus `expectedRevision` (toujours validé, mais une révision périmée ne donne plus `409 REVISION_CONFLICT`). Le classeur est verrouillé avant de calculer la position : deux ajouts concurrents de cartes différentes sont gardés, positions distinctes, révision +1 par ajout. Même carte : une seule entrée (`409 CARD_ALREADY_IN_BINDER` pour une autre finition, inchangé). Le `409 REVISION_CONFLICT` reste pour `PUT /binders/:id`, `PUT /binders/:id/order` et `DELETE /binders/:id/items/:itemId`. Aucune migration. Android : un ajout n'a plus de `409` de révision à gérer.
-- Droit de lecture de catalog-sync sur les cartes possédées retiré (P2A26E1-212) : la vue `collection.owned_cards` créée par le ticket P2A26E1-211 est supprimée, la synchronisation incrémentale détecte désormais les changements de prix par empreinte.
-
 ### Corrigé
-- Import CSV jusqu'à 100 000 lignes (P2A26E1-215, rencontres 4 et 5) : un export de plus de 10 000 lignes ou de plus de 1 Mio était refusé à l'import. Limites portées à 100 000 lignes et 32 Mio (`413 IMPORT_TOO_LARGE` au-delà, message avec la limite). La confirmation lit et écrit par lots (au lieu de 3 à 4 requêtes par carte et finition) et l'aperçu ne stocke plus que ce que la confirmation relit. L'export ne charge plus que les colonnes exportées. Aucune migration, format CSV inchangé. À coordonner avec Android (limites vérifiées sur le téléphone avant l'envoi).
-- Photos de possession (P2A26E1-207) : `photoUrl` est maintenant un chemin relatif sans `/` initial (`collection/items/{id}/photo?v=<date>`), comme les photos des classeurs partagés. Avant, Core le construisait avec `CORE_PUBLIC_URL` et renvoyait `null` si ce réglage manquait ou était invalide, ce qui masquait des photos existantes. La variable `CORE_PUBLIC_URL` disparaît (code, `.env.example`, README) ; à déployer avec le changement équivalent de pokeledger-infra.
 - Sélecteur de classeurs d'une carte (P2A26E1-188) : `GET /binders?cardId=` ne rendait que les classeurs qui contenaient déjà la carte, ce qui obligeait Android à fusionner deux lectures. Il rend maintenant tous les classeurs du compte ; `possessionIds` ne liste que les possessions de la carte demandée (`[]` sinon). Le filtre `name`, le tri, le format sans `cardId` et l'isolement par compte ne changent pas.
 - Tests e2e : le cron de purge des comptes (P2A26E1-199) tournait dans l'`AppModule` des e2e et appelait `prisma.$queryRaw` sur le Prisma simulé à chaque changement de minute, ce qui faisait échouer au hasard les tests qui comptent ces appels. `test/setup-e2e.ts` (`setupFiles` de `test/jest-e2e.json`) met `ACCOUNT_PURGE_ENABLED=false` pour toutes les specs e2e.
 - Écritures v2 des classeurs (P2A26E1-187) : `PUT /binders/:id` rejetait `expectedRevision`, `POST` et `DELETE /binders/:id/items` l’ignoraient ou le rejetaient, et les quatre écritures répondaient toujours dans l’ancienne forme. `PUT`, `POST items` (corps) et `DELETE items` (`?expectedRevision=`) comparent maintenant la révision dans la même transaction que la modification et renvoient `409 REVISION_CONFLICT` sans rien modifier si elle est périmée ; sans `expectedRevision`, l’écriture historique reste inchangée. Avec `X-PokeLedger-Binders-Version: 2`, `POST`/`PUT /binders` et `POST`/`DELETE /binders/:id/items` répondent par le détail du classeur. Le retrait d’un lien est transactionnel. Aucune migration.
 - Tri `lineage` des classeurs (P2A26E1-190) : une arête entre deux formes de la même espèce (`Eevee V` → `Eevee VMAX`, toutes deux normalisées en `eevee`) était prise pour un cycle, et toute la famille Eevee passait parmi les cartes de lignée inconnue. Ces arêtes sont maintenant ignorées ; l'espèce reste connue et `coverage` la compte.
 - Détail v2 des classeurs (P2A26E1-189) : `possession.cover` renvoyait toujours `false`. Il porte maintenant la couverture choisie dans l'inventaire (`PUT /collection/items/{itemId}/cover`), comme les autres lectures de possession.
+
+### Décisions
+- Suppression de compte (P2A26E1-199) : les propositions d'échange où le compte participe sont supprimées, même acceptées, y compris chez l'autre participant (option A, décidée le 2026-11-25). Option B à reprendre plus tard : garder les échanges acceptés pour l'autre participant avec « compte supprimé » (changement de base de données avec migration, contrat à valider avec Android, environ 1 à 2 jours).
 
 ## [0.2.0-preview] - 2026-11-19
 
