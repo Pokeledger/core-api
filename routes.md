@@ -184,7 +184,7 @@ L'inventaire est le classeur virtuel par défaut et n'a pas de `binderId`.
 | `PUT /binders/:binderId` | Au moins un de `name`, `complete`, `color` ; `expectedRevision` facultatif | `200` : classeur modifié (détail v2 avec l’en-tête) ; `409 REVISION_CONFLICT` |
 | `DELETE /binders/:binderId` | — | `200` : `{ "deleted": true }` ; les possessions restent |
 | `GET /binders/:binderId/items` | — | `200` : liens et possessions dans l'ordre manuel |
-| `POST /binders/:binderId/items` | `{ "itemId": 12 }`, `expectedRevision` facultatif | `201` : lien, ajouté à la fin sans doublon (détail v2 avec l’en-tête) ; `409 REVISION_CONFLICT` ou `CARD_ALREADY_IN_BINDER` |
+| `POST /binders/:binderId/items` | `{ "itemId": 12 }`, `expectedRevision` facultatif | `201` : lien, ajouté à la fin sans doublon (détail v2 avec l’en-tête) ; `409 CARD_ALREADY_IN_BINDER`. `expectedRevision` est accepté mais non comparé (P2A26E1-216) |
 | `PUT /binders/:binderId/items/:itemId` | `{ "position": 0 }` | `200` : lien déplacé |
 | `DELETE /binders/:binderId/items/:itemId` | `?expectedRevision=` facultatif | `200` : `{ "deleted": true }` (détail v2 avec l’en-tête) ; `409 REVISION_CONFLICT` |
 
@@ -198,9 +198,11 @@ Un changement de nom, de statut `complete` ou de couleur augmente la révision d
 
 **Écritures v2 (P2A26E1-187).** Avec `X-PokeLedger-Binders-Version: 2`, `POST` et `PUT /binders`,
 `POST` et `DELETE /binders/:binderId/items` répondent par le détail du classeur (ordre `custom`,
-nouvelle révision). `expectedRevision` (corps, ou `?expectedRevision=` pour `DELETE`) est comparé
+nouvelle révision). Pour `PUT` et `DELETE`, `expectedRevision` (corps, ou `?expectedRevision=` pour `DELETE`) est comparé
 et la révision mise à jour dans la même transaction : une révision périmée renvoie
 `409 REVISION_CONFLICT` sans modification ; absente, l’écriture reste historique (sans comparaison).
+L’ajout (`POST /binders/:binderId/items`) fait exception depuis P2A26E1-216 : `expectedRevision` y est validé mais non comparé,
+et les ajouts simultanés passent l’un après l’autre.
 La création n’a pas de révision précédente. Matrice complète : [docs/api-inventaire.md](docs/api-inventaire.md#écritures-v2-et-contrôle-de-révision-p2a26e1-187).
 
 ## Objectifs et wishlist
