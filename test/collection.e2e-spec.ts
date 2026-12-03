@@ -977,7 +977,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         .expect(400);
     });
 
-    it('POST items: v2 detail, 409 when stale, 409 CARD_ALREADY_IN_BINDER without writing', async () => {
+    it('POST items: v2 detail, stale revision accepted (P2A26E1-216), 409 CARD_ALREADY_IN_BINDER without writing', async () => {
       const http = request(app.getHttpServer());
       prisma.binder.updateMany.mockResolvedValue({ count: 1 });
       prisma.binder.findFirst.mockResolvedValue(detail);
@@ -1004,15 +1004,37 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
         .send({ itemId: 4, expectedRevision: 8 })
         .expect(409);
       expect(duplicate.body.code).toBe('CARD_ALREADY_IN_BINDER');
+      expect(prisma.binderCard.create).not.toHaveBeenCalled();
 
-      prisma.binder.updateMany.mockResolvedValue({ count: 0 });
-      prisma.binder.findFirst.mockResolvedValue({ id: 9 });
-      const stale = await http
+      // P2A26E1-216 : une revision perimee n'empeche plus l'ajout ; le verrou ne la compare pas.
+      prisma.binderCard.findFirst.mockResolvedValue(null);
+      prisma.binder.updateMany.mockClear();
+      await http
         .post('/binders/9/items')
         .set(asA)
         .send({ itemId: 4, expectedRevision: 1 })
-        .expect(409);
-      expect(stale.body.code).toBe('REVISION_CONFLICT');
+        .expect(201);
+      expect(prisma.binder.updateMany).toHaveBeenCalledWith({
+        where: { id: 9, userId: MOCK_USER_A_ID },
+        data: { revision: { increment: 0 } },
+      });
+      expect(prisma.binderCard.create).toHaveBeenCalledTimes(1);
+
+      // Le champ reste valide : une valeur mal formee est refusee.
+      await http
+        .post('/binders/9/items')
+        .set(asA)
+        .send({ itemId: 4, expectedRevision: -1 })
+        .expect(400);
+
+      // Classeur d'autrui ou supprime : 404, sans ecriture.
+      prisma.binderCard.create.mockClear();
+      prisma.binder.updateMany.mockResolvedValue({ count: 0 });
+      await http
+        .post('/binders/9/items')
+        .set(asB)
+        .send({ itemId: 4, expectedRevision: 8 })
+        .expect(404);
       expect(prisma.binderCard.create).not.toHaveBeenCalled();
     });
 
@@ -1126,7 +1148,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     });
 
     it('returns a conflict for another finish of a card already in the binder', async () => {
-      prisma.binder.findFirst.mockResolvedValue({ id: 1 });
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
       prisma.item.findFirst.mockResolvedValue({ cardId: CARD.id });
       prisma.binderCard.findFirst.mockResolvedValue({ itemId: 4 });
       const response = await request(app.getHttpServer())
@@ -1147,7 +1169,7 @@ describe('Inventory and binders over HTTP (e2e, mocked Prisma)', () => {
     });
 
     it('links an item of the same user and leaves the quantity alone', async () => {
-      prisma.binder.findFirst.mockResolvedValue({ id: 1 });
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
       prisma.item.findFirst.mockResolvedValue({ cardId: CARD.id });
       prisma.binderCard.findFirst.mockResolvedValue(null);
       prisma.binderCard.aggregate.mockResolvedValue({

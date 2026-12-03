@@ -137,10 +137,9 @@ export class BindersController {
       session.userId,
       binderId,
       input.itemId,
-      {
-        expectedRevision: input.expectedRevision,
-        v2: version === '2',
-      },
+      // P2A26E1-216 : `expectedRevision` reste valide (400 si mal forme) mais l'ajout ne le
+      // compare pas, il ne reecrit pas l'ordre des autres cartes.
+      { v2: version === '2' },
     );
   }
 

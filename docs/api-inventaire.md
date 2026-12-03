@@ -320,7 +320,7 @@ Un classeur est un regroupement de possessions. Il ne change jamais les quantit�
 | `PUT /binders/:binderId` | `{ "name": "...", "complete": true }` (au moins un champ ; `expectedRevision` facultatif, voir plus bas) | le classeur |
 | `DELETE /binders/:binderId` | | `{ "deleted": true }` ; les possessions restent |
 | `GET /binders/:binderId/items` | | liens dans l'ordre manuel, avec la possession et sa carte |
-| `POST /binders/:binderId/items` | `{ "itemId": 12 }` | le lien, ajouté en dernière position |
+| `POST /binders/:binderId/items` | `{ "itemId": 12 }` | le lien, ajouté en dernière position (attribuée de façon atomique, voir « Ajouts simultanés ») |
 | `PUT /binders/:binderId/items/:itemId` | `{ "position": 0 }` | le lien |
 | `DELETE /binders/:binderId/items/:itemId` | | `{ "deleted": true }` ; la quantité ne bouge pas |
 
@@ -399,22 +399,23 @@ relire le classeur après une écriture.
 | --- | --- | --- | --- | --- |
 | `POST /binders` | sans objet : la création n'a pas de révision précédente (le classeur naît à la révision 0) ; `expectedRevision` est refusé (`400`) | `201` ligne du classeur | `201` détail (vide, révision 0) | sans objet |
 | `PUT /binders/:binderId` | `expectedRevision` dans le corps, avec au moins un de `name`, `complete`, `color` | `200` ligne du classeur | `200` détail | écriture historique : appliquée sans comparaison (dernière écriture gagnante) |
-| `POST /binders/:binderId/items` | `expectedRevision` dans le corps, avec `itemId` | `201` lien | `201` détail | écriture historique : sans comparaison |
+| `POST /binders/:binderId/items` | `expectedRevision` accepté dans le corps mais **non comparé** (P2A26E1-216) : l’ajout ne réécrit pas l’ordre des autres cartes | `201` lien | `201` détail | identique : sans comparaison |
 | `DELETE /binders/:binderId/items/:itemId` | `?expectedRevision=` dans l'adresse (pas de corps) | `200` `{ "deleted": true }` | `200` détail | écriture historique : sans comparaison |
 
-Comportement commun, pour une modification d'un classeur existant :
+Comportement commun, pour une modification d'un classeur existant (sauf l'ajout, voir
+« Ajouts simultanés » plus bas) :
 
 - La comparaison et la mise à jour de la révision se font dans la **même transaction** :
-  `PUT` compare dans l'`UPDATE` même ; l'ajout et le retrait verrouillent d'abord le
-  classeur par un `UPDATE` conditionnel sur la révision. Deux clients qui partent de
-  la même révision : un seul réussit, l'autre reçoit `409 REVISION_CONFLICT`.
+  `PUT` compare dans l'`UPDATE` même ; le retrait verrouille d'abord le classeur par un
+  `UPDATE` conditionnel sur la révision. Deux clients qui partent de la même révision :
+  un seul réussit, l'autre reçoit `409 REVISION_CONFLICT`.
 - Une révision périmée renvoie `409 REVISION_CONFLICT` **sans aucune mutation**
-  (pas de lien ajouté ou retiré, pas de renommage). Le client relit le détail, puis
-  décide de rejouer.
+  (pas de lien retiré, pas de renommage, pas d'ordre enregistré). Le client relit le
+  détail, puis décide de rejouer.
 - Ordre des contrôles : session (`401`), classeur du compte (`404 BINDER_NOT_FOUND`,
   y compris pour un classeur d'autrui avec une révision correcte ou périmée), révision
-  (`409`), puis règles de la route (possession absente ou d'autrui `404`, lien absent
-  `404`, doublon `409 CARD_ALREADY_IN_BINDER`).
+  (`409`, sauf pour l'ajout), puis règles de la route (possession absente ou d'autrui
+  `404`, lien absent `404`, doublon `409 CARD_ALREADY_IN_BINDER`).
 - Ajouter une possession déjà liée ne modifie rien (la révision reste la même) ; ajouter
   une autre finition de la même carte renvoie `409 CARD_ALREADY_IN_BINDER` sans modification.
   Le code d'erreur reste `CARD_ALREADY_IN_BINDER`, celui déjà publié.
@@ -430,6 +431,31 @@ nécessaire pour les requêtes qui envoient l'en-tête v2 et lisent la réponse.
 nécessaire (a) pour toute écriture historique sans en-tête, et (b) après un `409` pour
 resynchroniser la révision. À retirer côté Android quand les quatre écritures envoient
 l'en-tête v2 et `expectedRevision`.
+
+### Ajouts simultanés dans un même classeur (P2A26E1-216)
+
+Rencontres 4 et 5 : deux personnes du même compte ajoutent une carte au même classeur en
+même temps ; les deux ajouts doivent être gardés. Un ajout ne réécrit pas l'ordre des autres
+cartes, il n'exige donc plus la dernière révision.
+
+- `POST /binders/:binderId/items` accepte `expectedRevision` (toujours validé : `400` s'il
+  est mal formé) mais **ne le compare plus** : une révision périmée ne donne plus `409`.
+- Core verrouille la ligne du classeur avant de lire la dernière position : les ajouts
+  simultanés passent l'un après l'autre, chacun reçoit sa position (la dernière + 1), et la
+  révision augmente de 1 par ajout. Deux ajouts de cartes différentes partis de la même
+  révision : les deux sont présents, révision finale +2.
+- Même carte deux fois en même temps : une seule entrée. Même possession : les deux
+  réponses rendent le lien unique, révision +1. Autre finition de la même carte : le
+  second reçoit `409 CARD_ALREADY_IN_BINDER` (RM-BND-04), sans modification.
+- La réponse v2 rend le détail avec la révision **après** l'ajout : Android la garde comme
+  révision de départ de l'écriture suivante.
+
+Écritures qui gardent `409 REVISION_CONFLICT` sur une révision périmée : `PUT /binders/:binderId`
+(nom, `complete`, couleur), `PUT /binders/:binderId/order` (ordre complet) et
+`DELETE /binders/:binderId/items/:itemId`. Android relit alors le classeur ; un ajout de
+l'utilisateur n'est jamais perdu, puisque l'ajout lui-même ne reçoit plus ce `409`.
+L'inventaire (`POST /collection/items`, cumul atomique, RM-ACC-13) et les objectifs n'ont
+pas de contrôle de révision : aucune de leurs écritures ne renvoie `REVISION_CONFLICT`.
 
 # Aperçu d’import CSV
 

@@ -278,26 +278,32 @@ export class BindersService {
     try {
       return await this.linkItemOnce(userId, binderId, itemId, options);
     } catch (error) {
-      // Deux demandes simultanees pour deux finitions de la meme carte : la perdante est
-      // rejouee (voir `withSerializableRetry`) et trouve alors l'entree de la gagnante (409).
-      // Si les reprises s'epuisent sous une contention extreme, le doublon que la base
-      // refuse (P2002 sur binderId + cardId) est le meme refus : 409, jamais un 500.
+      // Deux demandes simultanees pour deux finitions de la meme carte : la seconde attend le
+      // verrou du classeur et trouve alors l'entree de la premiere (409). Si la base refuse
+      // malgre tout un doublon (P2002 sur binderId + cardId) apres les reprises, c'est le
+      // meme refus : 409, jamais un 500.
       if (isUniqueViolation(error)) throw cardAlreadyInBinder();
       throw error;
     }
   }
 
+  // P2A26E1-216 : un ajout ne reecrit pas l'ordre des autres cartes, il n'exige donc pas la
+  // derniere revision (`expectedRevision` est accepte mais ignore). Le classeur est verrouille
+  // avant de lire la derniere position : les ajouts simultanes passent l'un apres l'autre,
+  // chacun a sa position, et le trigger augmente la revision une fois par ajout. Read
+  // Committed (et non Serializable) : apres l'attente du verrou, l'ajout voit les entrees
+  // deja validees au lieu d'echouer en conflit de serialisation.
   private linkItemOnce(
     userId: string,
     binderId: number,
     itemId: number,
-    { expectedRevision, v2 }: BinderWriteOptions,
+    { v2 }: BinderWriteOptions,
   ) {
     return withSerializableRetry(
       () =>
         this.prisma.$transaction(
           async (tx) => {
-            await this.lockBinder(tx, userId, binderId, expectedRevision);
+            await this.lockBinderForAppend(tx, userId, binderId);
             const respond = <T>(link: T) =>
               v2 ? this.detail(tx, userId, binderId, 'custom') : link;
             const item = await tx.item.findFirst({
@@ -325,10 +331,24 @@ export class BindersService {
               }),
             );
           },
-          { isolationLevel: 'Serializable' },
+          { isolationLevel: 'ReadCommitted' },
         ),
       { retryUniqueConflict: true },
     );
+  }
+
+  // Verrou de ligne sans changer de valeur (le trigger de metadonnees ne bouge pas la
+  // revision) ; aucune ligne : classeur d'autrui ou supprime, 404.
+  private async lockBinderForAppend(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    binderId: number,
+  ): Promise<void> {
+    const locked = await tx.binder.updateMany({
+      where: { id: binderId, userId },
+      data: { revision: { increment: 0 } },
+    });
+    if (locked.count === 0) throw binderNotFound();
   }
 
   // RM-BND-05 : ordre manuel persiste.
