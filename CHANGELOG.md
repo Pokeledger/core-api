@@ -9,6 +9,14 @@ pas nécessairement celui du code courant.
 
 ## [Non publié]
 
+## [0.3.3] - 2026-12-02
+
+### Modifié
+- Ajouts simultanés dans un même classeur (P2A26E1-216, rencontres 4 et 5) : `POST /binders/:binderId/items` ne compare plus `expectedRevision` (toujours validé, mais une révision périmée ne donne plus `409 REVISION_CONFLICT`). Le classeur est verrouillé avant de calculer la position : deux ajouts concurrents de cartes différentes sont gardés, positions distinctes, révision +1 par ajout. Même carte : une seule entrée (`409 CARD_ALREADY_IN_BINDER` pour une autre finition, inchangé). Le `409 REVISION_CONFLICT` reste pour `PUT /binders/:id`, `PUT /binders/:id/order` et `DELETE /binders/:id/items/:itemId`. Aucune migration. Android : un ajout n'a plus de `409` de révision à gérer.
+
+### Corrigé
+- Import CSV jusqu'à 100 000 lignes (P2A26E1-215, rencontres 4 et 5) : un export de plus de 10 000 lignes ou de plus de 1 Mio était refusé à l'import. Limites portées à 100 000 lignes et 32 Mio (`413 IMPORT_TOO_LARGE` au-delà, message avec la limite). La confirmation lit et écrit par lots (au lieu de 3 à 4 requêtes par carte et finition) et l'aperçu ne stocke plus que ce que la confirmation relit. L'export ne charge plus que les colonnes exportées. Aucune migration, format CSV inchangé. À coordonner avec Android (limites vérifiées sur le téléphone avant l'envoi).
+
 ## [0.3.2] - 2026-11-26
 
 ### Modifié

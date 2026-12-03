@@ -59,7 +59,8 @@ Sortie par défaut : dossier voisin `test-import56` contenant `rapport.json`,
 | Aperçu sans modification de possession | Comparaison GET inventaire avant/après aperçus et erreurs |
 | Fusion par carte/finition | A normale 3 + (2+1) = 6 ; A holo 0+1 = 1 ; B normale 0+4 = 4 ; C reste 7 |
 | Motifs de rejet | Carte inconnue, ambiguïté, finition invalide/indisponible, quantité invalide/débordement, représentation externe incompatible |
-| Limites | 1 Mio et 10 000 lignes acceptés. Le test HTTP vérifie 5 001, 10 000 et 10 001 lignes. Les dépassements renvoient 413. CSV malformé, colonnes absentes et UTF-8 invalide refusés. |
+| Limites | 32 Mio et 100 000 lignes acceptés (P2A26E1-215, avant : 1 Mio et 10 000). Le test HTTP vérifie 10 001, 100 000 et 100 001 lignes et un fichier de 32 Mio + 1 octet. Les dépassements renvoient 413 `IMPORT_TOO_LARGE`. CSV malformé, colonnes absentes et UTF-8 invalide refusés. |
+| Volume (P2A26E1-215) | `test/imports-100k-db.e2e-spec.ts` (PostgreSQL réel) : export de 100 000 possessions du compte A, aperçu et confirmation dans le compte B, inventaires identiques, un seul événement, rejeu sans ajout, 100 001 lignes refusées. Durées d’export, d’aperçu et de confirmation écrites dans `IMPORT_100K_REPORT`. |
 | Confirmation sélective | Lot mixte : seule la ligne valide est ajoutée ; bilan inclut toutes les lignes ignorées |
 | Idempotence | Trois confirmations simultanées puis rejeu séquentiel : même résultat, un événement |
 | Concurrence entre lots | Deux aperçus sur le même stock : un succès, un 409, aucun ajout silencieux |

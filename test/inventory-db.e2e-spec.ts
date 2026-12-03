@@ -1317,9 +1317,11 @@ describeDb('Inventory against a real PostgreSQL', () => {
     });
   });
 
-  it('applies one of two writes that start from the same revision and rejects the stale one without mutation (P2A26E1-187)', async () => {
+  it('keeps both concurrent additions but applies only one of two renames or removals from the same revision (P2A26E1-187, P2A26E1-216)', async () => {
     // Deux clients (deux clients Prisma, donc de vraies connexions paralleles) lisent la
-    // meme revision puis ecrivent : une seule gagne, l'autre recoit REVISION_CONFLICT.
+    // meme revision puis ecrivent. Ajouts (P2A26E1-216) : les deux passent, positions
+    // distinctes, revision +2. Renommage et retrait : une seule gagne, l'autre recoit
+    // REVISION_CONFLICT.
     const other = new PrismaService();
     const otherBinders = new BindersService(other);
     const conflict = { response: { code: 'REVISION_CONFLICT' } };
@@ -1341,13 +1343,16 @@ describeDb('Inventory against a real PostgreSQL', () => {
             expectedRevision: binder.revision,
           }),
         ]);
-        expect(links.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-        expect(links.find((r) => r.status === 'rejected')).toMatchObject({
-          reason: conflict,
-        });
+        expect(links.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
         const afterLink = await binders.readDetail(user, binder.id, 'custom');
-        expect(afterLink.entries).toHaveLength(1);
-        expect(afterLink.revision).toBe(binder.revision + 1);
+        expect(afterLink.entries).toHaveLength(2);
+        expect(
+          afterLink.entries.map(({ possession }) => possession.id).sort(),
+        ).toEqual([first.id, second.id].sort());
+        expect(
+          new Set(afterLink.entries.map(({ position }) => position)).size,
+        ).toBe(2);
+        expect(afterLink.revision).toBe(binder.revision + 2);
 
         const renames = await Promise.allSettled([
           binders.update(user, binder.id, {
@@ -1386,7 +1391,7 @@ describeDb('Inventory against a real PostgreSQL', () => {
           binder.id,
           'custom',
         );
-        expect(afterRemoval.entries).toHaveLength(0);
+        expect(afterRemoval.entries).toHaveLength(1);
         expect(afterRemoval.revision).toBe(afterRename.revision + 1);
       }
     } finally {
@@ -1452,5 +1457,110 @@ describeDb('Inventory against a real PostgreSQL', () => {
     await expect(
       binders.unlinkItem(user, binder.id, Number(normal.id)),
     ).resolves.toEqual({ deleted: true });
+  });
+
+  describe('concurrent additions to one binder (P2A26E1-216)', () => {
+    // Cartes de test reutilisables d'une execution a l'autre (ON CONFLICT).
+    const BURST = 10;
+    const burstCards = Array.from(
+      { length: BURST },
+      (_, index) => `qa-216-${index + 1}`,
+    );
+
+    // Une extension a part : les specs qui comptent les cartes de swsh3 ou sv1 ne bougent pas.
+    beforeAll(async () => {
+      await prisma.$executeRaw`INSERT INTO catalog.sets (id, name, total)
+        VALUES ('qa-216', 'QA P2A26E1-216', ${BURST}) ON CONFLICT DO NOTHING`;
+      for (const [index, id] of burstCards.entries())
+        await prisma.$executeRaw`INSERT INTO catalog.cards
+            (id, provider_id, "setId", name, collection_number, has_normal, has_holo, has_reverse, status)
+          VALUES (${id}, ${id}, 'qa-216', ${`QA 216 ${index + 1}`}, ${String(index + 1)}, true, true, true, 'active')
+          ON CONFLICT DO NOTHING`;
+    });
+
+    it('keeps every addition of a burst from a stale revision: distinct positions, revision +1 each', async () => {
+      const other = new PrismaService();
+      const otherBinders = new BindersService(other);
+      try {
+        const user = randomUUID();
+        const possessions = [];
+        for (const cardId of burstCards)
+          possessions.push(await add(user, cardId, 'normal'));
+        const binder = await binders.create(user, {
+          name: 'Rafale',
+          complete: false,
+        });
+
+        // Chaque client part de la revision de creation, perimee des le 1er ajout.
+        const results = await Promise.allSettled(
+          possessions.map((possession, index) =>
+            (index % 2 ? otherBinders : binders).linkItem(
+              user,
+              binder.id,
+              Number(possession.id),
+              { expectedRevision: binder.revision, v2: true },
+            ),
+          ),
+        );
+
+        expect(results.filter((r) => r.status === 'rejected')).toEqual([]);
+        const detail = await binders.readDetail(user, binder.id, 'custom');
+        expect(detail.entries).toHaveLength(BURST);
+        // Positions affichees a partir de 1 : 1..10, sans trou ni doublon.
+        expect(detail.entries.map(({ position }) => position)).toEqual(
+          Array.from({ length: BURST }, (_, index) => index + 1),
+        );
+        expect(detail.revision).toBe(binder.revision + BURST);
+      } finally {
+        await other.$disconnect();
+      }
+    });
+
+    it('keeps one entry when the same possession is added twice at once, revision +1', async () => {
+      const other = new PrismaService();
+      const otherBinders = new BindersService(other);
+      try {
+        const user = randomUUID();
+        const possession = await add(user, 'sv1-1', 'normal');
+        const binder = await binders.create(user, {
+          name: 'Double',
+          complete: false,
+        });
+
+        const [first, second] = await Promise.all([
+          binders.linkItem(user, binder.id, Number(possession.id), {
+            expectedRevision: binder.revision,
+          }),
+          otherBinders.linkItem(user, binder.id, Number(possession.id), {
+            expectedRevision: binder.revision,
+          }),
+        ]);
+
+        // Meme reponse pour les deux : le lien unique.
+        expect(first).toMatchObject({ id: (second as { id: number }).id });
+        const detail = await binders.readDetail(user, binder.id, 'custom');
+        expect(detail.entries).toHaveLength(1);
+        expect(detail.revision).toBe(binder.revision + 1);
+      } finally {
+        await other.$disconnect();
+      }
+    });
+
+    it('answers 404 to another account, without adding anything', async () => {
+      const user = randomUUID();
+      const stranger = randomUUID();
+      const possession = await add(stranger, 'sv1-1', 'normal');
+      const binder = await binders.create(user, {
+        name: 'Prive',
+        complete: false,
+      });
+
+      await expect(
+        binders.linkItem(stranger, binder.id, Number(possession.id)),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      const detail = await binders.readDetail(user, binder.id, 'custom');
+      expect(detail.entries).toHaveLength(0);
+      expect(detail.revision).toBe(binder.revision);
+    });
   });
 });

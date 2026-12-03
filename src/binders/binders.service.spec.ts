@@ -154,7 +154,7 @@ describe('BindersService items in a binder', () => {
 
   it('links an item of the same user at the end of the binder', async () => {
     const { prisma, service } = setup();
-    prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+    prisma.binder.updateMany.mockResolvedValue({ count: 1 });
     prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
     prisma.binderCard.findFirst.mockResolvedValue(null);
     prisma.binderCard.aggregate.mockResolvedValue({ _max: { position: 4 } });
@@ -173,7 +173,7 @@ describe('BindersService items in a binder', () => {
 
   it('puts the first item of an empty binder at position 0', async () => {
     const { prisma, service } = setup();
-    prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+    prisma.binder.updateMany.mockResolvedValue({ count: 1 });
     prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
     prisma.binderCard.findFirst.mockResolvedValue(null);
     prisma.binderCard.aggregate.mockResolvedValue({ _max: { position: null } });
@@ -187,7 +187,7 @@ describe('BindersService items in a binder', () => {
 
   it('does not duplicate a link that already exists (RM-BND-04)', async () => {
     const { prisma, service } = setup();
-    prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+    prisma.binder.updateMany.mockResolvedValue({ count: 1 });
     prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
     prisma.binderCard.findFirst.mockResolvedValue({
       id: 9,
@@ -204,7 +204,7 @@ describe('BindersService items in a binder', () => {
 
   it('refuses an item owned by another user without any write (RM-BND-03)', async () => {
     const { prisma, service } = setup();
-    prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+    prisma.binder.updateMany.mockResolvedValue({ count: 1 });
     prisma.item.findFirst.mockResolvedValue(null);
 
     await expect(service.linkItem(USER_A, 7, 99)).rejects.toBeInstanceOf(
@@ -215,11 +215,12 @@ describe('BindersService items in a binder', () => {
 
   it('refuses to link into the binder of another user', async () => {
     const { prisma, service } = setup();
-    prisma.binder.findFirst.mockResolvedValue(null);
+    prisma.binder.updateMany.mockResolvedValue({ count: 0 });
 
     await expect(service.linkItem(USER_B, 7, 3)).rejects.toBeInstanceOf(
       NotFoundException,
     );
+    expect(prisma.item.findFirst).not.toHaveBeenCalled();
     expect(prisma.binderCard.create).not.toHaveBeenCalled();
   });
 
@@ -234,7 +235,7 @@ describe('BindersService items in a binder', () => {
 
     it('answers 409 CARD_ALREADY_IN_BINDER for another finish of a card already linked', async () => {
       const { prisma, service } = setup();
-      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
       prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
       prisma.binderCard.findFirst.mockResolvedValue({
         id: 9,
@@ -257,7 +258,7 @@ describe('BindersService items in a binder', () => {
 
     it('replays the loser of a race, which then finds the winner entry and gets the 409', async () => {
       const { prisma, service } = setup();
-      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
       prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
       prisma.binderCard.aggregate.mockResolvedValue({
         _max: { position: null },
@@ -287,7 +288,7 @@ describe('BindersService items in a binder', () => {
 
     it('turns a duplicate that survives every retry into the 409, never a 500', async () => {
       const { prisma, service } = setup();
-      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
       prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
       prisma.binderCard.findFirst.mockResolvedValue(null);
       prisma.binderCard.aggregate.mockResolvedValue({
@@ -308,7 +309,7 @@ describe('BindersService items in a binder', () => {
 
     it('does not hide any other failure behind the 409', async () => {
       const { prisma, service } = setup();
-      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
       prisma.item.findFirst.mockResolvedValue({ cardId: 'card-1' });
       prisma.binderCard.findFirst.mockResolvedValue(null);
       prisma.binderCard.aggregate.mockResolvedValue({
@@ -703,35 +704,38 @@ describe('BindersService revision checks on writes (P2A26E1-187)', () => {
       return ctx;
     };
 
-    it('locks the binder on the expected revision before linking', async () => {
+    // P2A26E1-216 : l'ajout verrouille le classeur sans comparer la revision.
+    it('locks the binder row without comparing the revision, in Read Committed', async () => {
       const { prisma, service } = arrange();
       prisma.binder.updateMany.mockResolvedValue({ count: 1 });
 
       await service.linkItem(USER_A, 7, 3, { expectedRevision: 4 });
 
       expect(prisma.binder.updateMany).toHaveBeenCalledWith({
-        where: { id: 7, userId: USER_A, revision: 4 },
+        where: { id: 7, userId: USER_A },
         data: { revision: { increment: 0 } },
+      });
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: 'ReadCommitted',
       });
       expect(prisma.binderCard.create).toHaveBeenCalledTimes(1);
     });
 
-    it('rejects a stale revision with 409 before reading the item or writing', async () => {
+    it('links with a stale revision instead of answering 409 (P2A26E1-216)', async () => {
       const { prisma, service } = arrange();
-      prisma.binder.updateMany.mockResolvedValue({ count: 0 });
-      prisma.binder.findFirst.mockResolvedValue({ id: 7 });
+      prisma.binder.updateMany.mockResolvedValue({ count: 1 });
 
       await expect(
         service.linkItem(USER_A, 7, 3, { expectedRevision: 1 }),
-      ).rejects.toMatchObject(stale);
-      expect(prisma.item.findFirst).not.toHaveBeenCalled();
-      expect(prisma.binderCard.create).not.toHaveBeenCalled();
+      ).resolves.toMatchObject({ id: 9 });
+      expect(prisma.binderCard.create).toHaveBeenCalledWith({
+        data: { binderId: 7, itemId: 3, cardId: 'card-1', position: 2 },
+      });
     });
 
     it('answers 404 for the binder of another user, with or without revision', async () => {
       const { prisma, service } = arrange();
       prisma.binder.updateMany.mockResolvedValue({ count: 0 });
-      prisma.binder.findFirst.mockResolvedValue(null);
 
       await expect(
         service.linkItem(USER_B, 7, 3, { expectedRevision: 1 }),
